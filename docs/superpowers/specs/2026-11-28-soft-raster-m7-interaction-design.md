@@ -68,18 +68,25 @@ spec 把 M7 定义为"轨道相机 + 交互打磨 + 阶段可视化（wireframe/
 
 ### 4.1 线框怎么画 —— 唯一的产品方决策，已选 W1
 
-- **W1｜屏幕空间画线（选定）**：线框模式下，对每个裁剪后的多边形 `clipped[0..n-1]`，把相邻顶点（含闭合边）
-  用投影后的屏幕坐标跑一个整数 DDA/Bresenham 画成 1px 线，写进 color target。
-  - 挂点：`render_backend.cpp` 的三角形循环，`rasterOne(clipped[0],clipped[t],clipped[t+1])`（`:152`）之后，
-    或对整个 clipped 多边形单独描边一次（避免扇形内部对角线被画出来——**描多边形外轮廓，不是描每个子三角形**）。
-  - 代价：1px、无 AA；共享边画两次（调试视图无所谓）。
+- **W1｜屏幕空间画线 + 延迟描边（选定）**：线框模式下，对每个裁剪后的多边形 `clipped[0..n-1]`，
+  把相邻顶点（含闭合边）的**投影后屏幕坐标**收集成一组线段，跑整数 DDA/Bresenham 画成 1px 线写进 color target。
+  - **为什么必须延迟（builder check 查出、我核对代码确认）**：就地"扇形填完后立即描边"是错的——
+    填充是逐三角形即时写 color 的（`render_backend.cpp:84-100` 覆盖判定 + `:152` 扇形循环），
+    任何**后续**覆盖该像素的三角形都会把刚描的线抹掉（不止共面邻居；深度 `<=` 只是其中一个子情形）。
+    mesh 的边大多被两三角形共享，就地描边会得到**被啃断的虚线**，达不到 §7.2 "白线框叠在模型上"。
+  - **架构**：`drawRange` 期间把裁剪后多边形的边追加进一个**每帧的边收集缓冲**（新 core 类型 `WireframeBuffer`，
+    存屏幕空间线段；仅当线框 flag 开时追加，关时零成本）；**所有三角形画完、且帧末 sink 之后、HUD 之前**
+    统一描边（`strokeWireframe(target, wireBuf, color)`）。放在 sink 之后，是因为 Depth/Gray/Overdraw sink
+    本就用整张缓冲覆写 color（`sink.h`），只有在其后描线才能叠在深度/灰度/overdraw 可视化之上——线框因此在**每种视图下都可见**。
+  - **描边仍做 hidden-line**：描线时读**真实深度缓冲**（sinks 不碰 depth）做深度测试，只画可见边。
+  - 代价：1px、无 AA；共享边画两次（调试视图无所谓）；新增边缓冲 + 一次描边遍历。
   - **关键取舍**：不动 `Varyings`，是一条独立的线光栅路径，尊重"屏幕上不出现一个不是我们算出来的像素"。
 - **W2｜片元里用重心坐标算到边距离（否决）**：能出可调粗细/AA 线框，但要新增插值重心坐标 ⇒
   **撞碎 `Varyings` 12-float 不变量**，每像素更贵，屏幕空间阈值麻烦。与现有架构对着干，否决。
 
-**线框的两个子决策（builder 可定，此处给默认）**：
-- **隐藏线 vs 透视**：默认**深度测试开**（hidden-line，只画可见边，读起来像实体网格）；
-  线**只写 color、不写 depth**（避免污染后续三角形的深度）。若 builder check 认为透视（see-through）更有用，可改，但要在文档记为偏离。
+**线框的子决策**：
+- **隐藏线 vs 透视（已定：隐藏线）**：描线时深度测试开，只画可见边，读起来像实体网格；
+  线**只写 color、不写 depth**（描边在 sink 后、HUD 前，不该污染深度）。透视（see-through）作备选记录，不默认。
 - **线色**：固定白色（`0xFFFFFF`）叠在着色上；若与亮背景分不清，builder 可换一个高对比色，属 minor。
 
 ### 4.2 overdraw 计数语义 —— 已定
@@ -102,15 +109,27 @@ spec 把 M7 定义为"轨道相机 + 交互打磨 + 阶段可视化（wireframe/
   （`view_mode.cpp:10-22` 加一行；名字用 ASCII ≤8 字符，位图字体只有 ASCII 字形）。
 - `main.cpp:407` 的视图循环 `% 4` → `% 5`。
 
+> **对 D23 那句预言的更正（builder check 查出）**：`view_mode.h:15` 与 `sink.h` 的分界注释都写着
+> "以后的 **overdraw 计数**走普通 FS"。这句预言本身是错的——overdraw 要跨所有片元累加到同一像素，
+> 而 FS 只看得到自己那一个片元（那两句注释后半段自己就论证了"FS 看不见别的像素的深度/颜色"）。
+> 本设计把 overdraw 归到 **sink 侧**（计数缓冲 + 帧末色阶），与深度/灰度同类。
+> D23 的**规则**（逐像素→FS / 整张缓冲→sink）不变，只是把"overdraw"从被误挂的 FS 侧移到 sink 侧。
+> 落地时按**行数中性**规则改这两句注释，并跟改引用该预言的 guide 章节（05/09）；ledger 记为对 D23 示例的更正，非推翻 D23。
+
 ### 4.4 相机 pan —— 沿 orbit/dolly 的既有形状
 
 - `OrbitCamera` 加 `pan(float dxPixels, float dyPixels)`（`camera.h`，与 `orbit`/`dolly` 并列）。
 - 平移方向 = 相机的 right/up 平面（由 yaw/pitch 导出，与 `eye()` 同源），位移量 ∝ `distance`
   （远时同样的像素拖拽对应更大的世界位移，手感一致）。符号约定要**实跑验证**：
-  "抓住表面"——光标下的点应跟着光标走（与 `orbit` 注释 `camera.h:20-26` 同一套推理，但 pan 的两轴符号需各自验证）。
-- 触发：`main.cpp:480-487` 现在有 `dragging = input.leftPressed; if(dragging) orbit(dx,dy); if(wheel) dolly(wheel)`。
-  加 `if (input.rightPressed) camera.pan(dx, dy);`（`rightPressed` 已在 `input.h:48`，当前空闲）。
-  左键 orbit / 右键 pan / 滚轮 dolly，三者互不干扰。
+  "抓住表面"——光标下的点应跟着光标走（与 `orbit` 注释 `camera.h:34-40` 同一套推理，但 pan 的两轴符号需各自验证）。
+- 触发：`main.cpp:480-487` 现在是 `dragging = input.leftPressed; if(dragging) orbit; else yaw += 转台; if(wheel) dolly`。
+  加 `if (input.rightPressed) camera.pan(dx, dy);`（`rightPressed` 已在 `input.h:48`）。
+- **转台门控（builder check 查出）**：现状是"左键未按住就自转"，右键拖拽时 `leftPressed` 为假，转台照转——
+  平移一个自转的模型不可能跟手（直接违背 §7.2）。改成**按住左键或右键时暂停自转**：`if(!leftPressed && !rightPressed) yaw += 转台`。
+- **右键 SetCapture（builder check 查出）**：`win32_window.cpp` 的 `WM_RBUTTONDOWN` 现状不像左键那样 `SetCapture`
+  （左键 `:161-166` 有、右键 `:174-178` 无），右键拖出窗口就会丢事件。补 `SetCapture/ReleaseCapture` 与左键对称。
+- 左键 orbit / 右键 pan / 滚轮 dolly；按住任一键转台暂停。HUD 拖拽指示现状按左键显示 `DRAG`（`main.cpp:500`），
+  右键平移时显示 `PAN`（minor，builder 定；至少别在平移时误显示 `DRAG`）。
 
 ### 4.5 计时 HUD —— 沿 shadeHudLine 的纯函数范式
 
@@ -130,6 +149,13 @@ spec 把 M7 定义为"轨道相机 + 交互打磨 + 阶段可视化（wireframe/
   **新增** `if (toggleBackfaces) g_showBackfaces = !g_showBackfaces;`（`g_showBackfaces` 与 `:175` 的消费点不动）。
 - HUD 第一行（`main.cpp:494-496`）可顺带显示 `WIRE`/`BACK` 状态位，便于产品方知道当前开关（minor，builder 定）。
 
+> **`B` 的作用域（builder check 查出、Q2 裁定①）**：核对确认 `g_showBackfaces` 只在 fallback-cube 的
+> `renderFrame`（`main.cpp:175`）被消费；`drawModel`（`loader/model.cpp:223-232`）自建 PipelineState、
+> 用默认 `backfaceCull=true`、根本不读 `g_showBackfaces`。所以 `B` 的背面穿帮演示**天然只作用于程序立方体**
+> （它本来就是 M2 为程序立方体准备的教学件）。裁定：`B` 保持 fallback-cube-only，**不**把 cull 覆写穿过
+> `drawModel`（那是给一个教学件加未界的签名改动）。§7.2 验收措辞据此改掉——别再承诺它在导入模型上生效。
+> （若将来想让 `B` 也作用于导入 OBJ，是一个独立小需求：给 `drawModel`/`FramePlan` 穿一个 cull 覆写。）
+
 ---
 
 ## 5. 触及的文件（落地清单，供 writing-plans 展开）
@@ -137,24 +163,28 @@ spec 把 M7 定义为"轨道相机 + 交互打磨 + 阶段可视化（wireframe/
 **core（可被 tests 链接，无 Win32）**
 - `src/scene/camera.h`：加 `pan()`。
 - `src/render/render_target.h`：加 `OverdrawTarget`（新 struct 或复用 DepthTarget 的形状）。
-- `src/render/render_backend.cpp`：覆盖判定处加 overdraw 累加（flag 门控）；三角形循环加线框描边（flag 门控）。
-- `src/render/sink.h` + sink 实现：`DebugViewSink::View` 加 `Overdraw` + 色阶 `present`。
-- `src/render/`（新文件，建议 `wireframe.h/.cpp`）：屏幕空间整数线步进器（DDA/Bresenham），core 内、可单测。
+- `src/render/render_backend.cpp`：覆盖判定处加 overdraw 累加（flag 门控）；线框 flag 开时，把裁剪后多边形的边
+  **收集**进 `WireframeBuffer`（不就地描，见 §4.1 延迟描边）。
+- `src/render/sink.h` + sink 实现：`DebugViewSink::View` 加 `Overdraw` + 色阶 `present`；**修正 D23 注释**
+  （把"以后的 overdraw 计数"从 FS 侧移到 sink 侧，行数中性）。
+- `src/render/wireframe.h/.cpp`（新）：① 屏幕空间整数线步进器（DDA/Bresenham）；② `WireframeBuffer` 类型；
+  ③ `strokeWireframe(target, buf, color)`（读真实 depth 做 hidden-line、只写 color）。均 core 内、可单测。
 - `src/render/stats.h`：若 overdraw 需要新计数则加；否则复用 `fragmentsCovered`。
 
 **app（可含 Win32）**
-- `src/app/view_mode.h/.cpp`：`ViewMode` 加 `Overdraw`；`planView` 加路由；`% 4`→`% 5` 在 main.cpp。
+- `src/app/view_mode.h/.cpp`：`ViewMode` 加 `Overdraw`；`planView` 加路由；**修正 view_mode.h:15 的 D23 预言注释**（行数中性）。
 - `src/app/scene.h/.cpp`：加 `timingHudLine()` 纯函数。
 - `src/app/input.h`：加 `toggleBackfaces`、`toggleTiming`（`toggleWireframe` 复用）。
-- `src/app/win32_window.cpp`：加 `case 'B'`、`case 'T'`。
-- `src/app/main.cpp`：`g_wireframe`/`g_showTiming` 全局；右键 pan；第 4 行 HUD；W/B 键消费改写。
+- `src/app/win32_window.cpp`：加 `case 'B'`、`case 'T'`；`WM_RBUTTONDOWN/UP` 补 `SetCapture/ReleaseCapture`（与左键对称）。
+- `src/app/main.cpp`：`g_wireframe`/`g_showTiming` 全局；右键 pan + 转台门控（按住任一键暂停自转）；
+  **帧末 sink 之后、HUD 之前调用 `strokeWireframe`**（所以线框叠在每种视图之上）；第 4 行 HUD；W/B 键消费改写；视图循环 `% 4`→`% 5`。
 
 **tests**
 - `test_camera`（或新）：pan 的方向/缩放断言（含符号验证）。
-- `test_wireframe`（新）：线步进器的端点、对角线、裁剪、退化（零长边）断言。
+- `test_wireframe`（新）：线步进器端点、对角线、裁剪、退化（零长边）；`strokeWireframe` 的 hidden-line（被遮边不画）。
 - `test_view_mode`：路由表加 Overdraw 一行（既有逐条断言要扩）。
 - `test_scene`（或新）：`timingHudLine` 给定 FrameStats 的输出串断言。
-- overdraw：一个已知 overdraw 的场景（两个重叠三角形），断言计数缓冲的逐像素值与色阶端点。
+- overdraw：一个已知 overdraw 的场景（两个重叠三角形），断言计数缓冲逐像素值与色阶端点。
 - **回归**：既有全部 golden（M3/M4/M6-lit）逐字节不变——overdraw/wireframe 关闭时 color+depth 路径零改动。
 
 ---
@@ -171,13 +201,32 @@ spec 把 M7 定义为"轨道相机 + 交互打磨 + 阶段可视化（wireframe/
 ## 7. 验收（产品方肉眼 + 自动）
 
 1. **自动**：MSVC Debug 与 g++ 各 468+ 用例全绿、零警告；既有 golden（M3/M4/M6-lit）md5/逐字节不变。
-2. **肉眼门（产品方）**：导入一个外部 OBJ ⇒ 左键转、右键平移、滚轮推拉都跟手；`V` 能循环到 overdraw
-   视图并看到重叠处的暖色；`W` 看到白色线框叠在模型上；`T` 看到第 4 行分阶段 ms；`B` 仍能看到背面穿帮演示。
-3. **反目标自检**：`Varyings` 的 `static_assert` 未改；overdraw/wireframe 关闭时无新增每像素成本（code review 判）。
+2. **肉眼门（产品方）**：
+   - 导入一个外部 OBJ ⇒ 左键转、右键平移、滚轮推拉都跟手（**按住任一键时自转暂停**，否则平移不跟手）。
+   - `V` 循环到 overdraw 视图，重叠处显暖色。
+   - `W` 看到**完整**的白色线框叠在模型上（延迟描边，不被后画三角形啃断）；且在 color/depth/gray/normal/overdraw
+     **每种视图下线框都叠得上**（描边在 sink 之后）。
+   - `T` 看到第 4 行分阶段 ms。
+   - `B` 背面穿帮演示：**在程序立方体（fallback-cube）下验证**（它本来就只作用于程序立方体，见 §4.6 Q2 裁定）——
+     **不**在导入 OBJ 上承诺。
+3. **反目标自检**：`Varyings` 的 `static_assert` 未改；overdraw/wireframe 关闭时无新增每像素成本（code review 判）；
+   D23 分界注释改后仍说清"逐像素→FS / 整张缓冲→sink"，且不再把 overdraw 误挂 FS 侧。
 
 ---
 
-## 8. 待产品方拍板的（"theirs"  pile）
+## 8. 决策来源（已全部落定）
 
-目前**没有**——范围（A）、线框方案（W1）、overdraw 语义、pan 触发、W/B/T 键位都已在对话里定了。
-若 builder check 翻出新的"只有产品方能答"的问题，会带回来一次性问。
+**产品方定的**：范围裁定 A（只做 M7 自身缺口，tile bin 推 M8）；线框方案 W1；overdraw 语义；
+pan 右键触发；W=线框 / B=背面演示 / T=计时键位。以及本轮 builder check 带回的两问，均按推荐选定：
+- **Q1 线框延迟描边**（选项①）：延迟收集边 + sink 后统一描边，保证线框完整叠在每种视图之上。
+- **Q2 背面演示保持 fallback-cube-only**（选项①）：不把 cull 覆写穿过 drawModel，§7.2 验收据此改。
+
+**主控定的（证据在手，见 §4.3/§4.4）**：
+- 转台门控：按住左键**或**右键时暂停自转（否则平移不跟手）。
+- 右键 `SetCapture/ReleaseCapture`（与左键对称）。
+- overdraw 归 sink 侧是对 **D23 那句"以后 overdraw 走 FS"预言的更正**；按行数中性规则改注释、跟改 guide 05/09、ledger 记录，非推翻 D23 规则。
+- orbit 符号注释行号漂移修正（`camera.h:20-26`→`:34-40`）。
+
+**隐藏线 vs 透视**：定隐藏线（depth-tested），透视作备选记录。
+
+没有遗留的"只有产品方能答"的问题。
