@@ -239,7 +239,7 @@ LRESULT Window::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     case 'O': in->stepFrame = true; break;
                     case 'S': in->screenshot = true; break;
                     case 'V': in->cycleView = true; break;
-                    case 'W': in->toggleWireframe = true; break;   // 消费者当前借它做背面穿帮演示（M2 的件），M7.9 起才回到真线框
+                    case 'W': in->toggleWireframe = true; break;   // 真线框开关（M7.9 起）；背面演示已挪到 'B'
                     case 'R': in->reloadModel = true; break;
                     case 'F': in->refit = true; break;
                     // 数字这一排：虚拟键码 VK_1 / VK_2 的字面值就是 ASCII '1' / '2'（0x31 / 0x32），
@@ -257,8 +257,8 @@ LRESULT Window::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     case VK_OEM_6: in->stepPointUp = true; break;     // ]
                     case VK_OEM_MINUS: in->stepKeyDown = true; break; // -
                     case VK_OEM_PLUS: in->stepKeyUp = true; break;    // =
-                    case 'B': in->toggleBackfaces = true; break;      // 背面穿帮演示键位；消费者 M7.9 落（当下演示还借 W）
-                    case 'T': in->toggleTiming = true; break;         // 分阶段计时 HUD 行 4；消费者 M7.9 落（当下没人读）
+                    case 'B': in->toggleBackfaces = true; break;      // 背面穿帮演示键位（M7.9 起 W/B/T 各归各）
+                    case 'T': in->toggleTiming = true; break;         // 分阶段计时 HUD 行 4；消费者在 renderFrame
                     default: break;
                 }
             }

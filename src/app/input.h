@@ -80,13 +80,13 @@ struct InputState {
     bool stepKeyUp = false;       // =
     bool stepKeyDown = false;     // -
 
-    // M7：`B` = 背面穿帮演示（M2 的件）的正式事件字段。setter 已落（win32_window.cpp 键表 'B'），
-    // 消费者未落：当下这个演示还由 main.cpp 借 `toggleWireframe`（W 键）驱动，M7.9 的键位消费
-    // 一步才拆成 W/B/T 三个。作用域是程序立方体：g_showBackfaces 只被 renderFrame 的 fallback
-    // cube 分支读，drawModel 自建 PipelineState 用默认 cull，不受此键影响。
+    // M7：`B` = 背面穿帮演示（M2 的件）的正式事件字段。setter（win32_window.cpp 键表 'B'，M7.7）
+    // 与消费者（main.cpp M7.9 键位处理）都已落，不再借 W 键驱动。作用域是程序立方体：
+    // g_showBackfaces 只被 renderFrame 的 fallback cube 分支读，drawModel 自建 PipelineState
+    // 用默认 cull 不受此键影响 ⇒ HUD 的 BACK 位只在无模型时显示（设计 §8 Q2，标签不许撒谎）。
     bool toggleBackfaces = false;
-    // M7：`T` = 分阶段计时 HUD 第 4 行的事件字段。setter 已落（键表 'T'），消费者 M7.9 落 ——
-    // 在此之前它和 windowResized 一样是"有人写没人读"的休眠字段（grep 门见计划 M7.9 Step）。
+    // M7：`T` = 分阶段计时 HUD 第 4 行的事件字段。setter 早落（键表 'T'），消费者是 main.cpp
+    // renderFrame 的 HUD 第 4 行（M7.9）—— 休眠字段教训（windowResized）已由 Step 7 的 grep 门收账。
     bool toggleTiming = false;
 
     bool windowResized = false;
