@@ -295,6 +295,7 @@ Expected，逐条判定并写进报告（**只贴 md5 不算判定**）：
 - Modify: `README.md`（运行块加四个旗标示例 + 计时口径三行；**不改** 里程碑表 `M7` 行的 ✅）
 - Modify: `docs/notes/M7-交互打磨与调试视图.md`（追加一节：M7.11 补的 CLI 入口与"W1 为什么让离屏不画计时行"）
 - Modify: `docs/superpowers/specs/2026-11-28-soft-raster-m7-interaction-design.md`（§9 追加一条 M7.11 已落地的指针，行数中性，别改已批准段落）
+- Modify: `tests/unit/test_view_mode.cpp`（Task 1 评审留下的三条测试卫生，同文件顺手改，**不新增用例**）：① `parseViewMode_is_case_insensitive` 里补一行 `SR_ASSERT(app::parseViewMode("OVERDRAW", v));`——注释举了两个混合/全大写示例，断言只钉了 `"OverDraw"` 一个；② `parseViewMode_rejects_unknown_and_leaves_out_untouched` 里 `""`/`"wireframe"`/`"tile"` 三次调用**各自**跟一条 `out` 不变断言（现在是三次调用共享一次检查，理论上"某条失败路径恰好写 out"的变异能存活）；③ `src/app/view_mode.cpp:42` 那行 `"overdraw"` 的 `{` 与前四行对齐（纯空白，不改语义）。
 - Test: 无新增测试
 
 - [ ] **Step 1: README** 运行块加两行可复制示例（照 M6 行的既有排版）：`--view overdraw --wireframe` 出图、`--timing` 打印 stdout；并加口径三行（`T` 段=drawRange / 第一行 `N MS`=整帧 / `--bench total`=drawRange），**指向 `src/render/stats.h:31-38`** 这个真源而不是重述数字。
