@@ -4,6 +4,8 @@
 
 #include "harness.h"
 #include "math/vec.h"
+#include "render/viewport.h"
+#include "scene/fit.h"
 
 namespace {
 constexpr float kPi = 3.14159265358979323846f;
@@ -101,4 +103,126 @@ SR_TEST(dragging_down_brings_the_top_toward_the_viewer) {
     c.orbit(0.0f, 100.0f);
     SR_ASSERT(c.pitch > 0.0f);
     SR_ASSERT(c.eye().y > 0.0f);
+}
+
+SR_TEST(pan_at_identity_moves_target_along_camera_axes) {
+    // yaw=pitch=0 ⇒ right=(1,0,0)、up=(0,1,0)（推导见 camera.h 的 pan 注释）。
+    // fov=π/2 ⇒ tan=1；wpp = 2·4·1/100 = 0.08。两轴**分开各来一次**：
+    // 一次一个符号写反就红（合并成一次拖动则两轴同时反也能过）。
+    sr::OrbitCamera c;
+    c.yaw = 0.0f;
+    c.pitch = 0.0f;
+    c.distance = 4.0f;
+    c.pan(10.0f, 0.0f, kPi / 2.0f, 100);
+    SR_ASSERT_NEAR(c.target.x, -0.8f, 1e-5f);   // 往右拖 ⇒ 相机往左走
+    SR_ASSERT_NEAR(c.target.y, 0.0f, 1e-5f);
+    SR_ASSERT_NEAR(c.target.z, 0.0f, 1e-5f);
+
+    sr::OrbitCamera d;
+    d.yaw = 0.0f;
+    d.pitch = 0.0f;
+    d.distance = 4.0f;
+    d.pan(0.0f, 10.0f, kPi / 2.0f, 100);
+    SR_ASSERT_NEAR(d.target.x, 0.0f, 1e-5f);
+    SR_ASSERT_NEAR(d.target.y, 0.8f, 1e-5f);    // 往下拖 ⇒ 相机往上走
+    SR_ASSERT_NEAR(d.target.z, 0.0f, 1e-5f);
+}
+
+SR_TEST(pan_at_yaw_90_uses_the_rotated_right_axis) {
+    // yaw=π/2 ⇒ right=(0,0,-1)（cos/sin 写反的变异在这里红：那会给出 right=(1,0,0) 不动 z）。
+    sr::OrbitCamera c;
+    c.yaw = kPi / 2.0f;
+    c.pitch = 0.0f;
+    c.distance = 4.0f;
+    c.pan(10.0f, 0.0f, kPi / 2.0f, 100);
+    SR_ASSERT_NEAR(c.target.x, 0.0f, 1e-5f);
+    SR_ASSERT_NEAR(c.target.z, 0.8f, 1e-5f);
+}
+
+SR_TEST(pan_scales_linearly_with_distance) {
+    // 远处看的东西像素比更大（同一像素覆盖更大世界面积）：distance 4→8 ⇒ 位移翻倍。
+    // wpp 若拿掉 distance，这里两条都红（-0.8 与 -1.6 变成同一个值）。
+    sr::OrbitCamera near4;
+    near4.yaw = 0.0f;
+    near4.pitch = 0.0f;
+    near4.distance = 4.0f;
+    near4.pan(10.0f, 0.0f, kPi / 2.0f, 100);
+    sr::OrbitCamera far8;
+    far8.yaw = 0.0f;
+    far8.pitch = 0.0f;
+    far8.distance = 8.0f;
+    far8.pan(10.0f, 0.0f, kPi / 2.0f, 100);
+    SR_ASSERT_NEAR(near4.target.x, -0.8f, 1e-5f);
+    SR_ASSERT_NEAR(far8.target.x, -1.6f, 1e-5f);
+}
+
+SR_TEST(pan_translates_eye_with_the_target_and_keeps_orientation) {
+    // pan 是**平移**相机：yaw/pitch/distance 一字不变，eye-target 这个向量也不变
+    // （若实现误把 pan 写成改角度，orbit 语义会混进来，这两类断言各红一头）。
+    sr::OrbitCamera c;
+    c.yaw = 0.7f;
+    c.pitch = 0.3f;
+    c.distance = 5.0f;
+    const sr::Vec3 offset = c.eye() - c.target;
+    c.pan(12.0f, -5.0f, kPi / 2.0f, 90);
+    SR_ASSERT_NEAR(c.yaw, 0.7f, 0.0f);
+    SR_ASSERT_NEAR(c.pitch, 0.3f, 0.0f);
+    SR_ASSERT_NEAR(c.distance, 5.0f, 0.0f);
+    const sr::Vec3 newOffset = c.eye() - c.target;
+    SR_ASSERT_NEAR(newOffset.x, offset.x, 1e-5f);
+    SR_ASSERT_NEAR(newOffset.y, offset.y, 1e-5f);
+    SR_ASSERT_NEAR(newOffset.z, offset.z, 1e-5f);
+}
+
+SR_TEST(pan_with_degenerate_viewport_height_does_nothing) {
+    // height ≤ 0 ⇒ wpp 会除 0（或翻符号）：守卫必须挡住 0 **和**负数（上游 fit.h
+    // 的退化守卫是同族先例）。六个字段（yaw/pitch/distance/target/min/max）一个都不许动。
+    sr::OrbitCamera c;
+    c.yaw = 0.4f;
+    c.pitch = 0.2f;
+    c.distance = 6.0f;
+    c.target = {1.0f, 2.0f, 3.0f};
+    const sr::OrbitCamera snap = c;
+    c.pan(10.0f, 10.0f, kPi / 2.0f, 0);
+    SR_ASSERT_NEAR(c.yaw, snap.yaw, 0.0f);
+    SR_ASSERT_NEAR(c.pitch, snap.pitch, 0.0f);
+    SR_ASSERT_NEAR(c.distance, snap.distance, 0.0f);
+    SR_ASSERT_NEAR(c.target.x, snap.target.x, 0.0f);
+    SR_ASSERT_NEAR(c.target.y, snap.target.y, 0.0f);
+    SR_ASSERT_NEAR(c.target.z, snap.target.z, 0.0f);
+    SR_ASSERT_NEAR(c.minDistance, snap.minDistance, 0.0f);
+    SR_ASSERT_NEAR(c.maxDistance, snap.maxDistance, 0.0f);
+    c.pan(10.0f, 10.0f, kPi / 2.0f, -5);
+    SR_ASSERT_NEAR(c.target.x, snap.target.x, 0.0f);
+    SR_ASSERT_NEAR(c.target.y, snap.target.y, 0.0f);
+    SR_ASSERT_NEAR(c.target.z, snap.target.z, 0.0f);
+}
+
+SR_TEST(pan_keeps_the_cursor_point_under_the_cursor) {
+    // "抓住表面"的定义：target 平面上那个世界点，pan(dx,dy) 之后投影到屏幕的位移
+    // 必须正好是 (dx, dy) 像素。这条测的是**行为**而不是内部基向量，所以两轴符号
+    // 与世界/像素比三件事只要有一件错它就红（camera.h 的 orbit 注释是同一套推理，
+    // 但 orbit 的两轴当时写反过一版 —— 行为断言比"我以为的符号"便宜得多）。
+    // fov 直接用 kDefaultFovYRadians 本身而不是它的字面量：副本会漂移（项目判例）。
+    const int W = 128, H = 72;
+    sr::OrbitCamera c;
+    c.yaw = 0.7f;
+    c.pitch = 0.3f;
+    c.distance = 5.0f;
+    c.target = {0, 0, 0};
+    const sr::Vec3 p = c.target;   // 正被光标按住的点 = target 平面中心
+    const float fov = sr::kDefaultFovYRadians;
+    const sr::Mat4 proj = sr::makePerspective(fov, float(W) / float(H), 0.1f, 100.0f);
+    auto screenOf = [&](const sr::OrbitCamera& cam) {
+        sr::ClipVertex cv;
+        cv.clip = proj * cam.view() * sr::Vec4{p.x, p.y, p.z, 1.0f};
+        const sr::Viewport vp{0, 0, W, H};
+        const sr::ScreenVertex s = vp.project(cv);
+        return sr::Vec2{s.pos.x, s.pos.y};
+    };
+    const sr::Vec2 before = screenOf(c);
+    c.pan(10.0f, -7.0f, fov, H);
+    const sr::Vec2 after = screenOf(c);
+    SR_ASSERT_NEAR(after.x - before.x, 10.0f, 0.05f);
+    SR_ASSERT_NEAR(after.y - before.y, -7.0f, 0.05f);
 }
