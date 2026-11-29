@@ -67,6 +67,13 @@ sr::DebugViewSink g_sink;       // 帧末 sink：view 每帧由 planView 写入�
 // sink.view —— normal 根本不是 sink（它是 FS 视图），旧枚举装不下它（D23）。
 app::ViewMode g_viewMode = app::ViewMode::Color;
 
+// M7 的两个应用开关。默认全关：关掉的画面逐字节等于 M6（§7 的硬验收），
+// 而离屏基线帧那条锚就是它的机器证据。
+bool g_wireframe = false;     // W：真线框。此刻还没人写它：W 键当下仍借 toggleWireframe 翻
+                              // g_showBackfaces 做 M2 的背面演示（见上方声明），W/B/T 的消费归 M7.9。
+bool g_showTiming = false;    // T：HUD 第 4 行分阶段 ms。默认关是刻意的：它是墙钟数字，
+                              // 常开既糊屏、又会让离屏出图不再是确定性的（M7.9 Step 4）。
+
 // M4 的两个采样旋钮（`1` 与 `2`）。它们是**应用状态**而不是管线状态：
 // PipelineState 每帧重建，而这两个变量的生命期是整个程序 —— 暂停时反复按也保持得住。
 // 两个旋钮正交（Ruling 31）：`1` 关 mip 时 `2` 依然在三线性/双线性/最近邻之间循环，
@@ -478,12 +485,16 @@ int runWindow(const app::AppOptions& o) {
             // 鼠标：左键拖拽 = 轨道旋转，滚轮 = 推拉。暂停时不响应，
             // 这样"冻结当前帧再看细节"才成立（设计文档 C7）。
             dragging = input.leftPressed;
+            const bool panning = input.rightPressed;   // M7：右键 = 平移
             if (dragging) {
                 scene.camera.orbit(input.dx, input.dy);
-            } else {
+            } else if (!panning) {
                 // 与帧时间无关的角速度：掉帧时转速不变（否则慢帧会让物体看起来忽快忽慢）。
+                // **按住任一键都暂停自转**：只认左键时，右键平移期间转台照转，
+                // 模型在你手底下跑 ⇒ §7.2 的"跟手"必然失败（设计 §4.4 的 builder check 查出）。
                 scene.camera.yaw += kTurntableRadiansPerSecond * static_cast<float>(lastFrameSeconds * 1.0);
             }
+            if (panning) scene.camera.pan(input.dx, input.dy, sr::kDefaultFovYRadians, target.color.height);
             if (input.wheel != 0.0f) scene.camera.dolly(input.wheel);
 
             sr::Timer frameTimer;
@@ -491,14 +502,19 @@ int runWindow(const app::AppOptions& o) {
             // 采样状态与相机姿态都要上 HUD：前者是"我现在该看到什么"（关 mip 该闪），
             // 后者是"这张截图怎么用命令行复现"（--yaw/--pitch/--distance 同名字段）。
             char buf[200];
+            // DRAG 说的是左键 orbit；右键平移时显示 PAN 而不是它（§4.4 的 minor 裁定：
+            // 至少别在平移时误显示 DRAG）。
+            const char* dragTag = dragging ? "  DRAG" : (panning ? "  PAN" : "");
             std::snprintf(buf, sizeof(buf),
-                          "FPS %.1f  %.2f MS  Y %.2f P %.2f D %.1f  MIP %s  %s%s",
+                          "FPS %.1f  %.2f MS  Y %.2f P %.2f D %.1f  MIP %s  %s%s%s%s%s",
                           fpsNow, lastMs, static_cast<double>(scene.camera.yaw),
                           static_cast<double>(scene.camera.pitch),
                           static_cast<double>(scene.camera.distance),
                           g_useMip ? "ON" : "OFF", filterName(g_filter),
-                          paused ? (dragging ? "  PAUSED DRAG" : "  PAUSED")
-                                 : (dragging ? "  DRAG" : ""));
+                          g_wireframe ? "  WIRE" : "", g_showBackfaces ? "  BACK" : "",
+                          g_showTiming ? "  TIME" : "",
+                          paused ? (dragging ? "  PAUSED DRAG" : (panning ? "  PAUSED PAN" : "  PAUSED"))
+                                 : dragTag);
             renderFrame(target, phase, buf, scene, o);
             // 与帧时间相关：掉帧时动画速度不变（float 累加，所以乘的是 float）。
             phase += static_cast<float>(0.35 * lastMs * 0.001);
