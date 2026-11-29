@@ -34,7 +34,7 @@
 设计文档隐含、但没有任何一条快乐路径测试会抓到的五类失败。每行都有归属任务与具名测试：
 
 1. **帧序**：描边若在 `g_sink.present()` **之前**，切到 DEPTH/GRAY/OVERDRW 时线框被整张覆写掉、**整体消失**，而在 COLOR 视图下一切正常——快乐路径抓不到。合理期待：五种视图下线框都看得见。⇒ **M7.2 `wireframe_strokes_survive_the_depth_sink_when_applied_after_it`**（把顺序不变式编码进 core 级测试）。
-2. **共享边被啃断**：就地"扇形填完就描边"会被后画三角形抹掉刚描的像素（不止共面情形），得到虚线。合理期待：一条 mesh 边在两个三角形共享时仍是完整一条线。⇒ **M7.2 `wireframe_shared_edge_survives_the_triangle_drawn_after_it`**。
+2. **后画的填充把先画的线抹掉**：就地"扇形填完就描边"时，任何**内部覆盖到该像素**的后续三角形都会擦掉它。**（实测纠正：共边三角形擦不掉——第二个三角形自己会重描同一条边，所以"共享边"不是正确的夹具；真正的症状来自**不共边**的后画三角形覆盖前一条边的中段。）** 合理期待：一条边的像素在**所有**填充完成后仍然完整。⇒ **M7.2 `wireframe_edge_survives_a_later_non_adjacent_overlap`**（第三片三角形覆盖第一条边的中段，其自身边界不与该边重合）。
 3. **计数点位置**：`++` 若落在深度测试**之后**，被遮挡的浪费就看不见（那不是 overdraw 的本义，§4.2 已定）。合理期待：重叠区计数含被深度拒绝的片元，且逐像素计数之和 == `fragmentsCovered`。⇒ **M7.3 `overdraw_counts_fragments_rejected_by_depth_test` + `overdraw_pixel_counts_sum_to_fragments_covered`**。
 4. **pan 的两轴符号**：与 `orbit` 同一族坑（`camera.h:34-40` 记录了第一版两轴都写 `+=` 导致水平反向）。写反一轴的症状不是崩溃而是"模型往反方向跑"。合理期待：光标下的点跟着光标走，两轴**各自**成立。⇒ **M7.4 `pan_keeps_the_cursor_point_under_the_cursor`**（投影断言，不是断言内部基向量）。
 5. **休眠接线 / 关闭时零成本**：新增的 `toggleBackfaces`/`toggleTiming` 若 win32 设了、main 不消费，键位"没反应"而 468 条用例全绿（现役教材：`input.h:83` 的 `windowResized` 从被赋值过、没人读）。合理期待：每个新事件字段既有 setter 又有唯一消费者；关闭的两个通道一个字节都不写。⇒ **M7.0/M7.2/M7.3 的哨兵断言 + M7.7 的消费者 grep 门**。
@@ -122,6 +122,8 @@ out=$(grep -E "warning|error" /tmp/m7-gcc.log); if [ -n "$out" ]; then echo "结
 ./build/Debug/soft_raster_tests.exe --only <名字子串>
 ./build-gcc/soft_raster_tests.exe   --only <名字子串>
 ```
+
+`--only` 过滤的是**用例名**（`SR_TEST(...)` 的标识符）子串，**不是文件名或 TU 名**：`--only pipeline_integration` 匹配 0 条而且不报错，看起来像"全绿"。要跑某个文件的全部用例就写该文件用例名的公共前缀，或者直接跑全量（M7.2 实测踩到）。
 
 ---
 
@@ -442,7 +444,7 @@ Co-Authored-By: Claude Code <noreply@anthropic.com>"
 - `collect_polygon_edges_returns_the_outline_not_the_fan_spokes`：直接调 `collectPolygonEdges`，喂一个**四边形**（`n = 4`，模拟一个被裁出近平面的三角形）⇒ 断言 `size() == 4` 且四条边恰是 `(0,1)(1,2)(2,3)(3,0)`（**闭合边在**、**扇形辐条 `(0,2)` 不在**）。端点坐标按 `Viewport` 投影算，先打印一次实测再写死（数字纪律）。
 - `collect_polygon_edges_drops_edges_wholly_outside_one_side`：`vp.width/height` 设 16×16；一条两端都在 `x < 0` 的边不入缓冲（平凡剔除，挡住 `x = -1e7` 那种巨型线段把一帧拖成几十万次循环）；一条跨边界的仍入。
 - `wireframe_triangle_has_three_edges_after_one_drawRange`：接线的端到端证据 —— `Canvas` + 32×32 的 `WireframeBuffer buf`，`c.rt.wireframe = &buf`，`backend.drawRange(triangle, st, 0, 3)` ⇒ `buf.size() == 3`。
-- `wireframe_shared_edge_survives_the_triangle_drawn_after_it`（**Review Focus 2**）：一个 16×16 画布上两个共边三角形（红/绿顶点色 FS），第二个后画且填充区**覆盖**第一条边的一半像素；`strokeWireframe` 在两者都画完之后调用 ⇒ 沿共享边取样若干像素，断言全是线色（就地描边会得到断续的白点 ⇒ 红）。
+- `wireframe_edge_survives_a_later_non_adjacent_overlap`（**Review Focus 2**，原写法"两个共边三角形"已被实测否决）：16×16 画布上先画三角形 A，再画**与 A 不共边**的三角形 C，使 C 的**内部**盖住 A 某条边的中段（C 的边界不与该边重合，故 C 自己的描边补不回被擦的像素）。`strokeWireframe` 在**全部填充之后**调用 ⇒ 沿该边取样若干像素，断言全是线色。判定的牙齿在于"就地描边"变体下**最终像素断言**必须红（而不是只靠 `buf.size()` 或某个时序快照红）：那才是 W1 存在的理由本身。共享边的两片三角形仍值得留一组断言，但它的作用是证明"重复描同一批像素无害"，不是啃边锚。
 - `wireframe_strokes_survive_the_depth_sink_when_applied_after_it`（**Review Focus 1**）：`present(Depth)` 之后再 `strokeWireframe` ⇒ 描边像素仍是线色；把顺序反过来（先描边再 present(Depth)）的等价写法作为对照断言"那时线色会被覆写掉"——**这条断言本身要写进测试**，否则将来有人把描边提前而无人察觉。
 - `wireframe_coincident_edge_survives_the_bias` / `wireframe_edge_behind_the_surface_is_culled`（hidden-line 两侧）：先画一个不透明面写进深度，再描一条端点深度与该面**相同**（`d == 已存深度`）的边 ⇒ 画得出（bias 兑现）；同一条边深度 `+0.01` ⇒ 拒。两条放一起才能证明 bias 既不是 0 也不是天文数字。
 
@@ -491,7 +493,7 @@ inline void strokeWireframe(RenderTarget& target, const WireframeBuffer& buf, ui
 | 收集范围写成扇形边 `(0,k),(0,k+1)` | `..._outline_not_the_fan_spokes` |
 | 去掉闭合边（`k < n-1`） | 同上（size 3≠4） |
 | 描边提到 `present()` 之前 | `..._survives_the_depth_sink_...` |
-| 就地描边（在 `rasterOne` 末尾直接 stroke，不收集） | `..._shared_edge_survives_...`（这正是 W1 存在的理由，变异必须杀得掉） |
+| 就地描边（在 `rasterOne` 末尾直接 stroke，不收集） | `..._survives_a_later_non_adjacent_overlap` 的**最终像素断言**（不是 `buf.size()`、不是时序快照）——**实测教训**：两片共边三角形杀不掉这个变异，因为后画那片会自己重描共享边 |
 | 去掉平凡剔除 | `..._drops_edges_wholly_outside_one_side` |
 
 - [ ] **Step 7: Commit** `feat(render): M7.2 线框延迟描边（轮廓边收集 + sink 后统一描边，帧序不变式有锚）`
