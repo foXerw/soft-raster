@@ -54,7 +54,7 @@ M7 交付了 overdraw 视图、真线框、分阶段计时 HUD。但它们的**�
 - **C4**：`<windows.h>` 只在 `src/app/`。`parseViewMode` 进 `view_mode.cpp`（该 TU 已被 tests 链接，M6.5 先例）。
 - **零警告地板**：MSVC `/W4 /utf-8`、GNU `-Wall -Wextra -ffp-contract=off`。
 - **新文件必须手工列进 CMakeLists**（本里程碑**不新增文件**，只改既有文件。终审修复波 2026-11-30 放宽的唯一例外：`scripts/verify-m711-debug-flags.sh`——黑盒 CLI 关系校验、不进构建系统，理由见计划 Global Constraints 同条）。
-- **行数中性**：改既有注释时保持行数（`docs/guide` 对 `main.cpp` 有 **31 处出现 / 29 个不同的 (文件:行号) 对**，口径 `docs/guide/*.md`、`src/app/` 前缀与裸文件名两种写法都计入，命令 `grep -o 'main\.cpp:[0-9]\+' docs/guide/*.md | wc -l`（对数再 `| sort -u`）；`docs/notes/` 另有 17 处（`grep -rho 'main\.cpp:[0-9][0-9,-]*' docs/notes/ | wc -l`）。旧值"34 条"不可复现，2026-11-30 终审修复波实测改正；`cmdline.cpp` 有若干 `file:line` 引用）。
+- **行数中性**：改既有注释时保持行数（`docs/guide` 对 `main.cpp` 有 **31 处出现 / 29 个不同的 (文件:行号) 对**，口径 `docs/guide/*.md`、`src/app/` 前缀与裸文件名两种写法都计入，命令 `grep -o 'main\.cpp:[0-9]\+' docs/guide/*.md | wc -l`（对数再 `| sort -u`）；`docs/notes/` 另有 **18 处**（`cf843a8` 上实测快照，口径含 `tests/main.cpp` 的同名命中、已计入；该数随 notes 追加而增长，只作参考、判据是命令本身：`grep -rho 'main\.cpp:[0-9][0-9,-]*' docs/notes/ | wc -l`）。旧值"34 条"不可复现、修复波首稿的"17 处"也被自身追加作废（微型补波改正）；`cmdline.cpp` 有若干 `file:line` 引用）。
 - **用例数口径 = 测试二进制打印的执行条数**（起点 505）。
 - **肉眼门前不得生成参考图**（纪律 ④）；Release 验证一律 `--clean-first`（纪律 ③）。
 

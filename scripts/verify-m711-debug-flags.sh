@@ -49,26 +49,45 @@ run() {  # run <name> [旗标...]：跑一次 640×360 单帧离屏出图，记�
     MD5[$name]="$(md5sum "$out" | cut -d' ' -f1)"
 }
 
+# 三个 expect_* 都先取守：set -u 下若某次 run 失败导致 MD5 键缺失（微型补波复审：
+# 旧版 expect_eq 直接展开 ${MD5[$2]} 会以 unbound variable 死在中途），响亮记 FAIL 再返回。
 expect_eq() {  # expect_eq <A> <B> <一行理由>
-    if [ -n "${MD5[$1]:-}" ] && [ "${MD5[$1]}" = "${MD5[$2]}" ]; then
+    if ! [[ -v MD5[$1] && -v MD5[$2] ]]; then
+        echo "FAIL  $1 == $2   # $3   [前置运行失败，缺 md5]"
+        fail=1
+        return
+    fi
+    if [ "${MD5[$1]}" = "${MD5[$2]}" ]; then
         echo "PASS  $1 == $2   # $3"
     else
-        echo "FAIL  $1 == $2   # $3   [${MD5[$1]:-缺} vs ${MD5[$2]:-缺}]"
+        echo "FAIL  $1 == $2   # $3   [${MD5[$1]} vs ${MD5[$2]}]"
         fail=1
     fi
 }
 
 expect_ne() {  # expect_ne <A> <B> <一行理由>
-    if [ -n "${MD5[$1]:-}" ] && [ -n "${MD5[$2]:-}" ] && [ "${MD5[$1]}" != "${MD5[$2]}" ]; then
+    if ! [[ -v MD5[$1] && -v MD5[$2] ]]; then
+        echo "FAIL  $1 != $2   # $3   [前置运行失败，缺 md5]"
+        fail=1
+        return
+    fi
+    if [ "${MD5[$1]}" != "${MD5[$2]}" ]; then
         echo "PASS  $1 != $2   # $3"
     else
-        echo "FAIL  $1 != $2   # $3   [${MD5[$1]:-缺} vs ${MD5[$2]:-缺}]"
+        echo "FAIL  $1 != $2   # $3   [${MD5[$1]} == ${MD5[$2]}]"
         fail=1
     fi
 }
 
-expect_stdout() {  # expect_stdout <name> <grep 样式> <理由>：防止"图像等式"因旗标被整体忽略而空转成立
-    if grep -q "$2" "$tmp/$1.txt"; then
+expect_stdout() {  # expect_stdout <name> <固定字符串> <理由>：防止"图像等式"因旗标被整体忽略而空转成立
+    if [ ! -f "$tmp/$1.txt" ]; then
+        echo "FAIL  $1 的 stdout 含 '$2'   # $3   [缺 stdout 捕获文件]"
+        fail=1
+        return
+    fi
+    # -F 是修过的守卫（微型补波 Important #1）：旧版 BRE 把 "[timing]" 读成字符类
+    # {t,i,m,n,g}，任何含这些字母的行（如 [offscreen] 汇总行）都命中 ⇒ 守卫恒真。
+    if grep -qF "$2" "$tmp/$1.txt"; then
         echo "PASS  $1 的 stdout 含 '$2'   # $3"
     else
         echo "FAIL  $1 的 stdout 含 '$2'   # $3"

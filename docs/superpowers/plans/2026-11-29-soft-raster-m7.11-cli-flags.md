@@ -20,7 +20,7 @@
 - **`parseViewMode` 与 `parseShadeMode` 必须不同形**：后者"非法值回默认"（`scene.cpp:163-168`），前者"非法值必须报错"——CLI 上静默回退意味着"回归跑的是 COLOR 而你以为在测 OVERDRW"。注释里写这条区别。
 - **两套名字不许合并**：输入名是 `color` / `depth` / `gray` / `normal` / `overdraw`（小写、全称；报错文案里连写的形式一律用竖线分隔 `color|depth|gray|normal|overdraw`，那串是**契约**、测试断言它），HUD 显示名是 `COLOR/DEPTH/GRAY/NORMAL/OVERDRW`（大写、`OVERDRW` 是 7 字符的位图字体宽度预算）。复用 `planView(...).name` 当输入接口会把显示契约变成 CLI 契约。
 - **零警告地板**：MSVC `/W4 /utf-8`、GNU `-Wall -Wextra -ffp-contract=off`。
-- **行数中性**：改既有注释时保持行数（`docs/guide` 对 `main.cpp` 有 **31 处出现 / 29 个不同的 (文件:行号) 对**，口径 `docs/guide/*.md`、`src/app/` 前缀与裸文件名两种写法都计入，命令 `grep -o 'main\.cpp:[0-9]\+' docs/guide/*.md | wc -l`（对数再 `| sort -u`）；`docs/notes/` 另有 17 处：`grep -rho 'main\.cpp:[0-9][0-9,-]*' docs/notes/ | wc -l`。旧值"34 条"不可复现，2026-11-30 终审修复波实测改正，计数教训见 notes 的 M7.11 待办小节；对 `cmdline.cpp` 有若干 `file:line` 引用）。加代码不可避免地理赔不了 ⇒ 收尾任务统一重锚。
+- **行数中性**：改既有注释时保持行数（`docs/guide` 对 `main.cpp` 有 **31 处出现 / 29 个不同的 (文件:行号) 对**，口径 `docs/guide/*.md`、`src/app/` 前缀与裸文件名两种写法都计入，命令 `grep -o 'main\.cpp:[0-9]\+' docs/guide/*.md | wc -l`（对数再 `| sort -u`）；`docs/notes/` 另有 **18 处**（`cf843a8` 上实测快照，口径含 `tests/main.cpp` 的同名命中、已计入；该数随 notes 追加而增长，只作参考、判据是命令本身：`grep -rho 'main\.cpp:[0-9][0-9,-]*' docs/notes/ | wc -l`）。旧值"34 条"不可复现、修复波首稿的"17 处"也被自身追加作废（微型补波改正），计数教训见 notes 的 M7.11 待办小节；对 `cmdline.cpp` 有若干 `file:line` 引用）。加代码不可避免地理赔不了 ⇒ 收尾任务统一重锚。
 - **用例数口径 = 测试二进制打印的执行条数**（起点 **505**）。
 - **新文件**：本计划**不新建任何文件**，所以 `CMakeLists.txt` 不该出现在 diff 里。
   - **终审修复波放宽（主控裁定 2026-11-30）**：唯一例外是 `scripts/verify-m711-debug-flags.sh`——旗标生效性证据原只活在 gitignored 报告里，不补这条可重跑的关系校验，M8 的后端一致性工作就没有任何 debug 视图守卫；脚本走黑盒 CLI 断言、不接入 CMake/CTest，`CMakeLists.txt` 仍不进 diff。
