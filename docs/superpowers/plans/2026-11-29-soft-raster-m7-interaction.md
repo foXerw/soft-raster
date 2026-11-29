@@ -37,7 +37,7 @@
 2. **共享边被啃断**：就地"扇形填完就描边"会被后画三角形抹掉刚描的像素（不止共面情形），得到虚线。合理期待：一条 mesh 边在两个三角形共享时仍是完整一条线。⇒ **M7.2 `wireframe_shared_edge_survives_the_triangle_drawn_after_it`**。
 3. **计数点位置**：`++` 若落在深度测试**之后**，被遮挡的浪费就看不见（那不是 overdraw 的本义，§4.2 已定）。合理期待：重叠区计数含被深度拒绝的片元，且逐像素计数之和 == `fragmentsCovered`。⇒ **M7.3 `overdraw_counts_fragments_rejected_by_depth_test` + `overdraw_pixel_counts_sum_to_fragments_covered`**。
 4. **pan 的两轴符号**：与 `orbit` 同一族坑（`camera.h:34-40` 记录了第一版两轴都写 `+=` 导致水平反向）。写反一轴的症状不是崩溃而是"模型往反方向跑"。合理期待：光标下的点跟着光标走，两轴**各自**成立。⇒ **M7.4 `pan_keeps_the_cursor_point_under_the_cursor`**（投影断言，不是断言内部基向量）。
-5. **休眠接线 / 关闭时零成本**：新增的 `toggleBackfaces`/`toggleTiming` 若 win32 设了、main 不消费，键位"没反应"而 476 条用例全绿（现役教材：`input.h:83` 的 `windowResized` 从被赋值过、没人读）。合理期待：每个新事件字段既有 setter 又有唯一消费者；关闭的两个通道一个字节都不写。⇒ **M7.0/M7.2/M7.3 的哨兵断言 + M7.7 的消费者 grep 门**。
+5. **休眠接线 / 关闭时零成本**：新增的 `toggleBackfaces`/`toggleTiming` 若 win32 设了、main 不消费，键位"没反应"而 468 条用例全绿（现役教材：`input.h:83` 的 `windowResized` 从被赋值过、没人读）。合理期待：每个新事件字段既有 setter 又有唯一消费者；关闭的两个通道一个字节都不写。⇒ **M7.0/M7.2/M7.3 的哨兵断言 + M7.7 的消费者 grep 门**。
 
 ---
 
@@ -85,7 +85,12 @@
 
 **基线（实测于 2026-11-29，HEAD `4f8aa1f`，工作区干净）**
 
-- 用例数：`grep -rho "SR_TEST(" tests/ | wc -l` ⇒ **476**（设计文档写的"468+"是更早的数）。
+- 用例数：**基线 468**，判据是测试**二进制打印的执行条数**（`./build/Debug/soft_raster_tests.exe` 的收尾行）。
+  `grep -rho "SR_TEST(" tests/ | wc -l` 会得 **476**，恒多 **8** —— 来源是 `harness.h:5`（注释里的用法示例）
+  与 `harness.h:65`（`#define SR_TEST(name)`）两处字面量，加上 `test_golden_lit.cpp` 的 `#else` 分支里
+  那些只为"图缺失时报错"存在的 skip 桩。**验收数字一律用二进制口径**；grep 口径只能用来发现
+  "某个 TU 一条都没登记"（那是漏列 CMakeLists 的征兆），不能当执行数。
+  （M7.0 实施时实跑核对：基线 468、加 4 条后打印 472、grep 480 ⇒ 差 8 得到两次独立复现。）
 - golden md5：`md5sum assets/golden/*.bmp` ⇒
   `e3b881c12c47aa8fc61d045152af3862  m3_cube.bmp` /
   `1f767a114a49d38c454448eec4465d51  m4_textured_cube.bmp` /
@@ -243,7 +248,7 @@ struct RenderTarget {
 
 - [ ] **Step 6: 跑用例通过 + 规程 A 全量**
 
-Expected: 4 条新用例 PASS；总数 476 → **480**（`grep -rho "SR_TEST(" tests/ | wc -l` 复核，并核对 ctest 打印的条数一致——不一致说明有 TU 没被列进 CMakeLists）；既有 golden 三条仍 PASS。
+Expected: 4 条新用例 PASS；**二进制打印的执行条数 468 → 472**（grep 口径同时 476 → 480，恒差 8，见上面"基线"）；既有 golden 三条仍 PASS。
 
 - [ ] **Step 7: 变异验证**（逐个改实现、重跑、**每次都必须断言级红而不是崩溃**，改完全部还原）
 
@@ -251,9 +256,9 @@ Expected: 4 条新用例 PASS；总数 476 → **480**（`grep -rho "SR_TEST(" t
 |---|---|
 | `add` 里 `values[y * width + x]`（拿 width 当 stride） | `..._addresses_by_stride_not_width` |
 | `add` 去掉 `if (v < 255)`（回绕） | `..._saturates_at_255...` |
-| `add` 去掉 `contains` 守卫 | `..._addresses_...`（越界写坏 `mem` ⇒ 该用例的 padding 断言红） |
-| `clear` 按 `width` 而非 `stride` 逐行推进 | `..._clear_zeroes_the_view_rect_only` |
-| `read` 越界返回 `255` | `..._null_values_is_a_noop...` + `..._clear_zeroes_the_view_rect_only` |
+| `add` 去掉 `contains` 守卫 | `..._addresses_by_stride_not_width` 的**越界 `add` 段**（界外坐标写进来会污染 padding/邻居格）。**实跑教训**：只喂界内坐标的 add 断言杀不掉这个变异，而 `nullptr` 用例只会段错误——crash 不是证据，所以越界 `add` 必须有自己的断言。 |
+| `clear` 按 `width` 而非 `stride` 逐行推进（或整块 memset） | `..._clear_zeroes_the_view_rect_only`（padding 槽位被清 ⇒ 红） |
+| `read` 越界返回 `255` | `..._addresses_by_stride_not_width`（`read(4,2)`/`read(2,3)` 两处越界读；**实测纠正**：`..._null_values...` 与 `..._clear...` 的读全在界内或走 null 分支，杀不掉它） |
 
 - [ ] **Step 8: Commit**
 
@@ -390,7 +395,7 @@ void sr::strokeLine(ColorTarget& color, const DepthTarget& depth, const WireSegm
 
 - [ ] **Step 5: 规程 A + 规程 B**（本任务起 g++ 侧必须过：新 TU + 新类型是两侧差异最容易冒的地方）
 
-Expected: `wire_line_*` 5 条 PASS，总数 485；两侧零警告。
+Expected: `wire_line_*` 5 条 PASS，执行条数 472 → **477**；两侧零警告。
 
 - [ ] **Step 6: 变异验证**
 
@@ -886,7 +891,7 @@ SR_TEST(mouse_right_button_is_a_held_state_like_the_left) {
 
 - [ ] **Step 4: 消费者 grep 门（Review Focus 5，替代跑不到的单测）**
 
-每个新事件字段必须**既有 setter 又有唯一消费者**——`input.h:83` 的 `windowResized` 是"有声明、有清零、从不赋值、从不读"的现役教材，而 476 条用例对它全绿。
+每个新事件字段必须**既有 setter 又有唯一消费者**——`input.h:83` 的 `windowResized` 是"有声明、有清零、从不赋值、从不读"的现役教材，而 468 条用例对它全绿。
 
 ```bash
 for k in toggleWireframe toggleBackfaces toggleTiming; do
@@ -1095,7 +1100,7 @@ done
 
 - [ ] **Step 5: 用例数与 README 同步**：`grep -rho "SR_TEST(" tests/ | wc -l` 与 ctest 打印的数核对一致（不一致 = 有 TU 没列进 `CMakeLists.txt:92-147`，立刻补）；README 的按键表与运行示例逐条改完，并按规程 A/B 最后各跑一次。
 
-- [ ] **Step 6: ledger**（`.superpowers/sdd/` 下 M7 目录；**它在 gitignore 里，删工作区等于销毁全部 Rulings**）—— 记：三条偏离及理由（**含 2026-11-29 产品方"三处全认"的批准记录**——设计文档 §4.4/§9 的原文与计划的差异必须有裁决来源，否则下个里程碑会把它们当未落实的设计改回去）、D23 示例更正（非推翻规则）、§4.4 的两处 builder check 落点、用例数基线 476 → 实测值、离屏字节锚的前后 md5。
+- [ ] **Step 6: ledger**（`.superpowers/sdd/` 下 M7 目录；**它在 gitignore 里，删工作区等于销毁全部 Rulings**）—— 记：三条偏离及理由（**含 2026-11-29 产品方"三处全认"的批准记录**——设计文档 §4.4/§9 的原文与计划的差异必须有裁决来源，否则下个里程碑会把它们当未落实的设计改回去）、D23 示例更正（非推翻规则）、§4.4 的两处 builder check 落点、用例数基线（**二进制打印口径 468** → 收尾实测值；grep 口径恒多 8，别混用）、离屏字节锚的前后 md5。
 
 - [ ] **Step 7: 规程 A + 规程 B 各一次全量，然后 commit**
 
