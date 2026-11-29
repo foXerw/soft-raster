@@ -11,9 +11,11 @@ namespace sr {
 namespace {
 
 // 整条边是否躺在画布某一侧之外：左右同判（两端都严格 <0，或都严格 >width），上下同理
-// ⇒ 一共 4 个半平面。
-// 判据取严格比较——两端都严格越过 0 或 width 时，线段上每个坐标取整后仍落在合法列/行
-// 之外，剔掉绝不误伤穿入画布的边；端点恰在线上（=0、=width）一律保留，宁松勿紧。
+// ⇒ 一共 4 个半平面，几何的"同一侧"判据；穿入画布的边必有一端在界内，不会被误剔。
+// 欠账要说清：负侧两端都落在 (−0.5, 0) 这条半像素带里时，strokeLine 的 lroundf 仍能
+// 把它们归到合法的第 0 列（或第 0 行）、本可着墨，却也一起被剔——判据按简报的严格
+// x<0，且 drawRange 根本走不到这条带（裁剪后顶点投影落在 [0,width] 内），缝隙只可能是
+// 理论上的。（正侧无此问题：严格 >width 取整后必然 ≥width，即非法列。）
 inline bool whollyOutside(float a, float b, int hi) {
     const float limit = static_cast<float>(hi);
     return (a < 0.0f && b < 0.0f) || (a > limit && b > limit);
@@ -24,14 +26,19 @@ inline bool whollyOutside(float a, float b, int hi) {
 void collectPolygonEdges(const ClipVertex* clipped, int n, const Viewport& vp, WireframeBuffer& out) {
     // 防御（契约在 wireframe.h）：裁剪输出只可能是 0 或 3..kMaxClippedVerts。
     if (n < 3 || n > kMaxClippedVerts) return;
-    // 每个顶点只投影一次（不是每条边两次）：描边的端点坐标与深度必须来自同一个
-    // ScreenVertex，两次 project 出两个略有浮点差的副本是最不要的"优化"。
+    // 每个顶点投影一次（n 次，不是按边 2n 次）：project 是纯函数，两侧编译路径都关了
+    // FMA（-ffp-contract=off / /fp:precise），同一输入两次算**逐位相同**——所以这里的
+    // 讲究不是防浮点漂移，而是开销与单源：坐标与深度永远出自同一次投影，将来谁要
+    // "顺手"另算深度，必须先明着破坏这个不变式。
     ScreenVertex sv[kMaxClippedVerts];
     for (int k = 0; k < n; ++k) sv[k] = vp.project(clipped[k]);
     for (int k = 0; k < n; ++k) {
         const ScreenVertex& a = sv[k];
-        // k+1 mod n：轮廓自然闭合，闭合边 (n-1,0) 与其余边同等对待——扇形辐条
-        // (0,k),(0,k+1) 长不出这条边，也少掉轮廓，n>3 的多边形上二者可分辨。
+        // k+1 mod n：轮廓就是 (0,1)..(n-2,n-1),(n-1,0) 这 n 个相邻对。它刻意不是按扇形
+        // 分解 (0,t,t+1) 的边集描——那个边集 = 轮廓 ∪ 内部对角线 (0,2)..(0,n-2)：闭合边
+        // (n-1,0) 恰是最后一个子三角形 (0,n-2,n-1) 的 (0,n-1) 边，**根本不缺**，缺的是
+        // "多出的对角线穿过内部"。n=3 时扇形就是单片子三角形、两者重合 ⇒ 只有四边形
+        // 夹具分得开。契约措辞以 wireframe.h 为准。
         const ScreenVertex& b = sv[(k + 1) % n];
         // 平凡剔除的理由见 wireframe.h：步进器不夹坐标，巨型线段要靠这里挡住。
         if (whollyOutside(a.pos.x, b.pos.x, vp.width)) continue;
