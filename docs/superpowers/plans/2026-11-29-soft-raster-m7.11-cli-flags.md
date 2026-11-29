@@ -274,10 +274,14 @@ $S --view overdraw --out /tmp/o1.bmp     >/dev/null
 $S --view overdraw --out /tmp/o2.bmp     >/dev/null
 $S --wireframe   --out /tmp/w.bmp        >/dev/null
 $S --timing      --out /tmp/t.bmp        >/dev/null
-$S --backfaces   --out /tmp/b0.bmp       >/dev/null      # 无 --obj ⇒ 立方体 ⇒ 应有变化
+$S --backfaces   --out /tmp/b0.bmp       >/dev/null      # 无 --obj ⇒ 立方体；COLOR 下**必然与 a 相同**（背面被深度挡住，M2 notes §4），所以生效性证据在下面两行
+$S --view overdraw --out /tmp/ov0.bmp    >/dev/null      # overdraw 数的是覆盖片元（含被深度拒掉的）
+$S --view overdraw --backfaces --out /tmp/ov1.bmp >/dev/null
 $S --backfaces --obj assets/obj/twomats.obj --out /tmp/b1.bmp >/dev/null
 $S --obj assets/obj/twomats.obj --out /tmp/b2.bmp >/dev/null
-md5sum /tmp/a.bmp /tmp/d.bmp /tmp/g.bmp /tmp/o1.bmp /tmp/o2.bmp /tmp/w.bmp /tmp/t.bmp /tmp/b0.bmp /tmp/b1.bmp /tmp/b2.bmp
+md5sum /tmp/a.bmp /tmp/d.bmp /tmp/g.bmp /tmp/o1.bmp /tmp/o2.bmp /tmp/w.bmp /tmp/t.bmp /tmp/b0.bmp /tmp/ov0.bmp /tmp/ov1.bmp /tmp/b1.bmp /tmp/b2.bmp
+$S --bench 20 --backfaces 2>&1 | grep -E "\[bench\]"
+$S --bench 20 2>&1 | grep -E "\[bench\]"
 ```
 Expected，逐条判定并写进报告（**只贴 md5 不算判定**）：
 - `o1 == o2`（确定性）；`a` 与 `d`/`g`/`w` 两两不同（旗标真生效）；
