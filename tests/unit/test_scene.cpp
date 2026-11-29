@@ -920,6 +920,7 @@ SR_TEST(timing_hud_line_prints_the_five_stage_breakdown) {
 SR_TEST(timing_hud_line_labels_every_field_so_a_swap_is_visible) {
     // Ruling 67 的两值互换：把 V 与 R 换一组不同的数，输出里前两个与第四个数必须跟着换。
     // "只证明读了、没证明读的是哪一个"是本项目反复扫出来的那一类假测试。
+    // 分工别误读：本条对 C↔S 互换是盲的（变异实测），钉住那一对的是上一条的精确串——勿把上一条当冗余删。
     sr::FrameStats a; a.msVertex = 1.0; a.msClip = 2.0; a.msSetup = 3.0; a.msRaster = 4.0; a.msTotal = 5.0;
     sr::FrameStats b = a; b.msVertex = 4.0; b.msRaster = 1.0;
     const std::string sa = app::timingHudLine(a), sb = app::timingHudLine(b);

@@ -26,7 +26,7 @@ class OutputSink {
 class DebugViewSink final : public OutputSink {
   public:
     // 只有 Color/Depth/Gray/Overdraw：Normal 不是 sink 视图（它是 FS，见上方分界），
-    // 所以这个枚举**不加** Normal —— 视图状态在 app::ViewMode（4 个）。
+    // 所以这个枚举**不加** Normal —— 视图状态在 app::ViewMode（5 个）。
     enum class View : uint8_t { Color, Depth, Gray, Overdraw };
 
     void present(RenderTarget& target) override;

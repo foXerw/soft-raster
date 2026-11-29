@@ -555,7 +555,7 @@ int runWindow(const app::AppOptions& o) {
             char buf[200];
             // 两键标签各自成立、同按要都报（M7.8 评审裁定）：只写 DRAG 会说漏"这一帧 pan
             // 也真的动了"。DRAG=左键 orbit、PAN=右键平移（§4.4 的 minor 裁定保留：平移时
-            // 不许误显示 DRAG）。最长组合串约 96 字符，buf[200] 余量充足。
+            // 不许误显示 DRAG）。最长组合串约 101 字符、PAUSED 变体约 108，buf[200] 余量充足。
             const char* dragTag = dragging && panning ? "  DRAG+PAN" : dragging ? "  DRAG" : panning ? "  PAN" : "";
             std::snprintf(buf, sizeof(buf),
                           "FPS %.1f  %.2f MS  Y %.2f P %.2f D %.1f  MIP %s  %s%s%s%s%s",

@@ -26,10 +26,10 @@ inline bool whollyOutside(float a, float b, int hi) {
 void collectPolygonEdges(const ClipVertex* clipped, int n, const Viewport& vp, WireframeBuffer& out) {
     // 防御（契约在 wireframe.h）：裁剪输出只可能是 0 或 3..kMaxClippedVerts。
     if (n < 3 || n > kMaxClippedVerts) return;
-    // 每个顶点投影一次（n 次，不是按边 2n 次）：project 是纯函数，两侧编译路径都关了
-    // FMA（-ffp-contract=off / /fp:precise），同一输入两次算**逐位相同**——所以这里的
-    // 讲究不是防浮点漂移，而是开销与单源：坐标与深度永远出自同一次投影，将来谁要
-    // "顺手"另算深度，必须先明着破坏这个不变式。
+    // 每个顶点投影一次（n 次，不是按边 2n 次）：project 是纯函数，两条编译路径都不做
+    // FMA 收缩（gcc 显式 -ffp-contract=off；MSVC 靠默认 /fp:precise、CMakeLists 未设），
+    // 同一输入两次算**逐位相同**——这里的讲究不是防浮点漂移，而是开销与单源：坐标与深度
+    // 永远出自同一次投影，将来谁要"顺手"另算深度，必须先明着破坏这个不变式。
     ScreenVertex sv[kMaxClippedVerts];
     for (int k = 0; k < n; ++k) sv[k] = vp.project(clipped[k]);
     for (int k = 0; k < n; ++k) {

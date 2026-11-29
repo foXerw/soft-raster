@@ -248,6 +248,6 @@ SR_TEST(overdraw_channel_off_writes_not_a_byte) {   // 反目标 #4
     sr::FrameStats s;
     auto st = makeDepthState(c, s);
     backend.drawRange(m, st, 0, 6);
-    SR_ASSERT(s.fragmentsCovered > 0);   // null 门若改成崩或改成恒开，这条用例当场以断言红
+    SR_ASSERT(s.fragmentsCovered > 0);   // null 门两种变异都 abort 现形（非断言级红，牙齿见上）
     for (size_t i = 0; i < od.size(); ++i) SR_ASSERT_EQ(od[i], 0xAB);
 }

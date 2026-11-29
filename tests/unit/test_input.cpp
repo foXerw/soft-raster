@@ -66,8 +66,8 @@ SR_TEST(new_event_fields_default_off_and_are_independent) {
 }
 
 SR_TEST(mouse_right_button_is_a_held_state_like_the_left) {
-    // 右键从"M7 起有真实用途"，所以它必须与左键同一条纪律：跨帧持续（`MouseButtons`
-    // 存在的理由就是这一条，见 input.h:9-15 的"拖拽一卡一卡"教训）。
+    // 右键已有真实用途（M7.8 起被 main.cpp 消费做平移），所以它必须与左键同一条纪律：
+    // 跨帧持续（`MouseButtons` 存在的理由就是这一条，见 input.h:9-15 的"拖拽一卡一卡"教训）。
     app::MouseButtons b;
     b.setRight(true);
     for (int i = 0; i < 3; ++i) { app::InputState f; b.seed(f); SR_ASSERT(f.rightPressed); }
