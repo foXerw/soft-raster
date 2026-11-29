@@ -195,7 +195,7 @@ SR_TEST(normal_view_encodes_N_to_half_float_and_is_gamma_encoded_once) {
 // ---- Step 1: D23 的路由表 ----------------------------------------------------
 
 SR_TEST(planView_routes_normal_to_an_FS_and_depth_gray_to_sinks) {
-    // 枚举值 = V 循环顺序（main.cpp 的 %4 依赖 static_cast<int>），钉住。
+    // 枚举值 = V 循环顺序（main.cpp 的 %5 依赖 static_cast<int>），钉住。
     SR_ASSERT_EQ(static_cast<int>(app::ViewMode::Color), 0);
     SR_ASSERT_EQ(static_cast<int>(app::ViewMode::Depth), 1);
     SR_ASSERT_EQ(static_cast<int>(app::ViewMode::Gray), 2);

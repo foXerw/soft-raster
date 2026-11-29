@@ -122,7 +122,7 @@ SR_TEST(overdraw_view_ramp_goes_cold_to_warm_and_plateaus_at_the_top) {
 
     // packed 布局是 BGRA：bits 0-7 = B、bits 16-23 = R（本文件 0xFF112233u 的同形约定）
     const uint32_t lo = c.rt.color.readPacked(0, 0);         // n = 1 ⇒ 冷
-    SR_ASSERT((lo & 0xFF) > ((lo >> 16) & 0xFF));            // 蓝 > 红（harness 没有 GT/GE，只有四个宏）
+    SR_ASSERT((lo & 0xFF) > ((lo >> 16) & 0xFF));            // 蓝 > 红（harness 没有 GT/GE，只有四个断言宏）
     const uint32_t hi = c.rt.color.readPacked(top - 1, 0);   // n = top ⇒ 暖
     SR_ASSERT(((hi >> 16) & 0xFF) > (hi & 0xFF));            // 红 > 蓝
     // 平台：n = top+1 与 n = 16 必须**逐字节相等**（同一个夹取值走两次 pow，两侧编译器都相等）。
