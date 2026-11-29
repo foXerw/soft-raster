@@ -1080,7 +1080,7 @@ Expected: 三张 golden md5 不变；离屏帧与基线**逐字节相同**；导
 - [ ] **Step 9: 反目标自检**（§7.3；每条给出你查的命令，别只写"已检查"）
 
 - `Varyings` 不变：`git diff main -- src/render/vertex.h` 必须空。
-- 关闭零成本：`grep -n "overdraw\|wireframe" src/render/render_backend.cpp` 只有两行，且都在 `nullptr` 守卫之内。
+- 关闭零成本：`grep -n "overdraw\|wireframe" src/render/render_backend.cpp` 只有**三处**（M7.9 实测：`:14` 的 `#include` + `:86` 累加 + `:153` 收集），后两处都在 `nullptr` 守卫之内（`:86` 的门在 `add()` 内部的 `contains()`）。原写"只有两行"漏数了 include。
 - 无虚派发：新代码里没有 `virtual`；`strokeLine` 是自由函数、`add` 是头文件内联。
 - D23 分界注释仍说清"逐像素→FS / 整张缓冲→sink"，且不再把 overdraw 挂在 FS 侧：`grep -n "overdraw" src/render/sink.h src/app/view_mode.h`。
 
