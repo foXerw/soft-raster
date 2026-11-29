@@ -567,10 +567,15 @@ SR_TEST(overdraw_view_ramp_goes_cold_to_warm_and_plateaus_at_the_top) {
     // 平台：n = top+1 与 n = 16 必须**逐字节相等**（同一个夹取值走两次 pow，两侧编译器都相等）。
     // 它证明夹住画面的是**可视化上限**，不是 uint8_t 的 255 饱和。
     SR_ASSERT_EQ(c.rt.color.readPacked(top, 0), c.rt.color.readPacked(15, 0));
-    // 单调：n 从 1 到 top 时 (R − B) 不降（抓"两通道写反"与"漏了 min 夹取"）
-    for (int i = 1; i < top; ++i) {
-        const uint32_t a = c.rt.color.readPacked(i - 1, 0), b = c.rt.color.readPacked(i, 0);
-        SR_ASSERT((((b >> 16) & 0xFF) - (b & 0xFF)) >= (((a >> 16) & 0xFF) - (a & 0xFF)));
+    // 单调：n 从 1 到 top 时 (R − B) 不降。**必须转成有符号再相减**：`(uint32)R - (uint32)B`
+    // 在冷端（R < B）会回绕成一个巨大正数，于是这条断言会把**正确实现**判红（M7.3 实测踩到，
+    // 变异 2 的证据顺带证明了它抓不到 min 夹取——那是平台段断言的活）。
+    int prev = -256;
+    for (int i = 0; i < top; ++i) {
+        const uint32_t p = c.rt.color.readPacked(i, 0);
+        const int diff = static_cast<int>((p >> 16) & 0xFF) - static_cast<int>(p & 0xFF);
+        SR_ASSERT(diff >= prev);
+        prev = diff;
     }
 }
 
