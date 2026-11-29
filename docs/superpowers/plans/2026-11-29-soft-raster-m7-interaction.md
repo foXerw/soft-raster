@@ -125,8 +125,9 @@ out=$(grep -E "warning|error" /tmp/m7-gcc.log); if [ -n "$out" ]; then echo "结
 **Files:**
 - Modify: `src/render/render_target.h`（在 `DepthTarget` 之后、`RenderTarget` 之前插入新类型；`RenderTarget` 在 `:52-55`）
 - Modify: `src/render/render_target.cpp`
-- Modify: `src/app/main.cpp`（只加全局与基线，不改逻辑）
 - Test: `tests/unit/test_render_target.cpp`（末尾追加）
+
+（本任务**不碰 `main.cpp`**——开关全局要到真正消费它的 M7.8/M7.9 才声明，提前 nine 个任务放三个没人读的变量，既可能被 g++ 的 `-Wunused` 系列挑出来，也正是本项目"声明了没人读的字段"那一族反面教材。）
 
 **Interfaces:**
 - Produces: `sr::OverdrawTarget{uint8_t* values; int width; int height; int stride;}` + `clear()/add(int,int)/read(int,int) const/contains(int,int) const`；`sr::RenderTarget` 多一个字段 `overdraw`（默认 `values == nullptr` = 本帧不计数）。M7.3 消费 `add`，M7.3 的 sink 消费 `read`。
@@ -240,33 +241,24 @@ struct RenderTarget {
 };
 ```
 
-- [ ] **Step 6: 在 `main.cpp` 的匿名命名空间加全局**（紧跟 `g_viewMode`（`:68`）**之后**插入，别插在 `:62-65` 中间——guide 有 5 条引用指那一段）
-
-```cpp
-// M7 的三个应用开关。默认全关：关掉时逐字节等于 M6（§7 的硬验收），且离屏基线帧不变。
-bool g_wireframe = false;      // W：真线框（M2 的背面演示已挪到 B）
-bool g_showTiming = false;     // T：HUD 第 4 行分阶段 ms。默认关是刻意的——它是数字噪声，
-                               // 常开会糊掉画面，而"看不见"不影响任何其它验收。
-std::vector<uint8_t> g_overdraw;   // overdraw 计数内存（仅 OVERDRW 视图那一帧被接进 target）
-```
-
-- [ ] **Step 7: 跑用例通过 + 规程 A 全量**
+- [ ] **Step 6: 跑用例通过 + 规程 A 全量**
 
 Expected: 4 条新用例 PASS；总数 476 → **480**（`grep -rho "SR_TEST(" tests/ | wc -l` 复核，并核对 ctest 打印的条数一致——不一致说明有 TU 没被列进 CMakeLists）；既有 golden 三条仍 PASS。
 
-- [ ] **Step 8: 变异验证**（逐个改实现、重跑、**每次都必须断言级红而不是崩溃**，改完全部还原）
+- [ ] **Step 7: 变异验证**（逐个改实现、重跑、**每次都必须断言级红而不是崩溃**，改完全部还原）
 
 | 变异 | 预期变红的用例 |
 |---|---|
 | `add` 里 `values[y * width + x]`（拿 width 当 stride） | `..._addresses_by_stride_not_width` |
 | `add` 去掉 `if (v < 255)`（回绕） | `..._saturates_at_255...` |
 | `add` 去掉 `contains` 守卫 | `..._addresses_...`（越界写坏 `mem` ⇒ 该用例的 padding 断言红） |
+| `clear` 按 `width` 而非 `stride` 逐行推进 | `..._clear_zeroes_the_view_rect_only` |
 | `read` 越界返回 `255` | `..._null_values_is_a_noop...` + `..._clear_zeroes_the_view_rect_only` |
 
-- [ ] **Step 9: Commit**
+- [ ] **Step 8: Commit**
 
 ```bash
-git add src/render/render_target.h src/render/render_target.cpp src/app/main.cpp tests/unit/test_render_target.cpp
+git add src/render/render_target.h src/render/render_target.cpp tests/unit/test_render_target.cpp
 git commit -m "feat(render)+test: M7.0 OverdrawTarget 计数缓冲（开关即指针，stride 与 null 两条纪律各自有锚）
 
 Co-Authored-By: Claude Code <noreply@anthropic.com>"
@@ -436,7 +428,7 @@ Co-Authored-By: Claude Code <noreply@anthropic.com>"
 
 一个三角形进 `drawRange` 的接线证明 + 两条"设计 §4.1 的动机"证明。夹具用 `transformVS`（单位矩阵 uniforms）把顶点直接写在 clip 空间，`w = 1`，同 `test_draw_range.cpp:29-42` 的写法。
 
-- `wireframe_is_off_when_the_buffer_pointer_is_null`：`Canvas c{32,32}`，`c.rt.wireframe` 保持默认 `nullptr`；画一个三角形后断言 `target.wireframe` 仍是 `nullptr`、颜色像素与"没有本特性时"逐点相同（把 `g_wireframe` 关掉等价于此）。这条是反目标 #4 在 core 侧的锚。
+- `collecting_edges_changes_no_pixel_at_all`（反目标 #4 在 core 侧的锚）：同一张 `Canvas c{32,32}`、同一个三角形、同一条 `drawRange`，跑两遍——第一遍 `c.rt.wireframe == nullptr`，第二遍接一个真的 `WireframeBuffer` 但**不调用** `strokeWireframe`。断言两遍的颜色像素逐点相等，且第二遍 `buf.size() == 3`。为什么这样切：只断"指针没被改"证明不了任何东西；这条断言钉的是**收集这件事本身对画面零影响**——线的成本只在描边那一次遍历里，这正是 W1 相对就地描边的全部理由。
 - `collect_polygon_edges_returns_the_outline_not_the_fan_spokes`：直接调 `collectPolygonEdges`，喂一个**四边形**（`n = 4`，模拟一个被裁出近平面的三角形）⇒ 断言 `size() == 4` 且四条边恰是 `(0,1)(1,2)(2,3)(3,0)`（**闭合边在**、**扇形辐条 `(0,2)` 不在**）。端点坐标按 `Viewport` 投影算，先打印一次实测再写死（数字纪律）。
 - `collect_polygon_edges_drops_edges_wholly_outside_one_side`：`vp.width/height` 设 16×16；一条两端都在 `x < 0` 的边不入缓冲（平凡剔除，挡住 `x = -1e7` 那种巨型线段把一帧拖成几十万次循环）；一条跨边界的仍入。
 - `wireframe_triangle_has_three_edges_after_one_drawRange`：接线的端到端证据 —— `Canvas` + 32×32 的 `WireframeBuffer buf`，`c.rt.wireframe = &buf`，`backend.drawRange(triangle, st, 0, 3)` ⇒ `buf.size() == 3`。
@@ -913,13 +905,26 @@ Expected: 三条都各出现"setter 一处 + 消费者一处"。**注意**：本
 ## Task M7.8: 转台门控与右键 pan 的应用层接线
 
 **Files:**
+- Modify: `src/app/main.cpp:68` 之后（三个应用开关全局，本任务第一次用到它们）
 - Modify: `src/app/main.cpp:480-487`（鼠标块）、`:493-501`（HUD 第一行）
 
 **Interfaces:**
 - Consumes: M7.4 的 `camera.pan(dx, dy, fovY, heightPx)`、M7.7 的 `input.rightPressed`（既有字段，`input.h:48`）。
-- Produces: 无新接口（本任务只接线）；HUD 第一行出现 `PAN` / `WIRE` / `BACK` / `TIME` 四个状态词。
+- Produces: `g_wireframe`、`g_showTiming`（匿名命名空间，M7.9 的通道接线与 HUD 第 4 行读它们）。HUD 第一行出现 `PAN` / `WIRE` / `BACK` / `TIME` 四个状态词。
 
-- [ ] **Step 1: 改鼠标块**
+- [ ] **Step 1: 声明两个开关全局**（紧跟 `g_viewMode`（`:68`）**之后**插入，别插进 `:62-65` 中间——guide 有 5 条引用指那一段）
+
+```cpp
+// M7 的两个应用开关。默认全关：关掉的画面逐字节等于 M6（§7 的硬验收），
+// 而离屏基线帧那条锚就是它的机器证据。
+bool g_wireframe = false;     // W：真线框（M2 的背面演示已挪到 B，见 g_showBackfaces）
+bool g_showTiming = false;    // T：HUD 第 4 行分阶段 ms。默认关是刻意的：它是墙钟数字，
+                              // 常开既糊屏、又会让离屏出图不再是确定性的（M7.9 Step 4）。
+```
+
+`g_showBackfaces`（`:64`）已存在，本任务只读它，不改它的声明。
+
+- [ ] **Step 2: 改鼠标块**
 
 ```cpp
             dragging = input.leftPressed;
@@ -938,11 +943,11 @@ Expected: 三条都各出现"setter 一处 + 消费者一处"。**注意**：本
 
 `kDefaultFovYRadians` 是 `renderFrame` 建投影用的**同一个**常量（`scene.cpp:192`，P24"投影与 fit 同一个角"）——换个角就是把 M7.4 钉住的跟手关系扔掉。
 
-- [ ] **Step 2: 改 HUD 第一行**：在 `snprintf` 之前加 `const char* dragTag = dragging ? "  DRAG" : (panning ? "  PAN" : "");`，把格式串从 `"...MIP %s  %s%s"` 扩成 `"...MIP %s  %s%s%s%s%s"`，尾参依次 `g_wireframe ? "  WIRE" : ""`、`g_showBackfaces ? "  BACK" : ""`、`g_showTiming ? "  TIME" : ""`、`paused ? (dragging ? "  PAUSED DRAG" : (panning ? "  PAUSED PAN" : "  PAUSED")) : dragTag`。`buf[200]` 不动：最长串实测约 95 字符，`snprintf` 的截断纪律已经写在 `main.cpp:222` 的注释里。平移时**不许**显示 `DRAG`（§4.4 的 minor 裁定）。
+- [ ] **Step 3: 改 HUD 第一行**：在 `snprintf` 之前加 `const char* dragTag = dragging ? "  DRAG" : (panning ? "  PAN" : "");`，把格式串从 `"...MIP %s  %s%s"` 扩成 `"...MIP %s  %s%s%s%s%s"`，尾参依次 `g_wireframe ? "  WIRE" : ""`、`g_showBackfaces ? "  BACK" : ""`、`g_showTiming ? "  TIME" : ""`、`paused ? (dragging ? "  PAUSED DRAG" : (panning ? "  PAUSED PAN" : "  PAUSED")) : dragTag`。`buf[200]` 不动：最长串实测约 95 字符，`snprintf` 的截断纪律已经写在 `main.cpp:222` 的注释里。平移时**不许**显示 `DRAG`（§4.4 的 minor 裁定）。
 
-- [ ] **Step 3: 规程 A** — Expected: 编译过、480+ 全绿（本任务的应用层接线单元测试够不着，靠 M7.9 的离屏字节锚 + §7.2 肉眼门；这不是"可以跳过验证"的意思：下面两条必须真跑）。
+- [ ] **Step 4: 规程 A** — Expected: 编译过、全绿（本任务的应用层接线单元测试够不着，靠下面的离屏字节锚 + §7.2 肉眼门；这不是"可以跳过验证"的意思：下面两条必须真跑）。
 
-- [ ] **Step 4: 窗口冒烟**（不是"能开就行"：要确认 40 帧里没有断言级失败、退出码 0）
+- [ ] **Step 5: 窗口冒烟**（不是"能开就行"：要确认 40 帧里没有断言级失败、退出码 0）
 
 ```bash
 ./build/Debug/soft-raster.exe --width 640 --height 360 --auto-close 40; echo "rc=$?"
@@ -950,7 +955,7 @@ Expected: 三条都各出现"setter 一处 + 消费者一处"。**注意**：本
 
 Expected: `rc=0`，打印 40 帧的 `[frame]` 行，无 `[错误]`。
 
-- [ ] **Step 5: 离屏字节锚**（`renderFrame` 之外的路径必须完全不受影响）
+- [ ] **Step 6: 离屏字节锚**（开关全关时，`renderFrame` 这条路径本身必须一个像素都没变）
 
 ```bash
 ./build/Debug/soft-raster.exe --offscreen --frames 1 --width 640 --height 360 --out build/m7-pan.bmp
@@ -959,7 +964,7 @@ md5sum build/m7-pan.bmp build/m7-baseline.bmp
 
 Expected: 两个 md5 相同。
 
-- [ ] **Step 6: Commit** `feat(app): M7.8 右键 pan 接线 + 按住任一键暂停转台 + HUD 的 PAN/WIRE/BACK/TIME 状态位`
+- [ ] **Step 7: Commit** `feat(app): M7.8 右键 pan 接线 + 按住任一键暂停转台 + HUD 的 PAN/WIRE/BACK/TIME 状态位`
 
 ---
 
@@ -972,12 +977,13 @@ Expected: 两个 md5 相同。
 - Consumes: M7.0 `sr::OverdrawTarget` / M7.2 `sr::WireframeBuffer`+`strokeWireframe` / M7.3 `View::Overdraw` / M7.5 `ViewMode::Overdraw` / M7.6 `app::timingHudLine` / M7.7 三个 `input.*` 字段 / M7.8 的 `panning` 变量。
 - Produces: 端到端可用的 M7 画面；无新接口。
 
-- [ ] **Step 1: 全局区加 `WireframeBuffer`**（M7.0 已加的三个开关旁边）
+- [ ] **Step 1: 全局区加两个通道缓冲**（紧跟 M7.8 加的 `g_wireframe` / `g_showTiming` 之后）
 
 ```cpp
-sr::WireframeBuffer g_wireBuf;   // 每帧 clear；描边在帧末（§4.1 延迟描边）。
-                                 // 与 g_sink 同一个层级：**单线程应用状态**，M8 若把 drawRange
-                                 // 搬进线程池，这两个和 g_overdraw 都要改成每任务一份。
+std::vector<uint8_t> g_overdraw;   // overdraw 计数内存（仅 OVERDRW 视图那一帧被接进 target）
+sr::WireframeBuffer g_wireBuf;     // 每帧 clear；描边在帧末（§4.1 延迟描边）。
+                                   // 与 g_sink 同一个层级：**单线程应用状态**。M8 若把 drawRange
+                                   // 搬进线程池，这两个都要改成每任务一份（记进 notes 的交接节）。
 ```
 
 顺手把 `:64` 的 `// 临时开关：M7 会做成正式的视图选项` 改成实话（它现在由 `B` 驱动、只作用于程序立方体），**行数不变**。
