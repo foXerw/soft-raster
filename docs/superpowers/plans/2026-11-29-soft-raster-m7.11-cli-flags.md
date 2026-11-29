@@ -18,7 +18,7 @@
 - **反目标：与 golden 入口混用**。`--view/--wireframe/--backfaces/--timing` 与 `--golden-write*` / `--emit-checker-tga` **互斥**，冲突即报错——golden 路径走 `renderGoldenScene*` 函数，**根本不读 `g_viewMode`**，静默忽略比报错危险得多（Ruling 38 同因）。
 - **C4**：`<windows.h>` 只在 `src/app/`；`parseViewMode` 进 `view_mode.cpp`（该 TU 已被 tests 链接，M6.5 先例）。
 - **`parseViewMode` 与 `parseShadeMode` 必须不同形**：后者"非法值回默认"（`scene.cpp:163-168`），前者"非法值必须报错"——CLI 上静默回退意味着"回归跑的是 COLOR 而你以为在测 OVERDRW"。注释里写这条区别。
-- **两套名字不许合并**：输入名是 `color/depth/gray/normal/overdraw`（小写、全称），HUD 显示名是 `COLOR/DEPTH/GRAY/NORMAL/OVERDRW`（大写、`OVERDRW` 是 7 字符的位图字体宽度预算）。复用 `planView(...).name` 当输入接口会把显示契约变成 CLI 契约。
+- **两套名字不许合并**：输入名是 `color` / `depth` / `gray` / `normal` / `overdraw`（小写、全称；报错文案里连写的形式一律用竖线分隔 `color|depth|gray|normal|overdraw`，那串是**契约**、测试断言它），HUD 显示名是 `COLOR/DEPTH/GRAY/NORMAL/OVERDRW`（大写、`OVERDRW` 是 7 字符的位图字体宽度预算）。复用 `planView(...).name` 当输入接口会把显示契约变成 CLI 契约。
 - **零警告地板**：MSVC `/W4 /utf-8`、GNU `-Wall -Wextra -ffp-contract=off`。
 - **行数中性**：改既有注释时保持行数（`docs/guide` 对 `main.cpp` 有 34 条、对 `cmdline.cpp` 有若干 `file:line` 引用）。加代码不可避免地理赔不了 ⇒ 收尾任务统一重锚。
 - **用例数口径 = 测试二进制打印的执行条数**（起点 **505**）。
@@ -177,15 +177,17 @@ SR_TEST(cmdline_rejects_unknown_view) {                  // Review Focus 3
 
 SR_TEST(cmdline_rejects_debug_flags_with_golden_entries) {   // Review Focus 1
     // golden 路径走 renderGoldenScene*，根本不读 g_viewMode ⇒ 让这些旗标"生效"等于静默忽略。
-    struct Case { const char* flags[4]; };
-    const Case cases[] = {
-        {{"--view", "overdraw", "--golden-write", "x.bmp"}},
-        {{"--wireframe", "--golden-write-textured", "x.bmp"}},
-        {{"--timing", "--golden-write-lit", "x.bmp"}},
-        {{"--backfaces", "--emit-checker-tga", "x.tga"}},
+    // 每组**直接列字面量**，别用固定长度的 const char* 数组装可变个数的 token：
+    // 数组留空的那格是 nullptr，进 std::string(nullptr) 是 UB —— 初稿这么写过，
+    // 症状是测试二进制**段错误**（不是断言红），差点被当成"用例挂了"。
+    const std::vector<std::vector<const char*>> cases = {
+        {"--view", "overdraw", "--golden-write", "x.bmp"},
+        {"--wireframe", "--golden-write-textured", "x.bmp"},
+        {"--timing", "--golden-write-lit", "x.bmp"},
+        {"--backfaces", "--emit-checker-tga", "x.tga"},
     };
     for (const auto& c : cases) {
-        Args a{{c.flags[0], c.flags[1], c.flags[2], c.flags[3]}};
+        Args a{std::vector<std::string>(c.begin(), c.end())};
         bool ok = false; std::string err;
         parse(a, ok, err);
         SR_ASSERT_FALSE(ok);
