@@ -54,3 +54,27 @@ SR_TEST(seed_does_not_clobber_the_per_frame_deltas) {
     SR_ASSERT_NEAR(f.dy, -7.0f, 1e-6f);
     SR_ASSERT_NEAR(f.wheel, 2.0f, 1e-6f);
 }
+
+SR_TEST(new_event_fields_default_off_and_are_independent) {
+    app::InputState f;
+    SR_ASSERT_FALSE(f.toggleBackfaces);
+    SR_ASSERT_FALSE(f.toggleTiming);
+    f.toggleBackfaces = true;
+    SR_ASSERT(f.toggleBackfaces);
+    SR_ASSERT_FALSE(f.toggleTiming);      // 两个键不是同一个旗标的别名
+    SR_ASSERT_FALSE(f.toggleWireframe);   // W 没被 B 顺带置上
+}
+
+SR_TEST(mouse_right_button_is_a_held_state_like_the_left) {
+    // 右键从"M7 起有真实用途"，所以它必须与左键同一条纪律：跨帧持续（`MouseButtons`
+    // 存在的理由就是这一条，见 input.h:9-15 的"拖拽一卡一卡"教训）。
+    app::MouseButtons b;
+    b.setRight(true);
+    for (int i = 0; i < 3; ++i) { app::InputState f; b.seed(f); SR_ASSERT(f.rightPressed); }
+    b.setLeft(true);                       // 左键不抢右键的持续状态（两轴各一份）
+    app::InputState after; b.seed(after);
+    SR_ASSERT(after.rightPressed && after.leftPressed);
+    b.setRight(false);
+    app::InputState up; b.seed(up);
+    SR_ASSERT_FALSE(up.rightPressed);
+}
