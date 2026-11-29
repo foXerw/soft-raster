@@ -92,6 +92,37 @@ SR_TEST(wire_line_uses_all_eight_octant_symmetry) {
     expectInk(syNeg.rt.color, wantRev);
 }
 
+SR_TEST(wire_line_is_direction_independent) {
+    // 偶数增量才踩得到 tie：(0,0)->(4,2) 与反向若不规范化会错开一整行。
+    Canvas fwd{kN, kN};
+    sr::strokeLine(fwd.rt.color, fwd.rt.depth, seg(0, 0, 4, 2), kInk, false);
+    Canvas rev{kN, kN};
+    sr::strokeLine(rev.rt.color, rev.rt.depth, seg(4, 2, 0, 0), kInk, false);
+    expectInk(rev.rt.color, inked(fwd.rt.color, kInk));
+    // 绝对基准：规范化后走的是"起点在上"的那一支（不是被翻到下面那一支）。
+    expectInk(fwd.rt.color, {{0, 0}, {1, 1}, {2, 1}, {3, 2}, {4, 2}});
+
+    // 深度也必须跟着端点一起换：只规范像素顺序而漏掉 d0/d1，两个绕向会画出**互补的两半**
+    // （这条断言是"漏换深度"变异的杀手）。缓冲清到 0.5，线深从 0.9 单调降到 0.3。
+    Canvas df{kN, kN};
+    Canvas dr{kN, kN};
+    df.rt.depth.clear(0.5f);
+    dr.rt.depth.clear(0.5f);
+    sr::strokeLine(df.rt.color, df.rt.depth, seg(0, 0, 4, 2, 0.9f, 0.3f), kInk, true);
+    sr::strokeLine(dr.rt.color, dr.rt.depth, seg(4, 2, 0, 0, 0.3f, 0.9f), kInk, true);
+    expectInk(dr.rt.color, inked(df.rt.color, kInk));
+    expectInk(df.rt.color, {{3, 2}, {4, 2}});
+
+    // 奇数增量对照：tie 本来就不分叉，规范化之后仍逐格相同、落点也没被挪走
+    // ——证明规范化不是只在退化情形里"碰巧对"。
+    Canvas ofwd{kN, kN};
+    Canvas orev{kN, kN};
+    sr::strokeLine(ofwd.rt.color, ofwd.rt.depth, seg(0, 0, 5, 3), kInk, false);
+    sr::strokeLine(orev.rt.color, orev.rt.depth, seg(5, 3, 0, 0), kInk, false);
+    expectInk(orev.rt.color, inked(ofwd.rt.color, kInk));
+    expectInk(ofwd.rt.color, {{0, 0}, {1, 1}, {2, 1}, {3, 2}, {4, 2}, {5, 3}});
+}
+
 SR_TEST(wire_line_degenerate_segment_writes_exactly_one_pixel) {
     Canvas c{kN, kN};
     sr::strokeLine(c.rt.color, c.rt.depth, seg(5, 5, 5, 5), kInk, false);
