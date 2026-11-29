@@ -764,7 +764,8 @@ SR_TEST(planView_routes_overdraw_to_the_sink_and_passes_the_FS_through) {
 }
 ```
 
-另外把"五个 sink 视图名两两不同 / 四个 `ViewMode` 的 sink 映射除 Color↔Normal↔Overdraw 外两两不同"补进既有的判别力自检段（那条用例本来就做"夹具判别力自检"）。
+另外把判别力自检扩到五个视图：**名字两两不同**（5 个名字 10 对全查）；**sink 映射只有 `Color ↔ Normal` 是设计上的相等**（两者都走 `View::Color` 恒等），`Overdraw` 的 sink 与其余四个都不同——`kColor.sink == n1.sink` 这条要**显式钉住**（钉住唯一的有意重复，才谈得上其余两两不同）。
+**（M7.5 实测纠正：本条原文写"除 Color↔Normal↔Overdraw 外两两不同"是错的——`View::Overdraw` 存在且与谁都不同，设计上的重复只有 Color↔Normal 一对。）**
 
 - [ ] **Step 3: 跑一次确认失败**（`ViewMode::Overdraw` 不存在）→ **Step 4: 实现**：`view_mode.h:20` 的枚举加第 5 个值（**同一行**）；`view_mode.cpp:18` 之后加一条 `case`：
 
