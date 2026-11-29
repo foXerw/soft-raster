@@ -279,9 +279,11 @@ void renderFrame(sr::RenderTarget& target, float phase, const std::string& statu
     const int line3Y = line2Y + sr::kGlyphHeightPx + 4;
     sr::drawText(target.color, 4, line3Y, hudAscii(app::shadeHudLine(opts, scene)),
                  sr::encodeSRGB({0.6f, 0.8f, 0.9f}), bg, 1);
-    if (g_showTiming) {
+    if (g_showTiming && !opts.offscreen) {
         // M7.9 第四行：分阶段 ms。行距递进沿用既有那条算术：4 → 24 → 36 → 48
         //（kGlyphHeightPx == 8，overlay_font.h:21）。只在 T 开时画：默认关才有离屏锚。
+        // M7.11（W1 裁定，spec §4.1）：再加 `!opts.offscreen`——离屏画墙钟数字会破坏
+        // 逐字节回归（同一命令两次跑出的 BMP 不同），离屏改由 runOffscreen 打 stdout。
         const int line4Y = line3Y + sr::kGlyphHeightPx + 4;
         sr::drawText(target.color, 4, line4Y, hudAscii(app::timingHudLine(stats)),
                      sr::encodeSRGB({0.7f, 0.9f, 0.7f}), bg, 1);
@@ -328,6 +330,12 @@ int writeGolden(const std::string& label, const std::filesystem::path& path,
 
 int runOffscreen(const app::AppOptions& o) {
     g_gradientBackground = o.gradient;   // 离屏默认也走纯色，golden 场景自己决定背景
+    // M7.11（spec §4.3）：四个调试旗标落到既有全局——离屏与窗口**同一套初值**，否则
+    // 同一命令在两种模式下是两种行为。离屏没有按键，旗标就是全部真相。
+    g_viewMode = o.view;
+    g_wireframe = o.wireframe;
+    g_showTiming = o.timing;
+    g_showBackfaces = o.backfaces;   // 只作用 fallback-cube：drawModel 用默认 cull（设计 §8 Q2）
     auto surface = app::createOffscreenSurface(o.width, o.height);
     sr::RenderTarget& target = surface->target();
 
@@ -352,8 +360,9 @@ int runOffscreen(const app::AppOptions& o) {
         const std::string status = "OFFSCREEN FRAME " + std::to_string(i + 1) + "/" +
                                    std::to_string(o.frames) + "  " + std::to_string(o.width) + "X" +
                                    std::to_string(o.height);
+        // M7.11：--timing 也要采样 stats——离屏不画第 4 行（W1），但 stdout 那行要用。
         renderFrame(target, static_cast<float>(i) / static_cast<float>(o.frames), status, scene, o,
-                    o.bench > 0 ? &benchStats : nullptr);
+                    (o.bench > 0 || o.timing) ? &benchStats : nullptr);
         frameMs.push_back(frameTimer.elapsedMs());
     }
     const double ms = total.elapsedMs();
@@ -373,6 +382,13 @@ int runOffscreen(const app::AppOptions& o) {
     std::printf("[offscreen] %dx%d, %d 帧, 平均 %.3f ms/帧 (最快 %.3f / 最慢 %.3f), 总 %.1f ms\n",
                 o.width, o.height, o.frames, sum / static_cast<double>(frameMs.size()), best, worst,
                 ms);
+    if (o.timing) {
+        // M7.11（W1）：离屏的计时信息只进 stdout、不进像素（renderFrame 第 4 行的
+        // `!opts.offscreen` 是同一裁定的另一半）。数字沿用 timingHudLine 的口径，帧数 >1
+        // 时是跨帧累计值（FrameStats::merge），每帧均值看 --bench 的表。
+        std::printf("[timing] %s（离屏只打印不画进像素；每帧均值见 --bench）\n",
+                    app::timingHudLine(benchStats).c_str());
+    }
     if (o.bench > 0) {
         // M6.7（D21）：M0 占位文案（"分阶段计时要到 M2 才有内容可测"）删除 —— 四个
         // ms* 字段现在由 drawRange 写入。注意口径：这里的 total 是 **drawRange 时间**
@@ -414,6 +430,12 @@ int runWindow(const app::AppOptions& o) {
     bool paused = false;
     float phase = 0.0f;
     g_gradientBackground = o.gradient;
+    // M7.11（spec §4.3）：与 runOffscreen 同一套旗标初值——旗标在这里是**初值**而不是覆盖，
+    // V/W/B/T 键仍可在运行期改；只做离屏会让 `--view overdraw` 在两种模式下是两种行为。
+    g_viewMode = o.view;
+    g_wireframe = o.wireframe;
+    g_showTiming = o.timing;
+    g_showBackfaces = o.backfaces;   // 只作用 fallback-cube：drawModel 用默认 cull（设计 §8 Q2）
     app::SceneState scene;
     scene.camera.yaw = o.yaw;
     scene.camera.pitch = o.pitch;
