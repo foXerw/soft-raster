@@ -40,6 +40,7 @@ add_library(soft_raster_core STATIC
   src/render/sampler.cpp
   src/scene/mesh.cpp
   src/scene/golden_scene.cpp
+  src/render/wireframe.cpp   # M7.1：屏幕空间线步进器（新文件必须手工列，core 不用 GLOB）
 )
 target_include_directories(soft_raster_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
@@ -144,6 +145,7 @@ if(SR_BUILD_TESTS)
     # M6.5：view_mode.cpp 不含 Win32（同一先例），视图路由表直接单测（D23）。
     src/app/view_mode.cpp
     tests/unit/test_view_mode.cpp
+    tests/unit/test_wireframe.cpp   # M7.1：漏列不会报错，只会让这个 TU 静默贡献 0 条用例
   )
   target_link_libraries(soft_raster_tests PRIVATE soft_raster_core soft_raster_loader)
   target_include_directories(soft_raster_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
