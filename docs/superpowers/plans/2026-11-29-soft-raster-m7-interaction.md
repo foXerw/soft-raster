@@ -973,7 +973,8 @@ bool g_showTiming = false;    // T：HUD 第 4 行分阶段 ms。默认关是刻
 ./build/Debug/soft-raster.exe --width 640 --height 360 --auto-close 40; echo "rc=$?"
 ```
 
-Expected: `rc=0`，打印 40 帧的 `[frame]` 行，无 `[错误]`。
+Expected: `rc=0`，无 `[错误]`。**（M7.8 实测纠正：原写的"打印 40 帧的 `[frame]` 行"不可能——`[frame]` 由 `fpsPrintAccum >= 500.0` 节流，40 帧在 60fps 下只会出现约 1 行。判据是 rc + 无错误 + 不崩，不是行数。）**
+本任务另有一条可用的机器证据（M7.8 实做）：把 `pan` 的 `fovYRadians` 与 `viewportHeightPx` 两个实参对调 ⇒ `/W4` 立刻报两条 **C4244**（float→int 与 int→float）。这说明这两个参数**不会被静默换错**，比"肉眼看看有没有平移"更硬。
 
 - [ ] **Step 6: 离屏字节锚**（开关全关时，`renderFrame` 这条路径本身必须一个像素都没变）
 
