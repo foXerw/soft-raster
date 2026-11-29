@@ -1,6 +1,7 @@
 #include "render/sink.h"
 
 #include <cmath>
+#include <vector>
 
 #include "harness.h"
 #include "render/color.h"
@@ -92,4 +93,66 @@ SR_TEST(sink_is_polymorphic_through_the_base_interface) {
     sr::OutputSink& base = d;          // app 层只通过基类持有，才能把 debug 换成 stats
     base.present(c.rt);
     SR_ASSERT_EQ(c.rt.color.readPacked(0, 0), 0xFF112233u);
+}
+
+// —— M7.3：overdraw 色阶（View::Overdraw 读整张计数缓冲，D23 分界的 sink 侧）——
+// C1′ 纪律：含 pow 的色阶**不写死中段字节**，只断言端点、通道关系、同输入两次相等与平台段。
+
+SR_TEST(overdraw_view_paints_zero_as_black) {
+    // n == 0 ⇒ encodeSRGB(黑) == 0xFF000000（alpha 恒 1.0）。背景与"被画过一次"必须一眼分得开。
+    Canvas c{4, 4};
+    std::vector<uint8_t> od(16, 0);
+    c.rt.overdraw = sr::OverdrawTarget{od.data(), 4, 4};
+    sr::DebugViewSink sink;
+    sink.view = sr::DebugViewSink::View::Overdraw;
+    sink.present(c.rt);
+    for (int y = 0; y < 4; ++y)
+        for (int x = 0; x < 4; ++x) SR_ASSERT_EQ(c.rt.color.readPacked(x, y), 0xFF000000u);
+}
+
+SR_TEST(overdraw_view_ramp_goes_cold_to_warm_and_plateaus_at_the_top) {
+    const int top = sr::kOverdrawRampTop;                    // = 8
+    Canvas c{16, 1};                                         // 16 格放 n = 1..16
+    std::vector<uint8_t> od(16);
+    for (int i = 0; i < 16; ++i) od[i] = static_cast<uint8_t>(i + 1);
+    c.rt.overdraw = sr::OverdrawTarget{od.data(), 16, 1};
+    sr::DebugViewSink sink;
+    sink.view = sr::DebugViewSink::View::Overdraw;
+    sink.present(c.rt);
+
+    // packed 布局是 BGRA：bits 0-7 = B、bits 16-23 = R（本文件 0xFF112233u 的同形约定）
+    const uint32_t lo = c.rt.color.readPacked(0, 0);         // n = 1 ⇒ 冷
+    SR_ASSERT((lo & 0xFF) > ((lo >> 16) & 0xFF));            // 蓝 > 红（harness 没有 GT/GE，只有四个断言宏）
+    const uint32_t hi = c.rt.color.readPacked(top - 1, 0);   // n = top ⇒ 暖
+    SR_ASSERT(((hi >> 16) & 0xFF) > (hi & 0xFF));            // 红 > 蓝
+    // 平台：n = top+1 与 n = 16 必须**逐字节相等**（同一个夹取值走两次 pow，两侧编译器都相等）。
+    // 它证明夹住画面的是**可视化上限 kOverdrawRampTop**，不是 uint8_t 的 255 饱和。
+    SR_ASSERT_EQ(c.rt.color.readPacked(top, 0), c.rt.color.readPacked(15, 0));
+    // 单调：n 从 1 到 top 时 (R − B) 不降（抓"两通道写反"；"漏了 min 夹取"只有上面的平台段抓得到，
+    // 因为循环只走到 n=top，夹取在那之前不生效 —— 变异实测）。
+    // **必须先在 int 里做差**：packed 是 uint32_t，冷端 R−B 本来是负数，无符号减法会绕回
+    // 天文数字，n=3（负）→ n=4（0）那一跳会把"不降"判成断崖 —— 对正确实现也红（实测）。
+    for (int i = 1; i < top; ++i) {
+        const uint32_t a = c.rt.color.readPacked(i - 1, 0), b = c.rt.color.readPacked(i, 0);
+        const int dA = static_cast<int>((a >> 16) & 0xFF) - static_cast<int>(a & 0xFF);
+        const int dB = static_cast<int>((b >> 16) & 0xFF) - static_cast<int>(b & 0xFF);
+        SR_ASSERT(dB >= dA);
+    }
+}
+
+SR_TEST(overdraw_view_without_a_buffer_paints_black_and_leaves_depth_alone) {
+    // values == nullptr（"本帧没开计数"）⇒ read 一律 0 ⇒ 整帧黑，不崩；且 depth 缓冲一个值都没变
+    // （sink 不碰深度——这条同时是 M7.2 hidden-line 在帧末仍能读到真深度的前提）。
+    Canvas c{4, 4};
+    c.rt.color.clear(0xFF112233u);
+    c.rt.depth.clear(0.4f);
+    // c.rt.overdraw 保持默认：values == nullptr
+    sr::DebugViewSink sink;
+    sink.view = sr::DebugViewSink::View::Overdraw;
+    sink.present(c.rt);
+    for (int y = 0; y < 4; ++y)
+        for (int x = 0; x < 4; ++x) {
+            SR_ASSERT_EQ(c.rt.color.readPacked(x, y), 0xFF000000u);
+            SR_ASSERT_NEAR(c.rt.depth.read(x, y), 0.4f, 1e-6f);
+        }
 }

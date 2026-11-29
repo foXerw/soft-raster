@@ -11,6 +11,7 @@
 #include "render/raster_scalar.h"
 #include "render/triangle_setup.h"
 #include "render/viewport.h"
+#include "render/wireframe.h"
 
 namespace sr {
 namespace {
@@ -82,6 +83,7 @@ void BackendA::drawRange(const Mesh& mesh, const PipelineState& state,
         int64_t* clampCounter = (stats != nullptr) ? &stats->interpClampedCount : nullptr;
         forEachCoveredPixel(setup.geom, [&](int x, int y) {
             bump(stats, &FrameStats::fragmentsCovered);
+            target.overdraw.add(x, y);   // 覆盖即计（含随后被深度拒掉的，设计 §4.2）；指针即开关，nullptr 时内含的 contains() 立刻返回
             const float px = static_cast<float>(x) + 0.5f;
             const float py = static_cast<float>(y) + 0.5f;
             const Interpolated ip = interpolateAt(setup, px, py, clampCounter);
@@ -148,6 +150,7 @@ void BackendA::drawRange(const Mesh& mesh, const PipelineState& state,
             bump(stats, &FrameStats::trianglesClippedOut);
             continue;
         }
+        if (target.wireframe != nullptr) collectPolygonEdges(clipped, n, vp, *target.wireframe);
         // ---- 扇形重三角化：凸多边形 out[0], out[i], out[i+1] ----
         for (int t = 1; t + 1 < n; ++t) rasterOne(clipped[0], clipped[t], clipped[t + 1]);
     }

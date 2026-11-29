@@ -173,10 +173,12 @@ LRESULT Window::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_RBUTTONDOWN:
             m_hasCursor = true;
             m_lastCursor = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+            SetCapture(hwnd);   // 与左键对称：不捕获，右键在窗外松开就收不到 WM_RBUTTONUP，m_right 停在 true
             m_buttons.setRight(true);
             if (in != nullptr) in->rightPressed = true;
             return 0;
         case WM_RBUTTONUP:
+            ReleaseCapture();
             m_buttons.setRight(false);
             if (in != nullptr) in->rightPressed = false;
             return 0;
@@ -237,7 +239,7 @@ LRESULT Window::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     case 'O': in->stepFrame = true; break;
                     case 'S': in->screenshot = true; break;
                     case 'V': in->cycleView = true; break;
-                    case 'W': in->toggleWireframe = true; break;
+                    case 'W': in->toggleWireframe = true; break;   // 真线框开关（M7.9 起）；背面演示已挪到 'B'
                     case 'R': in->reloadModel = true; break;
                     case 'F': in->refit = true; break;
                     // 数字这一排：虚拟键码 VK_1 / VK_2 的字面值就是 ASCII '1' / '2'（0x31 / 0x32），
@@ -255,6 +257,8 @@ LRESULT Window::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     case VK_OEM_6: in->stepPointUp = true; break;     // ]
                     case VK_OEM_MINUS: in->stepKeyDown = true; break; // -
                     case VK_OEM_PLUS: in->stepKeyUp = true; break;    // =
+                    case 'B': in->toggleBackfaces = true; break;      // 背面穿帮演示键位（M7.9 起 W/B/T 各归各）
+                    case 'T': in->toggleTiming = true; break;         // 分阶段计时 HUD 行 4；键位处理在 runWindow（翻 g_showTiming），renderFrame 读的是该全局
                     default: break;
                 }
             }

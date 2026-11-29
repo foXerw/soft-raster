@@ -247,13 +247,21 @@ SoA 数组 + mask 语义，牺牲的正是本项目的主题。
   FPS/统计以纯软件方式画在画面上（自带 8×8 位图字体，绘制函数十几行，不引入 GDI 字体 API——
   保持"像素全是我们算的"）。
 - 输入：鼠标拖拽/滚轮 + 键盘。按键至少包含：
-  线框、各 debug 视图循环、后端 A/B 切换、线程开/关与线程数、mip 开关、采样模式、
+  线框（`W`，M7 已落地）、各 debug 视图循环、后端 A/B 切换、线程开/关与线程数、mip 开关、采样模式、
   着色模式（unlit/Gouraud/Phong）、SSAA 档位、暂停/单步、重新 fit、截图（BMP）、OBJ 路径重载。
   **M6 已落地的键**（M6.6，回写于 M6.9）：`3` 循环着色模式（Phong→Gouraud→Unlit）、
   `[`/`]` 点光强度加法步进 ±0.1 夹 [0,3]、`-`/`=` 方向光强度同形、`A` 切衰减、
   `0` 恢复**启动基线**（命令行意图，R99，非内置默认）；`V` 的 debug 视图循环扩到 4 个
   （color→depth→gray→normal，法线走 FS、深度/灰度走 sink，D23）。光参数另有 11 个命令行 flag
   （`--key-color/--key-dir/--key-intensity/--point-color/--point-pos/--point-intensity/--ambient/--ambient-color/--attenuate/--attenuate-radius/--shade`）。
+  **M7 已落地的键与视图**（M7.5–M7.9，回写于 M7.10）：`W` 归还真线框（延迟描边：`drawRange` 期间只收集
+  屏幕空间边，帧末 sink **之后**、HUD 之前统一整数 Bresenham，五种视图下都叠得上）；M2 的背面穿帮演示
+  挪到 `B`（**仅程序立方体**——`drawModel` 自建 PipelineState、不读该开关，§8 Q2 裁定）；`T` 切分阶段
+  计时 HUD 第 4 行（`TIMING V/C/S/R/T`，与 `--bench` 同口径）；`V` 的视图循环扩到 5 个
+  （color→depth→gray→normal→overdraw；overdraw 归 sink 侧是对 D23 那句预言示例的更正，分界规则未变）；
+  鼠标右键拖拽 = 平移（`OrbitCamera::pan` 取四参数，使"跟手"成为可断言的投影性质），且按住任一键时
+  自转暂停。至此 M7 验收四件事齐备：导入模型（`--obj`/拖放）、转视角（左转/右移/滚轮推拉）、
+  切视图（`V` 五档）、看统计（HUD + `T` 分阶段耗时 + OVERDRW 逐像素计数）。
 - 命令行：`soft-raster [--obj path] [--width N] [--height N] [--backend a|b] [--threads N] [--bench N] [--no-fit]`。
   `--bench N`：离屏渲染 N 帧并打印每帧/分阶段耗时（性能里程碑的测量入口，也顺手满足"离线出图"）。
   **（M6.9 回写：分阶段耗时 msVertex/msClip/msSetup/msRaster 与 `--bench N` 真跑 N 帧在 M6.7 才落地

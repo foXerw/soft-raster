@@ -82,4 +82,15 @@ DepthTarget DepthTarget::view(int x0, int y0, int w, int h) const {
     return v;
 }
 
+void OverdrawTarget::clear() {
+    // 开关就是指针：nullptr ⇒ 本帧不计数，也无需清任何东西（测试里"关闭态不崩"锚这条）。
+    if (values == nullptr) return;
+    for (int y = 0; y < height; ++y) {
+        // 只清 [0, width) 个计数：stride 的尾随填充属于父缓冲/邻居 tile 的地盘，不许碰
+        // （DepthTarget::clear 与 ColorTarget::clear 的同一条纪律，M8 的 tile 前因）。
+        std::fill_n(values + static_cast<size_t>(y) * static_cast<size_t>(stride),
+                    static_cast<size_t>(width), uint8_t{0});
+    }
+}
+
 }  // namespace sr

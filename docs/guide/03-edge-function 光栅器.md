@@ -160,7 +160,7 @@ tri256: covered=17805 incremental=17805 bmp=tri.bmp
 
 ### 绕向与背面剔除（y 朝下）
 
-本项目的屏幕 **y 朝下**（C8，设计文档 96-98 行；`render_target.h:11-12`）。视口映射把 NDC 的
+本项目的屏幕 **y 朝下**（C8，设计文档 96-98 行；`render_target.h:12-13`）。视口映射把 NDC 的
 +y（上）翻成第 0 行（上边缘）：`pixel_y = (1 - (ndcY*0.5+0.5)) * height`（`viewport.cpp:12-14`）。
 这一翻**只翻有向面积的符号，不翻肉眼旋向**——正面三角形肉眼看来仍是逆时针（178e9db 实测更正了
 仓库里"正面是 CW"的旧错词）。权威是测试里的四步链（`test_triangle_setup.cpp:53-60`，取符号结论）：
@@ -324,7 +324,7 @@ Pick 定理 `A=I+B/2-1 ⇒ 32=I+24/2-1 ⇒ I=21`，加顶边 8 + 左边 8 − �
 生产版把光栅器藏在一个接口后：`RenderBackend::drawRange(mesh, state, firstIndex, indexCount)`
 （`render_backend.h:10-24`）。**虚调用每个 draw call 一次，内层不再有**（C5，设计文档 92-93 行）。
 内层逐像素用函数指针 shader（`pipeline.h:102-105`）和模板回调单态化——`forEachCoveredPixel` 是模板
-（`triangle_geom.h:75-76`），`rasterOne` 是 lambda（`render_backend.cpp:56-57`），都是为了编译器能内联，
+（`triangle_geom.h:75-76`），`rasterOne` 是 lambda（`render_backend.cpp:57-58`），都是为了编译器能内联，
 任何间接派发都会废掉 M9 的 SIMD。最简单的 FS 就是 `flatColorFS`：`out.color = u.baseColor; return true;`
 （`builtin_shaders.cpp:38-41`）。接口存在的理由：M8 的 tiled 后端、M9 的 SIMD 后端要**加进来**而不是
 推翻重写（设计文档 §6，117-124 行）；两个后端共享同一份 `TriangleGeom` 与 fill rule
@@ -332,16 +332,16 @@ Pick 定理 `A=I+B/2-1 ⇒ 32=I+24/2-1 ⇒ I=21`，加顶边 8 + 左边 8 − �
 
 `drawRange` 的偏移是 **`mesh.indices` 的下标**，不是顶点下标（M5.0，`render_backend.h:15-18`）——
 OBJ 多材质分组要按同一单位喂子区间。坏区间**只许少画，不许越界读**：`begin=min(firstIndex,n)`、
-`count=min(indexCount,n-begin)`（`render_backend.cpp:36-39`）。测试用**非恒等**索引
-`{3,4,5,0,1,2}` 把"当成顶点下标"的变异钉死（`test_draw_range.cpp:14-17、62-86`），
-并专门测越界夹钳（117-143 行：`firstIndex=99` ⇒ 零三角形不崩；`indexCount=UINT32_MAX` ⇒ 夹成剩余全量）。
+`count=min(indexCount,n-begin)`（`render_backend.cpp:37-40`）。测试用**非恒等**索引
+`{3,4,5,0,1,2}` 把"当成顶点下标"的变异钉死（`test_draw_range.cpp:14-17、97-121`），
+并专门测越界夹钳（152-178 行：`firstIndex=99` ⇒ 零三角形不崩；`indexCount=UINT32_MAX` ⇒ 夹成剩余全量）。
 
 ### 三个计数器
 
 `FrameStats` 分 `fragmentsCovered`（通过覆盖判定）、`fragmentsWritten`（实际落色）、
 `fragmentsDepthRejected`（被深度拒）（`stats.h:22-27`）。**差就是诊断**：无 discard 时
 `covered − written = depthRejected`。深度比较用 `<=`（共面后画者赢，Z-fighting 的取舍，
-`render_backend.cpp:89-99`；设计文档 §7.1 166-167 行：top-left、`<=`、clear 1.0、float32，两后端必须一致）。
+`render_backend.cpp:91-101`；设计文档 §7.1 166-167 行：top-left、`<=`、clear 1.0、float32，两后端必须一致）。
 片段 1 的 flat 路径没有深度，所以 `covered==written`；`RasterStats` 只有
 `pixelsCovered/pixelsWritten/trianglesRejected`（`raster_scalar.h:14-18`）。计数用 `int64_t`，
 几何求值用 `float`——这是项目各处的选择（`stats.h:14-27` vs `plane_eq.h:40-41`）。

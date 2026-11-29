@@ -45,6 +45,7 @@
 #include "scene/mesh.h"
 #include "render/raster_scalar.h"
 #include "render/render_target.h"
+#include "render/wireframe.h"   // M7.9：WireframeBuffer + strokeWireframe（帧末描边）
 #include "version.h"
 
 #ifndef SR_VERSION
@@ -61,11 +62,23 @@ const wchar_t* kWindowTitle = L"soft-raster — 纯 CPU 软件光栅化";
 // 渲染一整帧。M0 还没有任何 3D：能证明"像素从我们手里走到了屏幕"就够。
 // 从这里到 M2 之间唯一的变化是"这一帧的内容由谁产生"。
 bool g_gradientBackground = false;   // 由 --gradient 打开
-bool g_showBackfaces = false;   // 临时开关：M7 会做成正式的视图选项
+bool g_showBackfaces = false;   // B 键切换（M7.9 起）：只作用于 fallback 立方体，drawModel 用默认 cull 不读它
 sr::DebugViewSink g_sink;       // 帧末 sink：view 每帧由 planView 写入（D23）
-// 'V' 循环：color → depth → gray → normal（M6.5）。状态是 ViewMode 而不是
-// sink.view —— normal 根本不是 sink（它是 FS 视图），旧枚举装不下它（D23）。
+// 'V' 循环：color → depth → gray → normal → overdraw（M6.5 建循环，M7.9 的 %5 加进 OVERDRW）。
+// 状态是 ViewMode 而不是 sink.view —— normal 根本不是 sink（它是 FS 视图），旧枚举装不下它（D23）。
 app::ViewMode g_viewMode = app::ViewMode::Color;
+
+// M7 的两个应用开关。默认全关：关掉的画面逐字节等于 M6（§7 的硬验收），
+// 而离屏基线帧那条锚就是它的机器证据。
+bool g_wireframe = false;     // W：真线框。toggleWireframe 的消费者在 runWindow 的键位处理（M7.9 起），
+                              // 开着时 renderFrame 把 target.wireframe 指到 g_wireBuf，帧末描边。
+bool g_showTiming = false;    // T：HUD 第 4 行分阶段 ms。默认关是刻意的：它是墙钟数字，
+                              // 常开既糊屏、又会让离屏出图不再是确定性的（M7.9 Step 4）。
+
+std::vector<uint8_t> g_overdraw;   // overdraw 计数内存（仅 OVERDRW 视图那一帧被接进 target）
+sr::WireframeBuffer g_wireBuf;     // 每帧 clear；描边在帧末（§4.1 延迟描边）。
+                                   // 与 g_sink 同一个层级：**单线程应用状态**。M8 若把 drawRange
+                                   // 搬进线程池，这两个都要改成每任务一份（记进 notes 的交接节）。
 
 // M4 的两个采样旋钮（`1` 与 `2`）。它们是**应用状态**而不是管线状态：
 // PipelineState 每帧重建，而这两个变量的生命期是整个程序 —— 暂停时反复按也保持得住。
@@ -156,6 +169,21 @@ void renderFrame(sr::RenderTarget& target, float phase, const std::string& statu
     // 不再"VS 从 shadePlan、FS 从 planView"两处分别决定（P101：默认 FS 只在 planShade 写一份）。
     const app::FramePlan plan = app::planFrame(scene.shade, g_viewMode);
 
+    // ---- M7 的两个 debug 通道。关闭时的样子：两个指针都是空的 ⇒ 光栅内层各多一个
+    // 恒假分支，除此之外零成本（§2 反目标 #4）。golden 场景函数不经本函数，
+    // 所以 M3/M4/M6 三张参考图的结构面就没人碰过（见计划的"文件结构·不动"表）。
+    if (plan.sink == sr::DebugViewSink::View::Overdraw) {
+        // 只在该视图那一帧清零并接上：assign 既是清零也是尺寸对齐（窗口尺寸不可缩放，
+        // 上游 spec:245，所以这里不存在"每帧尺寸都变"的情形）。
+        g_overdraw.assign(static_cast<size_t>(target.color.width) * static_cast<size_t>(target.color.height), 0);
+        // 三参数构造：stride 就是 width（整帧视图，没有父缓冲要偏移进）。
+        target.overdraw = sr::OverdrawTarget{g_overdraw.data(), target.color.width, target.color.height};
+    } else {
+        target.overdraw = sr::OverdrawTarget{};   // 置空而不是"清零但接着算"（反目标 #4）
+    }
+    g_wireBuf.clear();
+    target.wireframe = g_wireframe ? &g_wireBuf : nullptr;
+
     if (scene.model == nullptr) {
         // 老路径（M2–M4）：立方体 + 程序棋盘。这一分支的像素必须逐字节不变 ——
         // 无 --obj 的离屏图与 M4 golden 是它的回归证据。立方体本体在 scene.cpp
@@ -165,7 +193,7 @@ void renderFrame(sr::RenderTarget& target, float phase, const std::string& statu
         // M6.6：VS 跟着色模式（unlit/phong=transformVS，gouraud=lambertVS），与 FS 同一份计划。
         st.vertexShader = plan.vertexShader;
         // M4 的可见成果：贴一张程序生成的 checker。顶点色仍保留 —— Gouraud 的 lambertVS
-        // 消费它（基础色取顶点色，Kd 由被调方乘，D17/D26）；**Gouraud 下** W 键看背面时
+        // 消费它（基础色取顶点色，Kd 由被调方乘，D17/D26）；**Gouraud 下** B 键看背面时
         // "哪面哪个颜色"仍读得出。默认的 Phong（与 unlit）FS 不读 v.color —— 那时画面
         // 由棋盘贴图主导，顶点色不参与（这句承诺只在 Gouraud 下成立，别读成无条件）。
         // P101：plan.fragmentShader 已是"视图覆写或着色默认 FS"，不再三元值重述 planView。
@@ -216,6 +244,13 @@ void renderFrame(sr::RenderTarget& target, float phase, const std::string& statu
     g_sink.view = plan.sink;
     g_sink.present(target);
 
+    // 线框必须在 sink **之后**描：Depth/Gray/Overdraw 三个 sink 用整张缓冲覆写颜色，
+    // 提前描的线会被抹掉（§4.1 的 Q1 裁定；顺序不变式由 core 侧的
+    // wireframe_strokes_survive_the_depth_sink_when_applied_after_it 钉着）。仍在 HUD 之前
+    // ⇒ 文字永远压在线之上（"该看到什么必须在画面上"）。
+    const uint32_t wireColor = sr::encodeSRGB({1.0f, 1.0f, 1.0f});   // 固定白（§4.1 子决策）
+    if (target.wireframe != nullptr) sr::strokeWireframe(target, g_wireBuf, wireColor);
+
     sr::drawText(target.color, 4, 4, statusLine, fg, bg, 2);
     // 第二行：errorLine 非空 ⇒ **整行给错误**，持续到下次成功载入（"该看到什么必须
     // always 在画面上"）。否则 = 模型标签 + DC/UNRECOGNIZED 计数 + 按键提示。
@@ -244,6 +279,13 @@ void renderFrame(sr::RenderTarget& target, float phase, const std::string& statu
     const int line3Y = line2Y + sr::kGlyphHeightPx + 4;
     sr::drawText(target.color, 4, line3Y, hudAscii(app::shadeHudLine(opts, scene)),
                  sr::encodeSRGB({0.6f, 0.8f, 0.9f}), bg, 1);
+    if (g_showTiming) {
+        // M7.9 第四行：分阶段 ms。行距递进沿用既有那条算术：4 → 24 → 36 → 48
+        //（kGlyphHeightPx == 8，overlay_font.h:21）。只在 T 开时画：默认关才有离屏锚。
+        const int line4Y = line3Y + sr::kGlyphHeightPx + 4;
+        sr::drawText(target.color, 4, line4Y, hudAscii(app::timingHudLine(stats)),
+                     sr::encodeSRGB({0.7f, 0.9f, 0.7f}), bg, 1);
+    }
     if (statsOut != nullptr) statsOut->merge(stats);
 }
 
@@ -363,6 +405,7 @@ int runWindow(const app::AppOptions& o) {
     std::printf("[window] 1=开关 mip（关掉后斜面和远处会闪） 2=采样模式 nearest/bilinear/trilinear\n");
     std::printf("[window] R=重载模型 F=重新 fit（不动视角） 拖放 .obj 进窗口即可载入\n");
     std::printf("[window] 3=着色模式(unlit/gouraud/phong) [/]=点光强度 -/==方向光强度 A=衰减 0=恢复启动参数\n");
+    std::printf("[window] W=线框 B=背面演示（只作用程序立方体） T=分阶段计时 右键拖拽=平移\n");
 
     sr::RenderTarget& target = surface->target();
     sr::Timer clock;
@@ -400,11 +443,26 @@ int runWindow(const app::AppOptions& o) {
         // 已释放的 DC 上做 BitBlt（未定义行为 + 一句误导性的"上屏失败" + 退出码 1）。
 
         if (input.togglePause) paused = !paused;
-        if (input.toggleWireframe) g_showBackfaces = !g_showBackfaces;   // 借 W 键做 M2 的穿帮演示
+        // 房风（[mip]/[filter]/[shade] 先例）：状态翻转的回显打印**翻转后的实际值**，
+        // 终端一份 + HUD 状态位一份（M7.9 评审裁定 2：光有回显没画面、或反之都算半个）。
+        if (input.toggleWireframe) {
+            g_wireframe = !g_wireframe;   // W：真线框
+            std::printf("[wireframe] %s\n", g_wireframe ? "开" : "关");
+        }
+        if (input.toggleBackfaces) {
+            g_showBackfaces = !g_showBackfaces;   // B：M2 的背面穿帮演示挪到这里
+            // 括号那句是刻意中的作用域声明（设计 §8 Q2 裁定）：drawModel 不读这个开关，
+            // 带 --obj 时画面不动、HUD 的 BACK 位也不亮（标签不许撒谎）⇒ 终端必须说实话。
+            std::printf("[backfaces] %s（只作用于程序立方体）\n", g_showBackfaces ? "开" : "关");
+        }
+        if (input.toggleTiming) {
+            g_showTiming = !g_showTiming;   // T：分阶段计时行
+            std::printf("[timing] %s\n", g_showTiming ? "开" : "关");
+        }
         if (input.cycleView) {
-            // M6.5（D23）：%3 → %4，循环 ViewMode（color → depth → gray → normal）。
+            // M6.5（D23）：%3 → %4；OVERDRW 枚举在 M7.5（066c0a3）、本行 %5 在 M7.9（b2ad6d5），循环 ViewMode（color→depth→gray→normal→overdraw）。
             // 名字从 planView 取（单一真源）：本地名字数组会与路由表各自漂移。
-            const int next = (static_cast<int>(g_viewMode) + 1) % 4;
+            const int next = (static_cast<int>(g_viewMode) + 1) % 5;
             g_viewMode = static_cast<app::ViewMode>(next);
             // puts 自带换行，所以这里不需要转义序列（本会话里 "\\n" 被工具层吃成真实换行两次了）。
             const std::string line =
@@ -475,15 +533,19 @@ int runWindow(const app::AppOptions& o) {
 
         const bool shouldRender = !paused || input.stepFrame;
         if (shouldRender) {
-            // 鼠标：左键拖拽 = 轨道旋转，滚轮 = 推拉。暂停时不响应，
-            // 这样"冻结当前帧再看细节"才成立（设计文档 C7）。
+            // 鼠标：左键拖拽 = 轨道旋转，右键 = 平移，滚轮 = 推拉。纯暂停（未按 O）时不消费鼠标，
+            // 这样"冻结当前帧再看细节"才成立（设计文档 C7）；O 单步的那一帧仍会吃鼠标（见 shouldRender）。
             dragging = input.leftPressed;
+            const bool panning = input.rightPressed;   // M7：右键 = 平移
             if (dragging) {
                 scene.camera.orbit(input.dx, input.dy);
-            } else {
+            } else if (!panning) {
                 // 与帧时间无关的角速度：掉帧时转速不变（否则慢帧会让物体看起来忽快忽慢）。
+                // **按住任一键都暂停自转**：只认左键时，右键平移期间转台照转，
+                // 模型在你手底下跑 ⇒ §7.2 的"跟手"必然失败（设计 §4.4 的 builder check 查出）。
                 scene.camera.yaw += kTurntableRadiansPerSecond * static_cast<float>(lastFrameSeconds * 1.0);
             }
+            if (panning) scene.camera.pan(input.dx, input.dy, sr::kDefaultFovYRadians, target.color.height);
             if (input.wheel != 0.0f) scene.camera.dolly(input.wheel);
 
             sr::Timer frameTimer;
@@ -491,14 +553,26 @@ int runWindow(const app::AppOptions& o) {
             // 采样状态与相机姿态都要上 HUD：前者是"我现在该看到什么"（关 mip 该闪），
             // 后者是"这张截图怎么用命令行复现"（--yaw/--pitch/--distance 同名字段）。
             char buf[200];
+            // 两键标签各自成立、同按要都报（M7.8 评审裁定）：只写 DRAG 会说漏"这一帧 pan
+            // 也真的动了"。DRAG=左键 orbit、PAN=右键平移（§4.4 的 minor 裁定保留：平移时
+            // 不许误显示 DRAG）。最长组合串约 101 字符、PAUSED 变体约 108，buf[200] 余量充足。
+            const char* dragTag = dragging && panning ? "  DRAG+PAN" : dragging ? "  DRAG" : panning ? "  PAN" : "";
             std::snprintf(buf, sizeof(buf),
-                          "FPS %.1f  %.2f MS  Y %.2f P %.2f D %.1f  MIP %s  %s%s",
+                          "FPS %.1f  %.2f MS  Y %.2f P %.2f D %.1f  MIP %s  %s%s%s%s%s",
                           fpsNow, lastMs, static_cast<double>(scene.camera.yaw),
                           static_cast<double>(scene.camera.pitch),
                           static_cast<double>(scene.camera.distance),
                           g_useMip ? "ON" : "OFF", filterName(g_filter),
-                          paused ? (dragging ? "  PAUSED DRAG" : "  PAUSED")
-                                 : (dragging ? "  DRAG" : ""));
+                          g_wireframe ? "  WIRE" : "",
+                          // BACK 只承诺 fallback 立方体（设计 §8 Q2：drawModel 自建 PipelineState、
+                          // 用默认 cull，不读 g_showBackfaces）⇒ 带 --obj 时亮 BACK 就是标签撒谎，
+                          // 所以 model 非空时这个位根本不显示。
+                          (scene.model == nullptr && g_showBackfaces) ? "  BACK" : "",
+                          g_showTiming ? "  TIME" : "",
+                          paused ? (dragging && panning ? "  PAUSED DRAG+PAN"
+                                        : dragging ? "  PAUSED DRAG"
+                                                   : (panning ? "  PAUSED PAN" : "  PAUSED"))
+                                 : dragTag);
             renderFrame(target, phase, buf, scene, o);
             // 与帧时间相关：掉帧时动画速度不变（float 累加，所以乘的是 float）。
             phase += static_cast<float>(0.35 * lastMs * 0.001);

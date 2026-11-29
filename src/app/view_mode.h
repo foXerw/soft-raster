@@ -12,12 +12,12 @@ namespace app {
 // tests 目标（CMakeLists 的 tests 源列表显式列出），路由表由 test_view_mode.cpp 逐条断言。
 //
 // 两种机制并存、各归其位（D23，分界注释在 sink.h 的 DebugViewSink 上方）：
-// - 能逐像素判定的视图（法线；以后的 overdraw 计数）走**普通 FS** ——
-//   spec §7.3 的"debug_* 走正式 shader 同一条路"只适用于这一类：法线视图读的是
-//   本像素插值出来的 worldNormal，只有 FS 拿得到。
-// - 需要整张缓冲的视图（深度读整张深度缓冲、灰度读已写好的颜色）只能是帧末
-//   后处理 sink —— 硬改成 FS 等于伪造一个不可能的接口。
-enum class ViewMode : uint8_t { Color, Depth, Gray, Normal };
+// - 能逐像素判定的视图走**普通 FS**（法线；overdraw 计数原 D23 曾预言挂这边 —— M7.3
+//   更正：overdraw 挂下行，分界规则本身一字未变）—— spec §7.3 的"debug_* 走正式
+//   shader 同一条路"只适用于前者：法线读的是本像素插值出来的 worldNormal，只有 FS 拿得到。
+// - 需要整张缓冲的视图只能是帧末后处理 sink —— 深度读整张深度缓冲、灰度读已写好的
+//   颜色、overdraw 读整张计数缓冲；硬改成 FS 等于伪造一个不可能的接口。
+enum class ViewMode : uint8_t { Color, Depth, Gray, Normal, Overdraw };
 
 // fragmentShader 是**解析后的** FS，它自己携带"覆写与否"的真相（终审裁定删掉了
 // 原来的覆写开关 bool：P101 删掉它唯一的生产消费者——重述 planView 的多余三元——之后

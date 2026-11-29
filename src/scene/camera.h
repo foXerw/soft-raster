@@ -53,6 +53,38 @@ struct OrbitCamera {
         if (distance < minDistance) distance = minDistance;
         if (distance > maxDistance) distance = maxDistance;
     }
+
+    // 右键平移：target 在相机的 right/up 平面内移动，位移 ∝ 世界/像素比（远看的东西同样跟手）。
+    //
+    // 基向量从 eye() 与 makeLookAt(eye, target, (0,1,0)) 的构造里**导出**，不是抄来的：
+    //   ẑ = normalize(eye - target) = (cos p·sin y, sin p, cos p·cos y)
+    //   x̂ = normalize((0,1,0) × ẑ) = (cos y, 0, -sin y)              ← 与 pitch 无关（(0,1,0)×ẑ = (cos p·cos y, 0, -cos p·sin y)，模长 cos p，pitch 夹在 ±89° 故 cos p > 0 可约掉）
+    //   ŷ = ẑ × x̂ = (-sin p·sin y, cos p, -sin p·cos y)              ← 检查模长：sin²p(sin²y+cos²y) + cos²p = 1
+    // 三个向量都是单位的，所以不做归一化除法。
+    //
+    // 符号（"抓住表面"，与 orbit 同一套推理，两轴方向相反是几何必然）：
+    //   水平：往右拖（dx>0）⇒ 画面上的点要往右走 ⇒ 相机必须往**左**移 ⇒ target -= x̂。
+    //   垂直：往下拖（dy>0）⇒ 点要往下走 ⇒ 相机必须往**上**移 ⇒ target += ŷ。
+    //   （第一版若写成 target -= ŷ，图像会与光标反向滑动；pan_keeps_the_cursor_point_under_the_cursor 红。）
+    //
+    // worldPerPixel = 2·distance·tan(fovY/2)/heightPx 是"target 深度处的一个像素是多少世界单位"：
+    // 视锥在距离 d 处的高度是 2·d·tan(fovY/2)，摊到 heightPx 行上。可执行证明就是上面那条投影断言
+    // （代数上：ΔndcX = (cot(fovY/2)/aspect)·(wpp·dx)/distance = 2dx/W ⇒ Δpixel = dx，与 fov/distance 无关）。
+    // 为什么收四个参数而不是两个：见实施计划"本会话复核"偏离 3。
+    //
+    // 守卫挡两件事：height ≤ 0（除 0）与 fov ≤ 0 或 NaN（wpp 变 NaN/inf）。写成
+    // !(fov > 0) 而不是 fov <= 0 是房风（fit.h:46、transform.h:18 同形）：NaN 与任何
+    // 数比较都为假，!(NaN > 0) 为真正好拦住。之所以必须拦——target 是**跨帧持久状态**，
+    // 一帧 NaN 进去，之后每帧的 view/proj 全是 NaN，场景消失且没有任何报错；宁可不动。
+    void pan(float dxPixels, float dyPixels, float fovYRadians, int viewportHeightPx) {
+        if (!(fovYRadians > 0.0f) || viewportHeightPx <= 0) return;   // 退化守卫：宁可不动也不除 0/NaN
+        const float wpp = 2.0f * distance * std::tan(fovYRadians * 0.5f) / static_cast<float>(viewportHeightPx);
+        const float cy = std::cos(yaw), sy = std::sin(yaw);
+        const float cp = std::cos(pitch), sp = std::sin(pitch);
+        const Vec3 right{cy, 0.0f, -sy};
+        const Vec3 up{-sp * sy, cp, -sp * cy};
+        target = target - right * (wpp * dxPixels) + up * (wpp * dyPixels);
+    }
 };
 
 }  // namespace sr

@@ -156,4 +156,9 @@ void initSceneLighting(SceneState& scene, const AppOptions& o);
 void reloadObjScene(SceneState& scene, const AppOptions& o, const std::filesystem::path& objPath,
                     int width, int height);
 
+// M7.6：分阶段耗时的 HUD 文本（"TIMING V … C … S … R … T … ms"）。纯字符串组装
+// （shadeHudLine 先例：main.cpp 只负责画），空 FrameStats 也是合法输入 —— HUD 在
+// stats 还没写时也得能画。五段口径见 scene.cpp 定义处注释（与 --bench 表一致）。
+std::string timingHudLine(const sr::FrameStats& stats);
+
 }  // namespace app

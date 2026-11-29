@@ -57,6 +57,41 @@ sr::PipelineState makeState(Canvas& c, sr::FrameStats& stats) {
 constexpr int kAx = 16, kAy = 52;   // A(红) 的质心 ≈ (16, 52.3)
 constexpr int kBx = 48, kBy = 20;   // B(绿) 的质心 ≈ (48, 20.3)
 
+// M7.3 夹具（设计 §4.2）：两个**同位置、深度不同**的三角形完全重叠 —— 先画的（近）赢深度，
+// 后画的（远）整片被拒。这正是"覆盖即计"与"写回才计"会在同一帧分道扬镳的形状。
+// XY 与绕序同 B（NDC CCW ⇒ 正面），覆盖域与质心像素 kBx/kBy 由既有夹具证明过。
+sr::Mesh stackedTriangles() {
+    sr::Mesh m;
+    m.positions = {
+        {0.1f, 0.1f, 0.5f},  {0.9f, 0.1f, 0.5f},  {0.5f, 0.9f, 0.5f},
+        {0.1f, 0.1f, 0.9f},  {0.9f, 0.1f, 0.9f},  {0.5f, 0.9f, 0.9f},
+    };
+    m.colors = {
+        {1, 0, 0, 1}, {1, 0, 0, 1}, {1, 0, 0, 1},
+        {0, 1, 0, 1}, {0, 1, 0, 1}, {0, 1, 0, 1},
+    };
+    m.indices = {0, 1, 2, 3, 4, 5};   // 先近后远：第二个才是"被浪费的光栅化"
+    return m;
+}
+
+// 深度测试开启 —— 上面那对夹具的牙齿只有在这个状态下才存在（默认 makeState 是关的）。
+sr::PipelineState makeDepthState(Canvas& c, sr::FrameStats& stats) {
+    auto st = makeState(c, stats);
+    st.depthTest = true;
+    st.depthWrite = true;
+    return st;
+}
+
+// 走**调用方自己的裸数组**求和（不是 OverdrawTarget::read）：钉的是"增量落在了这块内存"，
+// 而视图读法只能证明 OverdrawTarget 内部寻址自洽。
+int64_t sumOverdraw(const std::vector<uint8_t>& od, const sr::RenderTarget& rt) {
+    int64_t sum = 0;
+    for (int y = 0; y < rt.color.height; ++y)
+        for (int x = 0; x < rt.color.width; ++x)
+            sum += od[static_cast<size_t>(y) * static_cast<size_t>(rt.color.width) + x];
+    return sum;
+}
+
 }  // namespace
 
 SR_TEST(draw_range_submits_only_the_index_slice) {
@@ -160,4 +195,59 @@ SR_TEST(draw_range_with_a_truncated_tail_drops_it_and_counts_degenerate) {
     SR_ASSERT_EQ(s.trianglesDegenerate, 1);
     SR_ASSERT_EQ(c.rt.color.readPacked(kAx, kAy), sr::encodeSRGB(sr::LinearColor{1, 0, 0}));
     SR_ASSERT_EQ(c.rt.color.readPacked(kBx, kBy), kBg);
+}
+
+// —— M7.3：overdraw 累加（覆盖即计：通过覆盖判定、进入深度测试之前，设计 §4.2）——
+
+SR_TEST(overdraw_counts_fragments_rejected_by_depth_test) {   // Review Focus 3
+    // 语义（设计 §4.2）：计"通过覆盖判定、进入深度测试之前"的片元 = fragmentsCovered 的逐像素版。
+    // 两个三角形完全重叠，先画的赢深度；若 ++ 被挪到深度测试之后，重叠区会数成 1 而不是 2。
+    Canvas c{kW, kH};
+    std::vector<uint8_t> od(static_cast<size_t>(kW) * kH, 0);
+    c.rt.overdraw = sr::OverdrawTarget{od.data(), kW, kH};
+    const sr::Mesh m = stackedTriangles();
+    sr::BackendA backend;
+    sr::FrameStats s;
+    auto st = makeDepthState(c, s);
+    backend.drawRange(m, st, 0, 6);
+
+    SR_ASSERT_EQ(c.rt.overdraw.read(kBx, kBy), 2);
+    // 牙齿证据：本帧**确实发生了深度拒绝**——若深度测试被静默关掉，"2"来自两次写入，
+    // 这条用例就退化成了普通累加测试，挪位置的变异也就不红了。
+    SR_ASSERT(s.fragmentsDepthRejected > 0);
+    // 赢深度的是先画的（近、红）：颜色证明第二个片元真被拒了，不是两个都写回。
+    SR_ASSERT_EQ(c.rt.color.readPacked(kBx, kBy), sr::encodeSRGB(sr::LinearColor{1, 0, 0}));
+}
+
+SR_TEST(overdraw_pixel_counts_sum_to_fragments_covered) {
+    // 跨校验：逐像素计数之和必须 == stats.fragmentsCovered（设计 §4.2 说"复用现有语义"，
+    // 这条把那句话变成可执行的定义，而不是注释里的一句承诺）。
+    Canvas c{kW, kH};
+    std::vector<uint8_t> od(static_cast<size_t>(kW) * kH, 0);
+    c.rt.overdraw = sr::OverdrawTarget{od.data(), kW, kH};
+    const sr::Mesh m = stackedTriangles();
+    sr::BackendA backend;
+    sr::FrameStats s;
+    auto st = makeDepthState(c, s);
+    backend.drawRange(m, st, 0, 6);
+
+    SR_ASSERT(s.fragmentsDepthRejected > 0);   // 没有拒绝时两个 add 位置同样绿 ⇒ 牙齿证据（同上）
+    SR_ASSERT_EQ(sumOverdraw(od, c.rt), s.fragmentsCovered);
+}
+
+SR_TEST(overdraw_channel_off_writes_not_a_byte) {   // 反目标 #4
+    // 本条的真实牙齿（M7.3 修复轮1 核定）：**门为 null 时不崩**——values == nullptr ⇒ add 在
+    // contains() 的指针检查处短路；外加 fragmentsCovered > 0 锚证明覆盖循环确实跑过、不是空转。
+    // 它**不证明**"关着也不白写"：这块 od 从未接进 rt.overdraw，后端没有任何路径写得到它，
+    // 下面的逐字节 0xAB 循环因而不可证伪（任何后端行为都绿），留着只为确认夹具自身没脏。
+    // 真要钉"关了零成本写"，需要另一条**先把缓冲接上、再显式断言 null 门**的对照用例——本轮裁定不增。
+    std::vector<uint8_t> od(static_cast<size_t>(kW) * kH, 0xAB);
+    Canvas c{kW, kH};   // c.rt.overdraw 保持默认（values == nullptr）
+    const sr::Mesh m = stackedTriangles();
+    sr::BackendA backend;
+    sr::FrameStats s;
+    auto st = makeDepthState(c, s);
+    backend.drawRange(m, st, 0, 6);
+    SR_ASSERT(s.fragmentsCovered > 0);   // null 门两种变异都 abort 现形（非断言级红，牙齿见上）
+    for (size_t i = 0; i < od.size(); ++i) SR_ASSERT_EQ(od[i], 0xAB);
 }

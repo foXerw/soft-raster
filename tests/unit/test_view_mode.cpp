@@ -2,7 +2,7 @@
 //
 // 分界（D23，写在 sink.h 与 app/view_mode.h）：能逐像素判定的视图走普通 FS
 // （法线读的是本像素插值出来的 worldNormal，只有 FS 拿得到）；需要整张缓冲的
-// 视图走帧末 sink（深度读整张深度缓冲、灰度读已写好的颜色）。两套机制并存是设计。
+// 视图走帧末 sink（深度读整张深度缓冲、灰度读已写好的颜色，overdraw 读整张计数缓冲）。两套机制并存是设计。
 //
 // 已知 wart（简报 Step 1 要求写明而不是让人猜）：debugNormalFS 输出**线性**
 // (N+1)*0.5，而颜色目标出口恒定做 encodeSRGB（render_backend.cpp 的 writePacked
@@ -195,11 +195,12 @@ SR_TEST(normal_view_encodes_N_to_half_float_and_is_gamma_encoded_once) {
 // ---- Step 1: D23 的路由表 ----------------------------------------------------
 
 SR_TEST(planView_routes_normal_to_an_FS_and_depth_gray_to_sinks) {
-    // 枚举值 = V 循环顺序（main.cpp 的 %4 依赖 static_cast<int>），钉住。
+    // 枚举值 = V 循环顺序（main.cpp 的 %5 依赖 static_cast<int>），钉住。
     SR_ASSERT_EQ(static_cast<int>(app::ViewMode::Color), 0);
     SR_ASSERT_EQ(static_cast<int>(app::ViewMode::Depth), 1);
     SR_ASSERT_EQ(static_cast<int>(app::ViewMode::Gray), 2);
     SR_ASSERT_EQ(static_cast<int>(app::ViewMode::Normal), 3);
+    SR_ASSERT_EQ(static_cast<int>(app::ViewMode::Overdraw), 4);
 
     // Ruling 67：defaultFS 传两个不同的有效值（texturedFS / flatColorFS）各一遍 ——
     // "硬编码 FS"或"抄错字段"的变异在两个值下都必须红。
@@ -238,11 +239,46 @@ SR_TEST(planView_routes_normal_to_an_FS_and_depth_gray_to_sinks) {
     SR_ASSERT(g2.fragmentShader == sr::flatColorFS);
     SR_ASSERT(g2.sink == sr::DebugViewSink::View::Gray);
 
-    // 夹具判别力自检：三个 sink 映射两两不同（对调变异可观测），名字两两不同。
+    // 夹具判别力自检（M7.5 扩到第五视图）：五个视图名两两不同；sink 映射除设计内的
+    // Color↔Normal 同走恒等 View::Color（D23：法线视图不过后处理）外两两不同 ——
+    // Overdraw 有独立 sink 值，与恒等/Depth/Gray 四路都不同（对调变异可观测）。
+    const app::ViewPlan kColor = app::planView(app::ViewMode::Color, sr::texturedFS);
+    const app::ViewPlan kOver = app::planView(app::ViewMode::Overdraw, sr::texturedFS);
     SR_ASSERT(d1.sink != g1.sink);
     SR_ASSERT(n1.sink != d1.sink);
+    SR_ASSERT(kOver.sink != kColor.sink);
+    SR_ASSERT(kOver.sink != d1.sink);
+    SR_ASSERT(kOver.sink != g1.sink);
+    SR_ASSERT(kOver.sink != n1.sink);
+    SR_ASSERT(kColor.sink == n1.sink);   // 唯一的设计内重映射，钉住它才谈得上"其余两两不同"
     SR_ASSERT(std::strcmp(n1.name, d1.name) != 0);
+    SR_ASSERT(std::strcmp(n1.name, g1.name) != 0);
     SR_ASSERT(std::strcmp(d1.name, g1.name) != 0);
+    SR_ASSERT(std::strcmp(kColor.name, n1.name) != 0);
+    SR_ASSERT(std::strcmp(kColor.name, d1.name) != 0);
+    SR_ASSERT(std::strcmp(kColor.name, g1.name) != 0);
+    SR_ASSERT(std::strcmp(kOver.name, n1.name) != 0);
+    SR_ASSERT(std::strcmp(kOver.name, d1.name) != 0);
+    SR_ASSERT(std::strcmp(kOver.name, g1.name) != 0);
+    SR_ASSERT(std::strcmp(kOver.name, kColor.name) != 0);
+}
+
+SR_TEST(planView_routes_overdraw_to_the_sink_and_passes_the_FS_through) {
+    // Ruling 67：defaultFS 传 texturedFS 与 flatColorFS 各一遍，"硬编码 FS"必须两值都红。
+    const app::ViewPlan o1 = app::planView(app::ViewMode::Overdraw, sr::texturedFS);
+    SR_ASSERT(o1.fragmentShader == sr::texturedFS);        // 不劫持着色：只加一个帧末 sink
+    SR_ASSERT(o1.fragmentShader != sr::debugNormalFS);
+    SR_ASSERT(o1.sink == sr::DebugViewSink::View::Overdraw);
+    SR_ASSERT(std::strcmp(o1.name, "OVERDRW") == 0);       // 7 字符：位图字体只有 ASCII 字形
+    const app::ViewPlan o2 = app::planView(app::ViewMode::Overdraw, sr::flatColorFS);
+    SR_ASSERT(o2.fragmentShader == sr::flatColorFS);
+    SR_ASSERT(o2.sink == sr::DebugViewSink::View::Overdraw);
+    SR_ASSERT(std::strlen(o1.name) <= 8);                  // HUD 第二行 "VIEW %s" 的宽度预算
+    // unsigned char：char 在两侧默认有符号，直接写 ch < 0x80 在 g++ 是恒真比较（-Wtype-limits）。
+    for (const char ch : std::string(o1.name)) {
+        const unsigned char u = static_cast<unsigned char>(ch);
+        SR_ASSERT(u >= 0x20 && u < 0x80);
+    }
 }
 
 SR_TEST(planView_falls_back_to_the_default_FS_for_color_view) {

@@ -32,7 +32,7 @@ class MouseButtons {
 // 一帧的输入快照。由 win32_window.cpp 从消息里填，渲染代码只看这个结构体，
 // 因此渲染路径不需要知道 Win32 消息的存在。
 //
-// 语义（M7 会依赖）：
+// 语义（M7 已落地，main.cpp 依赖）：
 //   dx/dy      —— 本帧内的鼠标位移（累计），按住拖拽时非零
 //   wheel      —— 本帧内的滚轮格数，正 = 远离用户
 //   *Pressed   —— 按键的持续状态，来自 MouseButtons，每帧由 seed 播种
@@ -79,6 +79,15 @@ struct InputState {
     bool stepPointDown = false;   // [
     bool stepKeyUp = false;       // =
     bool stepKeyDown = false;     // -
+
+    // M7：`B` = 背面穿帮演示（M2 的件）的正式事件字段。setter（win32_window.cpp 键表 'B'，M7.7）
+    // 与消费者（main.cpp M7.9 键位处理）都已落，不再借 W 键驱动。作用域是程序立方体：
+    // g_showBackfaces 只被 renderFrame 的 fallback cube 分支读，drawModel 自建 PipelineState
+    // 用默认 cull 不受此键影响 ⇒ HUD 的 BACK 位只在无模型时显示（设计 §8 Q2，标签不许撒谎）。
+    bool toggleBackfaces = false;
+    // M7：`T` = 分阶段计时 HUD 第 4 行的事件字段。setter 早落（键表 'T'），消费者是 main.cpp
+    // M7.9 键位处理（翻 g_showTiming）—— 休眠字段教训（windowResized）已由 Step 7 的 grep 门收账。
+    bool toggleTiming = false;
 
     bool windowResized = false;
 };

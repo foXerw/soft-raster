@@ -16,6 +16,10 @@ ViewPlan planView(ViewMode mode, sr::FragmentShaderFn defaultFS) {
             return {defaultFS, sr::DebugViewSink::View::Depth, "DEPTH"};
         case ViewMode::Gray:
             return {defaultFS, sr::DebugViewSink::View::Gray, "GRAY"};
+        case ViewMode::Overdraw:
+            // overdraw 天生是 sink 侧：计数要跨所有命中同一像素的片元累加，FS 只看得到自己那一个
+            //（view_mode.h 的分界注释原先把它挂在 FS 侧 —— 本任务已更正，D23 分界规则一字未变）。
+            return {defaultFS, sr::DebugViewSink::View::Overdraw, "OVERDRW"};
         case ViewMode::Color:
             break;
     }
