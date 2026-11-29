@@ -405,6 +405,7 @@ int runWindow(const app::AppOptions& o) {
     std::printf("[window] 1=开关 mip（关掉后斜面和远处会闪） 2=采样模式 nearest/bilinear/trilinear\n");
     std::printf("[window] R=重载模型 F=重新 fit（不动视角） 拖放 .obj 进窗口即可载入\n");
     std::printf("[window] 3=着色模式(unlit/gouraud/phong) [/]=点光强度 -/==方向光强度 A=衰减 0=恢复启动参数\n");
+    std::printf("[window] W=线框 B=背面演示（只作用程序立方体） T=分阶段计时 右键拖拽=平移\n");
 
     sr::RenderTarget& target = surface->target();
     sr::Timer clock;
@@ -442,9 +443,22 @@ int runWindow(const app::AppOptions& o) {
         // 已释放的 DC 上做 BitBlt（未定义行为 + 一句误导性的"上屏失败" + 退出码 1）。
 
         if (input.togglePause) paused = !paused;
-        if (input.toggleWireframe) g_wireframe = !g_wireframe;           // W：真线框
-        if (input.toggleBackfaces) g_showBackfaces = !g_showBackfaces;   // B：M2 的背面穿帮演示挪到这里
-        if (input.toggleTiming) g_showTiming = !g_showTiming;            // T：分阶段计时行
+        // 房风（[mip]/[filter]/[shade] 先例）：状态翻转的回显打印**翻转后的实际值**，
+        // 终端一份 + HUD 状态位一份（M7.9 评审裁定 2：光有回显没画面、或反之都算半个）。
+        if (input.toggleWireframe) {
+            g_wireframe = !g_wireframe;   // W：真线框
+            std::printf("[wireframe] %s\n", g_wireframe ? "开" : "关");
+        }
+        if (input.toggleBackfaces) {
+            g_showBackfaces = !g_showBackfaces;   // B：M2 的背面穿帮演示挪到这里
+            // 括号那句是刻意中的作用域声明（设计 §8 Q2 裁定）：drawModel 不读这个开关，
+            // 带 --obj 时画面不动、HUD 的 BACK 位也不亮（标签不许撒谎）⇒ 终端必须说实话。
+            std::printf("[backfaces] %s（只作用于程序立方体）\n", g_showBackfaces ? "开" : "关");
+        }
+        if (input.toggleTiming) {
+            g_showTiming = !g_showTiming;   // T：分阶段计时行
+            std::printf("[timing] %s\n", g_showTiming ? "开" : "关");
+        }
         if (input.cycleView) {
             // M6.5（D23）：%3 → %4；M7.5 → %5 加 OVERDRW，循环 ViewMode（color→depth→gray→normal→overdraw）。
             // 名字从 planView 取（单一真源）：本地名字数组会与路由表各自漂移。
