@@ -136,7 +136,9 @@ SR_TEST(overdraw_target_add_saturates_at_255_and_does_not_touch_neighbours) {
 SR_TEST(overdraw_target_addresses_by_stride_not_width) {
     // 4 列的视图放在跨度 6 的父缓冲里（DepthTarget 复审 I1 的同一条教训：
     // 用 width 当跨度时 y>0 会落到上一行的第 4 列，而单测里 width==stride 看不出）。
-    std::vector<uint8_t> mem(6 * 3, 0);
+    // 父缓冲给到 4 行（视图只声明 3 行）：第 4 行 mem[18..23] 在数组内，
+    // 是"y 越界的 add 去掉了守卫会写到哪"的断言落点（见下方 fix round 1）。
+    std::vector<uint8_t> mem(6 * 4, 0);
     sr::OverdrawTarget od;
     od.values = mem.data(); od.width = 4; od.height = 3; od.stride = 6;
     od.add(2, 2);
@@ -146,6 +148,20 @@ SR_TEST(overdraw_target_addresses_by_stride_not_width) {
     SR_ASSERT_EQ(od.read(2, 3), 0);          // y 越界
     SR_ASSERT_FALSE(od.contains(4, 2));
     SR_ASSERT(od.contains(3, 2));
+    // fix round 1（M7.0 复审）："add 越界静默丢弃"此前只有 read/contains 的锚，守卫被删后
+    // 原夹具只剩 null 用例的段错误——crash 不算证据。这里补三条越界 add，坐标特意选成
+    // 索引式无论按 `(size_t)y*stride+x`（无符号回绕）还是 `size_t(y*stride+x)`（有符号先算）
+    // 求值都落在**已分配**的 mem 槽位上，越界写因此可断言、可失败，而不是 UB 崩溃：
+    od.add(5, 0);    // x 越界：去守卫 → 写 mem[5]（row 0 的 padding，视图外的邻居地盘）
+    od.add(0, 3);    // y 越界：去守卫 → 写 mem[18]（第 4 行 = 邻居 tile 首行）
+    od.add(-6, 1);   // 负 x（第一参数！）：去守卫 → `1*6+(-6)` 有符号先算或 `(size_t)y*6+x`
+                     // 无符号回绕都恰得 0 → 写 mem[0]，界内格子被负坐标啃到，断言抓得住
+    for (int i = 0; i < 24; ++i) {
+        // 全缓冲扫一遍：整块内存只许 mem[14] 一个是 1（来自界内 add(2,2)）。
+        // 任何守卫缺失的写——padding、邻居行、回绕进界内——都在此处变成断言级红。
+        if (i == 2 * 6 + 2) SR_ASSERT_EQ(mem[i], 1);
+        else SR_ASSERT_EQ(mem[i], 0);
+    }
 }
 
 SR_TEST(overdraw_target_with_null_values_is_a_noop_not_a_crash) {
