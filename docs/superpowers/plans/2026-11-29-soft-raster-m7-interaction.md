@@ -214,7 +214,7 @@ Run: 规程 A。Expected: `error C2039: "OverdrawTarget" 不是 "sr" 的成员`�
 ```cpp
 // 逐像素覆盖计数的非拥有视图（M7 的 overdraw 诊断）。values == nullptr 表示
 // **本帧不计数**——开关与缓冲是同一个事实，不会出现"开关开着但没接缓冲"的休眠组合。
-// uint8_t 饱和到 255：overdraw 的诊断价值在 1..8 这一档（色阶上限见 DebugViewSink），
+// uint8_t 饱和到 255：overdraw 的诊断价值在 1..8 这一档（色阶上限 kOverdrawRampTop 由 M7.3 在 sink 侧定义），
 // 255 层重叠的场景在本项目里不存在，而为它翻一倍内存不值。
 struct OverdrawTarget {
     uint8_t* values = nullptr;
@@ -359,6 +359,7 @@ sr::WireSegment seg(float x0, float y0, float x1, float y1, float d0 = 0.5f, flo
 - `wire_line_degenerate_segment_writes_exactly_one_pixel`：`(5,5)->(5,5)` ⇒ 1 个像素；再加一条 `(|Δx|,|Δy|) = (0,0)` 但坐标带 `.4` 小数（`(5.4,5.4)->(5.4,5.4)`）证明是取整后重合而不是浮点相等。
 - `wire_line_clips_out_of_range_without_writing_neighbours`：描 `(-10,3)->(20,3)`（两端都在盒外，中间穿过）⇒ 只写 `x ∈ [0,15]` 的第 3 行，第 2/4 行全 0（`writePacked` 的静默丢弃纪律，越界写坏内存是本项目最贵的一类 bug）。
 - `wire_line_never_writes_depth_and_honours_the_hidden_line_test`：`Canvas c{16,16}`；先把 `depth` 的第 3 行第 2 列写成 `0.2f`（线深度 0.5 ⇒ 这一点被拒），其余留 `1.0f`。`hiddenLine = true` 描 `(0,3)->(4,3)` ⇒ 颜色只有 `{0,1,3,4}×{3}` 四点，缺 `x=2`；同一条线 `hiddenLine = false` ⇒ 五点全上。两半各断言一次，"忘了读深度"与"读了但方向反"都能分辨。
+- **bias 必须在本任务就有锚**（计划初稿把它推给 M7.2，那是错的：`kWireDepthBias` 住在 `strokeLine` 里，锚就该在这里，M7.2 只能端到端重验）。`hiddenLine = true` 时再取两个深度各写一格：`0.5f - 5e-5f`（比线深 0.5 早**半个 bias**）⇒ **必须画得出**；`0.5f + 1e-3f`（比线深晚 10 个 bias）⇒ **必须拒**。为什么不能用"深度正好相等"当锚：`<=` 是非严格的，去掉 bias 后相等仍然通过，那条断言永远杀不掉这个变异。
 
 - [ ] **Step 3: 跑一次确认失败**
 
@@ -403,7 +404,7 @@ Expected: `wire_line_*` 5 条 PASS，执行条数 472 → **477**；两侧零警
 |---|---|
 | 循环条件 `i < steps` | `..._inclusive`（少写端点）、`..._degenerate_...`（写 0 个像素） |
 | `if (e2 >= dy)` 与 `<= dx` 两支的 `dx`/`dy` 互换 | `..._eight_octant_symmetry` |
-| 去掉 `+ kWireDepthBias` | 端点重合那条在本夹具下不会红（`d == 0.5`、`depth == 1.0`）——**这就是为什么 bias 需要一个自己的用例**：见 M7.2 的 `wireframe_coincident_edge_survives_the_bias` |
+| 去掉 `+ kWireDepthBias` | `wire_line_never_writes_depth_and_honours_the_hidden_line_test` 的 `0.5 - 5e-5` 半段（**bias 的锚在本任务，不在 M7.2**）|
 | `lroundf` 换成 `(int)` 截断 | `..._degenerate_segment...` 的 `.4` 半段（截断后仍是同一点，故需 `x=5.6` 的另一半：补进该用例，断言 `(5.6,5.6)` 也落在第 5 列还是第 6 列——**先跑一次打印实际值再写死**，别猜） |
 
 - [ ] **Step 7: Commit**
