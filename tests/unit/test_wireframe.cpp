@@ -78,18 +78,23 @@ SR_TEST(wire_line_uses_all_eight_octant_symmetry) {
     // 夹具前提：转置后的集合若与原集合恒等，上面那条断言就是空断言。
     SR_ASSERT(inked(a.rt.color, kInk) != inked(b.rt.color, kInk));
 
-    // 剩下两个八角象限：把 A 分别沿竖轴、横轴镜像（同一条几何线，方向不同）。
-    // 上面那几条断言全都只在 sx=sy=+1 下成立，把方向写死成恒 +1 只有下面这两条镜像抓得到；
-    // 而 M7.2 收集的 mesh 边方向是任意的（共享边在相邻三角形里绕向相反），方向写错
-    // 会让同一条边画成两排错开的 1px 线。夹具仍是奇数 dx/dy（tie 不参与，见 wireframe.cpp）。
+    // A 沿竖轴的镜像：`sx = -1` 那一侧的象限证据（上面几条断言只在 sx=+1 下成立，
+    // 把 sx 写死成恒 +1 只有这里抓得到，M6b 变异验过）。第二个画布**不是**又一个象限：
+    // (y,x) 规范化会把 (2,4)->(9,1) 翻回 (9,1)->(2,4)，两个绕向走的是同一条遍历，所以这一对
+    // 读作"反向绕两遍逐格相同"。注意它在本用例里**不是**规范化的杀手——奇数增量无 tie，
+    // 删掉规范化两遍仍然重合（实测如此）；规范化的红点全部来自下一条用例的偶数增量夹具。
+    // sy=-1 这一侧规范化后**不可达**：规范化保证 y <= y1，只有 y==y1（水平边/退化边）才取 -1，
+    // 而水平边的 err 恒为 dx、e2=2*dx>dx 使 y 支从不触发，退化边则在 i==steps 处先 break。
+    // 于是"把 sy 写死成 +1"是等价变异（本来就杀不掉），这里不为它假装覆盖。
+    // 夹具仍是奇数 dx/dy（tie 不参与，tie 与绕向的账在 wire_line_is_direction_independent 里）。
     const std::vector<std::pair<int, int>> wantRev = {
         {9, 1}, {8, 1}, {7, 2}, {6, 2}, {5, 3}, {4, 3}, {3, 4}, {2, 4}};
     Canvas sxNeg{kN, kN};
     sr::strokeLine(sxNeg.rt.color, sxNeg.rt.depth, seg(9, 1, 2, 4), kInk, false);
     expectInk(sxNeg.rt.color, wantRev);
-    Canvas syNeg{kN, kN};
-    sr::strokeLine(syNeg.rt.color, syNeg.rt.depth, seg(2, 4, 9, 1), kInk, false);
-    expectInk(syNeg.rt.color, wantRev);
+    Canvas sxNegRev{kN, kN};
+    sr::strokeLine(sxNegRev.rt.color, sxNegRev.rt.depth, seg(2, 4, 9, 1), kInk, false);
+    expectInk(sxNegRev.rt.color, inked(sxNeg.rt.color, kInk));
 }
 
 SR_TEST(wire_line_is_direction_independent) {
