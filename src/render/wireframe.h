@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>  // size_t：WireframeBuffer::size()（本头不再靠传递包含拿到它）
 #include <cstdint>
 #include <vector>
 
@@ -37,5 +38,33 @@ inline constexpr float kWireDepthBias = 1e-4f;
 // 遮住先画的线（以及 HUD 之后任何一次深度读）。
 void strokeLine(ColorTarget& color, const DepthTarget& depth, const WireSegment& seg,
                 uint32_t packed, bool hiddenLine);
+
+// 每帧的线段收集缓冲（设计 §4.1 的"延迟描边"落在类型上）。调用方拥有本对象并
+// 每帧 clear()；RenderTarget 只存指针，nullptr = 本帧根本不收集（关时零遍历，反目标 #4）。
+struct WireframeBuffer {
+    std::vector<WireSegment> segs;
+    void clear() { segs.clear(); }                 // 保留容量：稳态下每帧零分配
+    bool empty() const { return segs.empty(); }
+    size_t size() const { return segs.size(); }
+};
+
+// 收集一个裁剪后凸多边形的**轮廓**边：相邻顶点对 + 闭合边 (n-1,0)，共 n 条。
+// 刻意**不是** rasterOne 扇形分解用的辐条 (0,k),(0,k+1)：那会少描轮廓、多画穿过
+// 多边形内部的对角线，n>3（近平面切出的四边形）时两者才可分辨。
+// **不去重**是已裁定的设计：mesh 共享边被相邻三角形各交一次，两次描边因 strokeLine
+// 的 (y,x) 规范化落在完全相同的像素上（M7.1），去重只是把约定推给未来每个后端。
+// 平凡剔除：两端点都在同一侧之外 ⇒ 不入缓冲。为什么要剔：步进器逐像素走整条线段且
+// **不夹坐标**（越界交给 writePacked 静默丢弃），一条 x=-1e7 的巨型边会白白步进几十万次；
+// 只剔"整条都在一侧外"的，跨边界的必须保留——画布内的部分是看得见的。
+// n<3 直接返回（防御：clipPolygonToFrustum 只会给 0 或 ≥3）；n 超过 kMaxClippedVerts
+// 同样直接返回——按下标投影与配对要读固定容量数组，越界读会当场踩内存，宁可整条不收集。
+void collectPolygonEdges(const ClipVertex* clipped, int n, const Viewport& vp, WireframeBuffer& out);
+
+// 帧末统一描边（必须在 sink 之后、HUD 之前调用，见 §4.1 Q1 与计划 Review Focus 1：
+// 描边提到 present() 之前会在 DEPTH/GRAY 视图下被整屏覆写掉）。hidden-line 恒开：
+// 背面网格边不该透过来糊在表面上，遮挡判定读的是**真实**深度缓冲。
+inline void strokeWireframe(RenderTarget& target, const WireframeBuffer& buf, uint32_t packed) {
+    for (const WireSegment& s : buf.segs) strokeLine(target.color, target.depth, s, packed, true);
+}
 
 }  // namespace sr

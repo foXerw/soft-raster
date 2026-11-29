@@ -8,20 +8,28 @@
 
 #include "harness.h"
 #include "math/vec.h"
+#include "render/builtin_shaders.h"
 #include "render/color.h"
+#include "render/render_backend.h"
+#include "render/sink.h"
+#include "render/viewport.h"
+#include "scene/mesh.h"
 #include "test_util.h"
 
 namespace {
 
 constexpr int kN = 16;
+constexpr int kBig = 32;  // M7.2 的帧序/接线用例用的画布边长
 const uint32_t kInk = 0xFF123456u;
 
 // 把画布上所有等于 want 的像素坐标收集出来。断言写成"像素集合"而不是"第几个像素"，
 // 因为步进顺序不是接口的一部分（断顺序会让一个正确的镜像实现假红）。
-std::vector<std::pair<int, int>> inked(const sr::ColorTarget& c, uint32_t want) {
+// w/h 默认 kN：M7.1 的用例都在 16×16 上；M7.2 的 32×32 用例显式传尺寸。
+std::vector<std::pair<int, int>> inked(const sr::ColorTarget& c, uint32_t want,
+                                       int w = kN, int h = kN) {
     std::vector<std::pair<int, int>> out;
-    for (int y = 0; y < kN; ++y) {
-        for (int x = 0; x < kN; ++x) {
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
             if (c.readPacked(x, y) == want) out.emplace_back(x, y);
         }
     }
@@ -43,6 +51,51 @@ void expectInk(const sr::ColorTarget& c, std::vector<std::pair<int, int>> want) 
 
 sr::WireSegment seg(float x0, float y0, float x1, float y1, float d0 = 0.5f, float d1 = 0.5f) {
     return sr::WireSegment{x0, y0, d0, x1, y1, d1};
+}
+
+// ---- M7.2 夹具 ----
+// 与 test_draw_range.cpp:29-42 同一写法：uniforms 全单位阵、w=1，positions 直接写在 clip 空间。
+// 下面的像素落点都是按 project 公式算出来的（px=(ndcX/2+0.5)*W，py=(1-(ndcY/2+0.5))*H，
+// depth=ndcZ/2+0.5），再以 buf 内容与像素断言实跑核对过一次（数字纪律）。
+const uint32_t kRed = sr::encodeSRGB(sr::LinearColor{1, 0, 0});
+const uint32_t kGreen = sr::encodeSRGB(sr::LinearColor{0, 1, 0});
+
+sr::Mesh clipMesh(std::initializer_list<sr::Vec3> ndcPositions, const sr::Vec4& color) {
+    sr::Mesh m;
+    for (const sr::Vec3& p : ndcPositions) {
+        m.indices.push_back(static_cast<uint32_t>(m.positions.size()));
+        m.positions.push_back(p);
+        m.colors.push_back(color);
+    }
+    return m;
+}
+
+// 32×32 的红色三角形：屏幕像素 (8,4)、(16,28)、(24,4)，NDC CCW ⇒ 正面（y 翻转后 area2<0）。
+// 上边 (24,4)->(8,4) 是水平边 ⇒ 描边落点可逐格枚举，不用猜对角 Bresenham 的像素集。
+sr::Mesh redTriangle32() {
+    return clipMesh({{-0.5f, 0.75f, 0.5f}, {0.0f, -0.75f, 0.5f}, {0.5f, 0.75f, 0.5f}}, {1, 0, 0, 1});
+}
+
+sr::PipelineState wireState(Canvas& c) {
+    sr::PipelineState st;
+    st.target = &c.rt;
+    st.vertexShader = sr::transformVS;
+    st.fragmentShader = sr::vertexColorFS;
+    st.vu.model = sr::Mat4::identity();
+    st.vu.view = sr::Mat4::identity();
+    st.vu.proj = sr::Mat4::identity();
+    st.vu.normalMatrix = sr::Mat4::identity();
+    return st;
+}
+
+void expectSeg(const sr::WireSegment& s, double x0, double y0, double d0,
+               double x1, double y1, double d1) {
+    SR_ASSERT_NEAR(s.x0, x0, 1e-5);
+    SR_ASSERT_NEAR(s.y0, y0, 1e-5);
+    SR_ASSERT_NEAR(s.d0, d0, 1e-5);
+    SR_ASSERT_NEAR(s.x1, x1, 1e-5);
+    SR_ASSERT_NEAR(s.y1, y1, 1e-5);
+    SR_ASSERT_NEAR(s.d1, d1, 1e-5);
 }
 
 }  // namespace
@@ -193,4 +246,213 @@ SR_TEST(wire_line_never_writes_depth_and_honours_the_hidden_line_test) {
     SR_ASSERT_NEAR(c.rt.depth.read(0, 3), 1.0f, 1e-6f);
     SR_ASSERT_NEAR(c.rt.depth.read(2, 3), 0.2f, 1e-6f);
     SR_ASSERT_NEAR(c.rt.depth.read(3, 3), 0.5f - 1e-3f, 1e-6f);
+}
+
+// ===================== M7.2：延迟描边（收集 + 帧末 strokeWireframe） =====================
+
+SR_TEST(collecting_edges_changes_no_pixel_at_all) {
+    // 反目标 #4 在 core 侧的锚：收集这件事本身对画面**零影响**——线的成本只在帧末描边
+    // 那一次遍历里；W1 的正确性理由（共边被啃、sink 覆写）由下面两条 survive 用例钉。
+    // 只断"指针没被改"证明不了任何东西，所以两遍跑完之后逐像素比颜色缓冲。
+    Canvas c{kBig, kBig};
+    const sr::Mesh m = redTriangle32();
+    sr::BackendA backend;
+
+    auto st = wireState(c);
+    SR_ASSERT(c.rt.wireframe == nullptr);   // 第一遍：关闭形态（指针本身就是开关）
+    backend.drawRange(m, st, 0, 3);
+    std::vector<uint32_t> baseline;
+    baseline.reserve(static_cast<size_t>(kBig) * kBig);
+    for (int y = 0; y < kBig; ++y) {
+        for (int x = 0; x < kBig; ++x) baseline.push_back(c.rt.color.readPacked(x, y));
+    }
+    // 基线自身有内容，否则"两遍相等"可能是"整张画布全空"的空洞。
+    SR_ASSERT_EQ(c.rt.color.readPacked(16, 20), kRed);
+
+    c.rt.color.clear(0u);
+    c.rt.depth.clear(1.0f);
+    sr::WireframeBuffer buf;
+    c.rt.wireframe = &buf;
+    backend.drawRange(m, st, 0, 3);   // 同一个 st、同一条 drawRange，只多接了缓冲
+    for (int y = 0; y < kBig; ++y) {
+        for (int x = 0; x < kBig; ++x) {
+            SR_ASSERT_EQ(baseline[static_cast<size_t>(y) * kBig + x],
+                         c.rt.color.readPacked(x, y));
+        }
+    }
+    SR_ASSERT_EQ(static_cast<long long>(buf.size()), 3);   // 收集确实发生了，却一个像素没动
+}
+
+SR_TEST(collect_polygon_edges_returns_the_outline_not_the_fan_spokes) {
+    // 四边形（模拟被裁出近平面的三角形，n=4）：轮廓与扇形辐条只在 n>3 时可测
+    // ——三角形上两者恰好重合，别用三角形凑数。顶点按裁剪输出的约定给齐 4 个。
+    const sr::ClipVertex q[4] = {
+        {{-0.25f, 0.50f, 0.5f, 1.0f}, {}},
+        {{ 0.50f, 0.50f, 0.4f, 1.0f}, {}},
+        {{ 0.75f, -0.75f, 0.3f, 1.0f}, {}},
+        {{-0.75f, -0.50f, 0.6f, 1.0f}, {}},
+    };
+    sr::Viewport vp;
+    vp.width = 16;
+    vp.height = 16;
+    sr::WireframeBuffer buf;
+    sr::collectPolygonEdges(q, 4, vp, buf);
+    SR_ASSERT_EQ(static_cast<long long>(buf.size()), 4);
+    // 投影落点：v0(6,4) v1(12,4) v2(14,14) v3(2,12)。四条边必须恰是轮廓 (0,1)(1,2)(2,3)(3,0)，
+    // 顺序也钉住：闭合边 (3,0) 缺席（变异"去掉闭合边"）与辐条冒充轮廓都在此变红。
+    expectSeg(buf.segs[0], 6, 4, 0.75, 12, 4, 0.70);
+    expectSeg(buf.segs[1], 12, 4, 0.70, 14, 14, 0.65);
+    expectSeg(buf.segs[2], 14, 14, 0.65, 2, 12, 0.80);
+    expectSeg(buf.segs[3], 2, 12, 0.80, 6, 4, 0.75);
+    // 扇形辐条 (0,2) 是 (6,4)->(14,14)：缓冲里一条都不许长成这样。
+    for (const sr::WireSegment& s : buf.segs) {
+        SR_ASSERT(!(std::abs(s.x0 - 6.0f) < 1e-4f && std::abs(s.y0 - 4.0f) < 1e-4f &&
+                   std::abs(s.x1 - 14.0f) < 1e-4f && std::abs(s.y1 - 14.0f) < 1e-4f));
+    }
+}
+
+SR_TEST(collect_polygon_edges_drops_edges_wholly_outside_one_side) {
+    // vp 16×16；投影落点 V0(-3,20) V1(-6,24) V2(2,26) V3(8,10)（凸四边形，顶点按环序）。
+    // 平凡剔除挡的是"整条边在同一侧之外"的巨型线段——不挡的话一条 x=-1e7 的边会把一帧拖成
+    // 几十万次空步进。跨边界的边必须留下：它在画布内的部分是真看得见的。
+    const sr::ClipVertex q[4] = {
+        {{-1.375f, -1.50f, 0.5f, 1.0f}, {}},
+        {{-1.750f, -2.00f, 0.5f, 1.0f}, {}},
+        {{-0.750f, -2.25f, 0.5f, 1.0f}, {}},
+        {{ 0.000f, -0.25f, 0.5f, 1.0f}, {}},
+    };
+    sr::Viewport vp;
+    vp.width = 16;
+    vp.height = 16;
+    sr::WireframeBuffer buf;
+    sr::collectPolygonEdges(q, 4, vp, buf);
+    // V0-V1 两端都 x<0 ⇒ 剔；V1-V2 两端都 y>16 ⇒ 剔（"同一侧"判据的另一侧）；
+    // V2-V3、V3-V0 跨边界 ⇒ 留，且仍按轮廓顺序。
+    SR_ASSERT_EQ(static_cast<long long>(buf.size()), 2);
+    expectSeg(buf.segs[0], 2, 26, 0.75, 8, 10, 0.75);
+    expectSeg(buf.segs[1], 8, 10, 0.75, -3, 20, 0.75);
+}
+
+SR_TEST(wireframe_triangle_has_three_edges_after_one_drawRange) {
+    // 接线的端到端证据：drawRange 里那一个 collectPolygonEdges 调用真的读 clipped/n/vp
+    // 并写进 RenderTarget::wireframe 指向的缓冲。
+    Canvas c{kBig, kBig};
+    sr::WireframeBuffer buf;
+    c.rt.wireframe = &buf;
+    const sr::Mesh m = redTriangle32();
+    auto st = wireState(c);
+    sr::BackendA backend;
+    backend.drawRange(m, st, 0, 3);
+    SR_ASSERT_EQ(static_cast<long long>(buf.size()), 3);
+    // 边 0 = 轮廓边 (v0,v1)。坐标是投影后的**屏幕**值（clip 原值是 -0.5/0.75，另一量级），
+    // 深度 0.75 = ndcZ*0.5+0.5 ⇒ 证明进缓冲的确实是 vp.project(clipped[k])。
+    expectSeg(buf.segs[0], 8, 4, 0.75, 16, 28, 0.75);
+    expectSeg(buf.segs[1], 16, 28, 0.75, 24, 4, 0.75);
+    expectSeg(buf.segs[2], 24, 4, 0.75, 8, 4, 0.75);
+}
+
+SR_TEST(wireframe_shared_edge_survives_the_triangle_drawn_after_it) {
+    // Review Focus 2：两个共边三角形。共享边 x=8 的像素被**后画**的绿三角覆盖
+    //（描边前 (8,5)==绿的快照是证据）：设计 §4.1 论证就地"填完这段就描边"会被
+    // 后画的覆盖啃掉刚描的线，延迟描边把它钉在**所有填充之后**，于是完整存活。
+    Canvas c{kN, kN};
+    sr::Mesh m;
+    // 红 [A,C,B]、绿 [B,C,D]（屏幕像素 A(2,2) B(8,2) C(8,13) D(14,2)；NDC CCW ⇒ 正面）。
+    m.positions = {{-0.75f, 0.75f, 0.5f}, {0.0f, -0.625f, 0.5f}, {0.0f, 0.75f, 0.5f},
+                   {0.0f, 0.75f, 0.5f}, {0.0f, -0.625f, 0.5f}, {0.75f, 0.75f, 0.5f}};
+    m.colors = {{1, 0, 0, 1}, {1, 0, 0, 1}, {1, 0, 0, 1},
+                {0, 1, 0, 1}, {0, 1, 0, 1}, {0, 1, 0, 1}};
+    m.indices = {0, 1, 2, 3, 4, 5};
+    sr::WireframeBuffer buf;
+    c.rt.wireframe = &buf;
+    auto st = wireState(c);
+    sr::BackendA backend;
+    backend.drawRange(m, st, 0, 6);
+    // 共享边被相邻两个三角形各收一次 ⇒ 6 条。**不去重是已裁定的设计**：strokeLine 在
+    // 入口按 (y,x) 规范化、与绕向无关（M7.1），重复描边落在完全相同的像素上。
+    // 将来若有人"优化"成去重，这条断言会红——那时该重读 M7.1 的裁定而不是改测试。
+    SR_ASSERT_EQ(static_cast<long long>(buf.size()), 6);
+    // 夹具的牙齿：共享边像素 (8,5) 在描边前已被绿填充覆盖 ⇒ 后画者确实吃得到这条边。
+    SR_ASSERT_EQ(c.rt.color.readPacked(8, 5), kGreen);
+    SR_ASSERT_EQ(c.rt.color.readPacked(6, 8), kRed);   // 红也确实画了（两遍都进了管线）
+    sr::strokeWireframe(c.rt, buf, kInk);
+    for (int y = 2; y <= 13; ++y) SR_ASSERT_EQ(c.rt.color.readPacked(8, y), kInk);
+    SR_ASSERT_EQ(c.rt.color.readPacked(5, 2), kInk);    // 红侧水平上沿
+    SR_ASSERT_EQ(c.rt.color.readPacked(11, 2), kInk);   // 绿侧水平上沿
+}
+
+SR_TEST(wireframe_strokes_survive_the_depth_sink_when_applied_after_it) {
+    // Review Focus 1：描边必须在 sink **之后**。正确帧序写进断言；错误的"先描后 present"
+    // 作为对照断言也写进本测试——否则将来有人把描边提前而无人察觉。
+    const sr::Mesh m = redTriangle32();
+    sr::BackendA backend;
+    sr::DebugViewSink sink;
+    sink.view = sr::DebugViewSink::View::Depth;   // depthNear/depthFar 默认 [0,1]：整屏按深度重写颜色
+
+    Canvas good{kBig, kBig};
+    sr::WireframeBuffer gbuf;
+    good.rt.wireframe = &gbuf;
+    auto gst = wireState(good);
+    backend.drawRange(m, gst, 0, 3);
+    sink.present(good.rt);            // 先 sink……
+    sr::strokeWireframe(good.rt, gbuf, kInk);   // ……后描边（§4.1 Q1 裁定的帧序）
+    for (int x = 8; x <= 24; ++x) SR_ASSERT_EQ(good.rt.color.readPacked(x, 4), kInk);
+    // present 真的覆写过：三角形内部已不是填充红（是深度灰），否则上面几条形同虚设。
+    SR_ASSERT(good.rt.color.readPacked(16, 20) != kRed);
+
+    // 对照：顺序反过来——先描边再 present(Depth)。这时线色会被整屏重写覆掉。
+    // 这条断言（描上墨 → 被覆写 → 不再是墨色）是"提前描边"的显式证人。
+    Canvas bad{kBig, kBig};
+    sr::WireframeBuffer bbuf;
+    bad.rt.wireframe = &bbuf;
+    auto bst = wireState(bad);
+    backend.drawRange(m, bst, 0, 3);
+    sr::strokeWireframe(bad.rt, bbuf, kInk);
+    for (int x = 8; x <= 24; ++x) SR_ASSERT_EQ(bad.rt.color.readPacked(x, 4), kInk);   // 此刻还在
+    sink.present(bad.rt);
+    for (int x = 8; x <= 24; ++x) SR_ASSERT(bad.rt.color.readPacked(x, 4) != kInk);    // 被 sink 抹掉了
+}
+
+SR_TEST(wireframe_coincident_edge_survives_the_bias) {
+    // hidden-line 两侧的第一条：边深度与它所贴的面**数学同深**。两条路径各算一遍、
+    // 浮点差 ulp（填充走平面方程在像素中心的值，描边走端点沿屏幕直线的内插），
+    // 同深（含 ±ulp）必须放行；真藏在后面（+0.01）必须拒——另一半在下一条用例，
+    // 两条合起来钉住 bias 的**上界**。下界锚（"差半个 bias 仍放、差 10 个 bias 必拒"）
+    // 由 M7.1 的 wire_line_never_writes_depth_and_honours_the_hidden_line_test 逐格钉死，
+    // 这里不重复声称本对能杀 bias=0。
+    Canvas c{kBig, kBig};
+    sr::WireframeBuffer buf;
+    c.rt.wireframe = &buf;
+    const sr::Mesh m = redTriangle32();
+    auto st = wireState(c);
+    sr::BackendA backend;
+    backend.drawRange(m, st, 0, 3);
+    sr::strokeWireframe(c.rt, buf, kInk);
+    // 上沿水平边在填充**内部**的那一段（行 4、列 9..22 的像素中心都在三角形内）：
+    // 存的是平面方程算出的 ~0.75，线与面同深 ⇒ 必须逐格画得出。
+    for (int x = 9; x <= 22; ++x) SR_ASSERT_EQ(c.rt.color.readPacked(x, 4), kInk);
+    // 描边只写线像素：内部填充不动（也只不写深度——这条由 M7.1 的同名契约测试钉）。
+    SR_ASSERT_EQ(c.rt.color.readPacked(16, 20), kRed);
+}
+
+SR_TEST(wireframe_edge_behind_the_surface_is_culled) {
+    // 同一条轮廓边、同一个面，只是深度 +0.01 ⇒ 它藏在面后面，hidden-line 必须拒。
+    Canvas c{kBig, kBig};
+    sr::WireframeBuffer buf;
+    c.rt.wireframe = &buf;
+    const sr::Mesh m = redTriangle32();
+    auto st = wireState(c);
+    sr::BackendA backend;
+    backend.drawRange(m, st, 0, 3);
+    // 夹具的牙齿：行 4 中段确实被填充覆盖过（深度已写到 ~0.75）。
+    SR_ASSERT_EQ(c.rt.color.readPacked(15, 4), kRed);
+    for (sr::WireSegment& s : buf.segs) {
+        s.d0 += 0.01f;
+        s.d1 += 0.01f;
+    }
+    sr::strokeWireframe(c.rt, buf, kInk);
+    for (int x = 9; x <= 22; ++x) SR_ASSERT(c.rt.color.readPacked(x, 4) != kInk);
+    // 面外的线段部分（未覆盖像素深度 1.0）仍该描上——证明"拒"来自深度比较，
+    // 而不是描边 API 整个没跑。
+    SR_ASSERT(!inked(c.rt.color, kInk, kBig, kBig).empty());
 }

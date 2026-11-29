@@ -76,10 +76,17 @@ struct OverdrawTarget {
     uint8_t read(int x, int y) const { return contains(x, y) ? values[static_cast<size_t>(y) * stride + x] : 0; }
 };
 
+// M7.2：定义在 render/wireframe.h。前向声明是为了不成环——wireframe.h 本就要
+// include 本头（strokeLine 的参数是这两个目标），反向 include 会绕不过去。
+struct WireframeBuffer;
+
 struct RenderTarget {
     ColorTarget color;
     DepthTarget depth;
     OverdrawTarget overdraw;   // M7：values == nullptr ⇒ 光栅一个计数都不写
+    // 开关就是指针本身（同上房风）：nullptr ⇒ drawRange 连一次 collectPolygonEdges 都不调
+    //（反目标 #4：线框关闭时零额外遍历）。缓冲的生命周期归调用方，这里只存视图。
+    WireframeBuffer* wireframe = nullptr;
 };
 
 }  // namespace sr

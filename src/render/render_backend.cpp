@@ -11,6 +11,7 @@
 #include "render/raster_scalar.h"
 #include "render/triangle_setup.h"
 #include "render/viewport.h"
+#include "render/wireframe.h"
 
 namespace sr {
 namespace {
@@ -148,6 +149,7 @@ void BackendA::drawRange(const Mesh& mesh, const PipelineState& state,
             bump(stats, &FrameStats::trianglesClippedOut);
             continue;
         }
+        if (target.wireframe != nullptr) collectPolygonEdges(clipped, n, vp, *target.wireframe);
         // ---- 扇形重三角化：凸多边形 out[0], out[i], out[i+1] ----
         for (int t = 1; t + 1 < n; ++t) rasterOne(clipped[0], clipped[t], clipped[t + 1]);
     }

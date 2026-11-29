@@ -5,7 +5,40 @@
 #include <cstdlib>    // std::abs(int)
 #include <utility>    // std::swap
 
+#include "render/clipping.h"  // kMaxClippedVerts：collectPolygonEdges 输入数组的容量上界
+
 namespace sr {
+namespace {
+
+// 整条边是否躺在画布某一侧之外：左右同判（两端都严格 <0，或都严格 >width），上下同理
+// ⇒ 一共 4 个半平面。
+// 判据取严格比较——两端都严格越过 0 或 width 时，线段上每个坐标取整后仍落在合法列/行
+// 之外，剔掉绝不误伤穿入画布的边；端点恰在线上（=0、=width）一律保留，宁松勿紧。
+inline bool whollyOutside(float a, float b, int hi) {
+    const float limit = static_cast<float>(hi);
+    return (a < 0.0f && b < 0.0f) || (a > limit && b > limit);
+}
+
+}  // namespace
+
+void collectPolygonEdges(const ClipVertex* clipped, int n, const Viewport& vp, WireframeBuffer& out) {
+    // 防御（契约在 wireframe.h）：裁剪输出只可能是 0 或 3..kMaxClippedVerts。
+    if (n < 3 || n > kMaxClippedVerts) return;
+    // 每个顶点只投影一次（不是每条边两次）：描边的端点坐标与深度必须来自同一个
+    // ScreenVertex，两次 project 出两个略有浮点差的副本是最不要的"优化"。
+    ScreenVertex sv[kMaxClippedVerts];
+    for (int k = 0; k < n; ++k) sv[k] = vp.project(clipped[k]);
+    for (int k = 0; k < n; ++k) {
+        const ScreenVertex& a = sv[k];
+        // k+1 mod n：轮廓自然闭合，闭合边 (n-1,0) 与其余边同等对待——扇形辐条
+        // (0,k),(0,k+1) 长不出这条边，也少掉轮廓，n>3 的多边形上二者可分辨。
+        const ScreenVertex& b = sv[(k + 1) % n];
+        // 平凡剔除的理由见 wireframe.h：步进器不夹坐标，巨型线段要靠这里挡住。
+        if (whollyOutside(a.pos.x, b.pos.x, vp.width)) continue;
+        if (whollyOutside(a.pos.y, b.pos.y, vp.height)) continue;
+        out.segs.push_back(WireSegment{a.pos.x, a.pos.y, a.depth, b.pos.x, b.pos.y, b.depth});
+    }
+}
 
 void strokeLine(ColorTarget& color, const DepthTarget& depth, const WireSegment& s,
                 uint32_t packed, bool hiddenLine) {
