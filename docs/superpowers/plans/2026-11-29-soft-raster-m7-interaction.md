@@ -1115,6 +1115,13 @@ done
 
 - [ ] **Step 5: 用例数与 README 同步**：`grep -rho "SR_TEST(" tests/ | wc -l` 与 ctest 打印的数核对一致（不一致 = 有 TU 没列进 `CMakeLists.txt:92-147`，立刻补）；README 的按键表与运行示例逐条改完，并按规程 A/B 最后各跑一次。
 
+- [ ] **Step 5b: 注释失真清扫（前面各任务评审攒下的 deferred 清单，逐条按行内容核后再改，改完仍要过规程 A）**
+  - `src/app/input.h:89` — 把新字段类比成"`windowResized` 一样是有人写没人读"：错，`windowResized` **无人写**（全库只有声明 + 每帧 `out = InputState{}` 清零）。改成"它比 `windowResized` 多一个 setter，但同样没人读"。
+  - `tests/unit/test_input.cpp:69-70` — "右键从 M7 起有真实用途"是将来时；此刻 `main.cpp` 对 `rightPressed` 的消费要到 M7.8/M7.9 才落。改成"即将有真实用途（M7.8 接线）"或落地后的现在时。
+  - `tests/unit/test_draw_range.cpp:251` — 行尾说两个假设变异"当场以断言红"，实际都会 **abort**（null 门改成崩 / 恒开仍写 null 都绕开指针检查），而本仓纪律不承认 abort 是牙齿。措辞收一分。
+  - `src/render/wireframe.h:52-53` — "少描轮廓"挂在"辐条 `(0,k),(0,k+1)`"上，而"n>3 才可分辨"是**全扇形边集**的性质（纯辐条在 n=3 就已缺 `(1,2)`）。理顺所指对象。
+  - `src/render/wireframe.cpp:30` — 引用 `/fp:precise` 却不在 `CMakeLists.txt` 里（它是 MSVC 默认值，只出现在真实命令行）。按可 grep 的写法改成"MSVC 默认 `/fp:precise`（未在 CMakeLists 显式设置）"。
+  - `tests/unit/test_scene.cpp:922` — 用例名"labels every field so a swap is visible"略微超卖：这条单独看对 C↔S 是盲的（变异 1 已证），只有第一条精确串钉得住。加一行注释说明分工，**防止将来有人把第一条当冗余删掉**。
 - [ ] **Step 6: ledger**（`.superpowers/sdd/` 下 M7 目录；**它在 gitignore 里，删工作区等于销毁全部 Rulings**）—— 记：三条偏离及理由（**含 2026-11-29 产品方"三处全认"的批准记录**——设计文档 §4.4/§9 的原文与计划的差异必须有裁决来源，否则下个里程碑会把它们当未落实的设计改回去）、D23 示例更正（非推翻规则）、§4.4 的两处 builder check 落点、用例数基线（**二进制打印口径 468** → 收尾实测值；grep 口径恒多 8，别混用）、离屏字节锚的前后 md5。
 
 - [ ] **Step 7: 规程 A + 规程 B 各一次全量，然后 commit**
