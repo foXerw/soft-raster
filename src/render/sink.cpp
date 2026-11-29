@@ -49,6 +49,22 @@ void DebugViewSink::present(RenderTarget& target) {
             }
             return;
         }
+
+        case View::Overdraw: {
+            // 读**整张**计数缓冲 —— 这正是 D23 把它归 sink 侧的理由：FS 只看得到自己那一个片元。
+            for (int y = 0; y < target.color.height; ++y) {
+                for (int x = 0; x < target.color.width; ++x) {
+                    const int n = target.overdraw.read(x, y);
+                    // n == 0（含"本帧没开计数"的 nullptr）⇒ 纯黑：背景与"被画过一次"一眼分得开。
+                    if (n == 0) { target.color.writePacked(x, y, encodeSRGB(LinearColor{0, 0, 0})); continue; }
+                    const float t = std::min(static_cast<float>(n), static_cast<float>(kOverdrawRampTop)) /
+                                    static_cast<float>(kOverdrawRampTop);
+                    // 冷 → 暖：蓝单调降、红单调升，绿走中段。诊断视图要的是"越叠越暖"，不是好看。
+                    target.color.writePacked(x, y, encodeSRGB(LinearColor{t, 0.25f + 0.5f * t, 1.0f - t}));
+                }
+            }
+            return;
+        }
     }
 }
 

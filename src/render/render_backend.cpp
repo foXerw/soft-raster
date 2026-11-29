@@ -83,6 +83,7 @@ void BackendA::drawRange(const Mesh& mesh, const PipelineState& state,
         int64_t* clampCounter = (stats != nullptr) ? &stats->interpClampedCount : nullptr;
         forEachCoveredPixel(setup.geom, [&](int x, int y) {
             bump(stats, &FrameStats::fragmentsCovered);
+            target.overdraw.add(x, y);   // 覆盖即计（含随后被深度拒掉的，设计 §4.2）；指针即开关，nullptr 时内含的 contains() 立刻返回
             const float px = static_cast<float>(x) + 0.5f;
             const float py = static_cast<float>(y) + 0.5f;
             const Interpolated ip = interpolateAt(setup, px, py, clampCounter);

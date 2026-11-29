@@ -16,18 +16,18 @@ class OutputSink {
 };
 
 // debug 视图两种机制的分界（D23，M6.5 —— 写死在这里，免得有人花一天去"统一"它们）：
-// **能逐像素判定的视图走普通 FS**（法线视图 debugNormalFS；以后的 overdraw 计数），
-// **需要整张缓冲的视图走 sink**（深度读整张深度缓冲，灰度读已经写好的颜色）。
+// **能逐像素判定的视图走普通 FS**（法线视图 debugNormalFS；overdraw 计数原 D23 曾预言挂这边 —— M7.3 更正：它挂下行），
+// **需要整张缓冲的视图走 sink**（深度读整张深度缓冲，灰度读已经写好的颜色，overdraw 读整张计数缓冲）。
 // spec §7.3 的"debug_* 走正式 shader 同一条路"只适用于前者：法线视图读的是
-// 本像素插值出来的法线，只有 FS 拿得到；深度/灰度天生是后处理 —— 硬改成 FS
-// 等于伪造一个不可能的接口（FS 看不见别的像素的深度/颜色）。
+// 本像素插值出来的法线，只有 FS 拿得到；深度/灰度/overdraw 天生是后处理 —— overdraw 的计数要
+// 跨所有命中同一像素的片元累加，而 FS 只看得到自己那一个，硬改成 FS 等于伪造一个不可能的接口（FS 看不见别的像素的深度/颜色）。
 // app 侧把"视图"映射成"FS 选择 + 帧末 sink"的表在 app/view_mode.h 的 planView。
 // 两种机制并存、各归其位是设计，不是历史包袱。
 class DebugViewSink final : public OutputSink {
   public:
-    // 只有 Color/Depth/Gray：Normal 不是 sink 视图（它是 FS，见上方分界），
+    // 只有 Color/Depth/Gray/Overdraw：Normal 不是 sink 视图（它是 FS，见上方分界），
     // 所以这个枚举**不加** Normal —— 视图状态在 app::ViewMode（4 个）。
-    enum class View : uint8_t { Color, Depth, Gray };
+    enum class View : uint8_t { Color, Depth, Gray, Overdraw };
 
     void present(RenderTarget& target) override;
     const char* name() const override { return "debug"; }
@@ -36,5 +36,8 @@ class DebugViewSink final : public OutputSink {
     float depthNear = 0.0f;   // 深度视图的归一化区间
     float depthFar = 1.0f;
 };
+
+inline constexpr int kOverdrawRampTop = 8;   // 可视化上限（不是缓冲上限 255）：真实模型的重叠
+                                             // 大多落在 1..6，铺满 255 档会把有用区间挤成最暗几格。
 
 }  // namespace sr
