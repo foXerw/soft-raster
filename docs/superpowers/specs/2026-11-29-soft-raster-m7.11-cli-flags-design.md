@@ -109,7 +109,7 @@ ASCII、且 `OVERDRW` 是 7 字符的宽度预算）。非法值 ⇒ `p.fail(...
 ### 4.6 互斥与校验
 
 `--view/--wireframe/--backfaces/--timing` 与五个 golden/资产入口互斥；`--view` 值非法、
-`--view` 与 `--bench` 共存（bench 是离屏性能表，与视图正交 ⇒ **允许**，写进注释免得下个代理误加一道守卫）。
+`--view` 与 `--bench` 共存（bench 是离屏性能表，与视图正交 ⇒ **允许**，写进注释免得下个代理误加守卫）。
 
 ## 5. 验收
 
@@ -117,7 +117,14 @@ ASCII、且 `OVERDRW` 是 7 字符的宽度预算）。非法值 ⇒ `p.fail(...
 2. **锚不变**：不加任何新旗标时，离屏帧仍是 `4d988faaa4e2541e85ed5e6a2f7ee214`；三条 golden md5 不变。
 3. **确定性**：`--view overdraw --wireframe` 连跑两次，两次 BMP 的 md5 相同。
 4. **生效性**（不是"没崩"）：`--view overdraw --wireframe --offscreen` 与默认离屏帧**必须不同**；
-   `--view depth` 与 `--view gray` 互不相同；`--backfaces` 在无 `--obj` 时与默认不同、带 `--obj` 时**逐字节相同**（这条把 §4.4 的作用域变成可执行断言）。
+   `--view depth` 与 `--view gray` 互不相同；`--backfaces` 带 `--obj` 时**逐字节相同**
+   （这条把 §4.4 的作用域变成可执行断言）。
+   **§5.4 的实测更正（Task 3）**：原写"`--backfaces` 在无 `--obj` 时与默认不同"是**错的**——
+   COLOR 视图 `depthTest=true`，闭凸立方体的背面必然被正面挡住，关掉剔除**在 COLOR 下不可能产生
+   像素差**（M2 notes §4 早已自证同一件事）。生效性改用两个**看得见**的证据：`--view overdraw
+   --backfaces` 与 `--view overdraw` 的 md5 不同（overdraw 数覆盖片元、含被深度拒掉的 ⇒ 背面可见），
+   以及 `--bench` 的片元计数不同（实测 15014 → 22820）。选 overdraw 而非 COLOR 差当锚的理由：
+   开放网格的背面本来就可能可见，用 COLOR 差会让断言对夹具形状敏感。
 5. **`--timing` 不污染像素**：带 `--timing` 的离屏 BMP 与不带的**逐字节相同**，且 stdout 多出计时行。
 6. 解析层单测：每个旗标的合法值、非法值（含报错文案断言）、互斥冲突、默认值。
 

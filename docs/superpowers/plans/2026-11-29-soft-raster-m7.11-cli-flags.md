@@ -282,7 +282,9 @@ md5sum /tmp/a.bmp /tmp/d.bmp /tmp/g.bmp /tmp/o1.bmp /tmp/o2.bmp /tmp/w.bmp /tmp/
 Expected，逐条判定并写进报告（**只贴 md5 不算判定**）：
 - `o1 == o2`（确定性）；`a` 与 `d`/`g`/`w` 两两不同（旗标真生效）；
 - **`t == a`**（W1：`--timing` 不产生像素差）；同时那次运行的 stdout 里必须有 `[timing]` 行——把整段输出贴进报告；
-- `b0 != a`（`--backfaces` 在立方体上真生效）；**`b1 == b2`**（带 `--obj` 时是 no-op，Review Focus 5 的钉）；
+- **`b0 == a` 是正确结果，不是 bug**（Task 3 实测证伪了原预期）：COLOR 视图 `depthTest=true`，闭凸立方体的背面必然被正面挡住 ⇒ 关掉剔除**看不见**。生效性改用两个**看得见**的证据：① `--view overdraw --backfaces` 与 `--view overdraw` 的 md5 **必须不同**（overdraw 数的是覆盖片元，被深度拒绝的也算 ⇒ 背面可见）；② `--bench` 打印的片元计数在带/不带 `--backfaces` 时不同（实测 15014 → 22820）。
+- **`b1 == b2`**（带 `--obj` 时 `--backfaces` 是 no-op，Review Focus 5 的钉）；
+- 为什么不用 COLOR 差当锚：**开放网格的背面本来就可能可见**，那条断言对夹具形状敏感；overdraw/片元计数对"覆盖了多少次"是单调的，闭网格、开放网格都成立。
 - 锚 `a == 4d988faa…`（Step 4 已测）。
 
 - [ ] **Step 6: 窗口冒烟** — `./build/Debug/soft-raster.exe --width 640 --height 360 --view overdraw --wireframe --timing --auto-close 30; echo rc=$?` ⇒ rc=0、无 `[错误]`。窗口里第 4 行**应当出现**（这是离屏不画、窗口画的分界）。
