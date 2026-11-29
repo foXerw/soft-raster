@@ -71,8 +71,13 @@ struct OrbitCamera {
     // 视锥在距离 d 处的高度是 2·d·tan(fovY/2)，摊到 heightPx 行上。可执行证明就是上面那条投影断言
     // （代数上：ΔndcX = (cot(fovY/2)/aspect)·(wpp·dx)/distance = 2dx/W ⇒ Δpixel = dx，与 fov/distance 无关）。
     // 为什么收四个参数而不是两个：见实施计划"本会话复核"偏离 3。
+    //
+    // 守卫挡两件事：height ≤ 0（除 0）与 fov ≤ 0 或 NaN（wpp 变 NaN/inf）。写成
+    // !(fov > 0) 而不是 fov <= 0 是房风（fit.h:46、transform.h:18 同形）：NaN 与任何
+    // 数比较都为假，!(NaN > 0) 为真正好拦住。之所以必须拦——target 是**跨帧持久状态**，
+    // 一帧 NaN 进去，之后每帧的 view/proj 全是 NaN，场景消失且没有任何报错；宁可不动。
     void pan(float dxPixels, float dyPixels, float fovYRadians, int viewportHeightPx) {
-        if (viewportHeightPx <= 0) return;   // 退化守卫：宁可不动也不除 0
+        if (!(fovYRadians > 0.0f) || viewportHeightPx <= 0) return;   // 退化守卫：宁可不动也不除 0/NaN
         const float wpp = 2.0f * distance * std::tan(fovYRadians * 0.5f) / static_cast<float>(viewportHeightPx);
         const float cy = std::cos(yaw), sy = std::sin(yaw);
         const float cp = std::cos(pitch), sp = std::sin(pitch);

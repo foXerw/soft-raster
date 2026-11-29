@@ -107,8 +107,10 @@ SR_TEST(dragging_down_brings_the_top_toward_the_viewer) {
 
 SR_TEST(pan_at_identity_moves_target_along_camera_axes) {
     // yaw=pitch=0 ⇒ right=(1,0,0)、up=(0,1,0)（推导见 camera.h 的 pan 注释）。
-    // fov=π/2 ⇒ tan=1；wpp = 2·4·1/100 = 0.08。两轴**分开各来一次**：
-    // 一次一个符号写反就红（合并成一次拖动则两轴同时反也能过）。
+    // fov=π/2 ⇒ tan=1；wpp = 2·4·1/100 = 0.08。两轴**分开各来一次**是为了归因清晰：
+    // 合并成一次拖动同样抓得住"两轴同时反"（断言按分量写，期望 (−0.8,+0.8) vs 变异
+    // (+0.8,−0.8) 两分量都红），但红了之后要再推一遍才知道是哪根轴——单轴调用让
+    // "一次一个符号写反"当场红在对应轴上。
     sr::OrbitCamera c;
     c.yaw = 0.0f;
     c.pitch = 0.0f;
@@ -196,6 +198,29 @@ SR_TEST(pan_with_degenerate_viewport_height_does_nothing) {
     SR_ASSERT_NEAR(c.target.x, snap.target.x, 0.0f);
     SR_ASSERT_NEAR(c.target.y, snap.target.y, 0.0f);
     SR_ASSERT_NEAR(c.target.z, snap.target.z, 0.0f);
+}
+
+SR_TEST(pan_with_degenerate_fov_does_nothing) {
+    // fov=NaN 或负数 ⇒ wpp 是 NaN，而 target 是跨帧持久状态（见 camera.h 守卫注释）：
+    // 一帧污染，之后每帧 view/proj 全 NaN，症状是"场景消失且无报错"。守卫用
+    // !(fov > 0) 形式（fit.h:46、transform.h:18 同风）顺带吃掉 NaN——fov <= 0 的写法
+    // 放 NaN 过关。fov=0 不进这条用例：不守卫时位移也是 0，断言它不变是空断言。
+    sr::OrbitCamera c;
+    c.yaw = 0.4f;
+    c.pitch = 0.2f;
+    c.distance = 6.0f;
+    c.target = {1.0f, 2.0f, 3.0f};
+    const sr::OrbitCamera snap = c;
+    c.pan(10.0f, 10.0f, std::nanf(""), 100);
+    c.pan(10.0f, 10.0f, -1.0f, 100);
+    SR_ASSERT_NEAR(c.yaw, snap.yaw, 0.0f);
+    SR_ASSERT_NEAR(c.pitch, snap.pitch, 0.0f);
+    SR_ASSERT_NEAR(c.distance, snap.distance, 0.0f);
+    SR_ASSERT_NEAR(c.target.x, snap.target.x, 0.0f);
+    SR_ASSERT_NEAR(c.target.y, snap.target.y, 0.0f);
+    SR_ASSERT_NEAR(c.target.z, snap.target.z, 0.0f);
+    SR_ASSERT_NEAR(c.minDistance, snap.minDistance, 0.0f);
+    SR_ASSERT_NEAR(c.maxDistance, snap.maxDistance, 0.0f);
 }
 
 SR_TEST(pan_keeps_the_cursor_point_under_the_cursor) {
