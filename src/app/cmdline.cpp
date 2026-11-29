@@ -101,6 +101,33 @@ bool parseCmdline(int argc, char** argv, AppOptions& out, std::string& err) {
             out.gradient = true;
             continue;
         }
+        // ---- M7.11.2 调试视图旗标（spec §4.2/§4.6）。布尔三兄弟同 --offscreen 的形状 ----
+        if (a == "--wireframe") {
+            out.wireframe = true;
+            continue;
+        }
+        if (a == "--backfaces") {
+            out.backfaces = true;
+            continue;
+        }
+        if (a == "--timing") {
+            out.timing = true;
+            continue;
+        }
+        // --view 是"枚举旗标 + 校验 + 报错文案"，抄 --shade 的形状，但真源是 parseViewMode。
+        // 非法值必须报错（不许像 parseShadeMode 那样静默回默认）：否则回归跑的是 COLOR 而
+        // 记录写着 OVERDRW。错误串逐字列出可取值，测试断言它；缺值由 nextString 报错。
+        if (a == "--view") {
+            std::string v;
+            if (!p.nextString("--view", v)) return false;
+            app::ViewMode mode;
+            if (!parseViewMode(v, mode)) {
+                return p.fail("--view 只接受 color|depth|gray|normal|overdraw，收到 '" + v + "'");
+            }
+            out.view = mode;
+            out.viewGiven = true;
+            continue;
+        }
 
         if (a == "--obj") {
             if (!p.nextString("--obj", out.obj)) return false;
@@ -314,6 +341,18 @@ bool parseCmdline(int argc, char** argv, AppOptions& out, std::string& err) {
                       "（一次只做一件事；都要就分多次跑）");
     }
 
+    // M7.11.2（Review Focus 1）：调试视图旗标与 golden/资产入口互斥。真实原因不是"参数冲突"
+    // 这种含糊话——golden 路径走 renderGoldenScene*，根本不读 g_viewMode/g_wireframe/
+    // g_showBackfaces/g_showTiming，这些旗标会被静默忽略；症状恰是"重新生成基准图之后一切正常"
+    // （Ruling 38 同因）。所以必须报错、且文案点名"golden 路径不读这些开关"。用 viewGiven（非值）
+    // 判存在，否则 `--view color` 会漏网。--timing 与 --bench 不在这里（口径不同、正交，见 spec §4.6）。
+    const bool debugFlagGiven = out.viewGiven || out.wireframe || out.backfaces || out.timing;
+    if (debugFlagGiven && (goldenEntries > 0 || !out.emitCheckerTga.empty())) {
+        return p.fail("--view/--wireframe/--backfaces/--timing 与 golden/资产入口不能同时给："
+                      "golden 路径走 renderGoldenScene*，不读这些调试开关 ⇒ 会被静默忽略"
+                      "（要调视图就别写 --golden-write*/--emit-checker-tga；要刷基准图就别带调试旗标）");
+    }
+
     // 离屏模式没给 --out 时给一个默认名：这样 `--bench 60` 这类纯测量的调用
     // 不会因为没有输出文件而报错，也不会有人误以为"没写 --out 就会弹窗"。
     if (out.offscreen && out.out.empty()) out.out = "out.bmp";
@@ -367,6 +406,16 @@ std::string usageString() {
            "  --ambient-color <r g b>  环境光颜色（sRGB 0..1），默认 1 1 1\n"
            "  --attenuate              打开点光距离衰减（A 键切换；默认关）\n"
            "  --attenuate-radius <f>   衰减半径（必须为正）；默认 = 场景半径 ×3\n"
+           "  --view <mode>      调试视图 color|depth|gray|normal|overdraw（大小写不敏感），默认 "
+           "color；非法值报错（不静默回退）。与 golden/资产入口互斥\n"
+           "  --wireframe        打开描边线框初值（运行期 W 键仍可切换）。与 golden/资产入口互斥\n"
+           "  --backfaces        显示背面初值（运行期 B 键仍可切换）；仅对程序立方体有效，带 "
+           "--obj 时无画面变化（设计 §8 Q2）。与 golden/资产入口互斥\n"
+           "  --timing           显示计时：离屏只打印 [timing] 汇总行、不画进像素；窗口画 HUD 第 "
+           "4 行。与 --bench 可共存。与 golden/资产入口互斥\n"
+           "                     计时口径：HUD 第 4 行的 T 段 = drawRange 时间（四段划分）\n"
+           "                     第一行的 N MS = 整帧时间（含 clear/HUD/sink）\n"
+           "                     --bench 的 total = drawRange，与上面 T 段同口径\n"
            "  --help, -h         显示本帮助\n";
 }
 
