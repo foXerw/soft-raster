@@ -779,7 +779,7 @@ SR_TEST(planView_routes_overdraw_to_the_sink_and_passes_the_FS_through) {
 
 - [ ] **Step 5: 规程 A** — Expected: `planView_*` 全 PASS；`test_scene` 的 `planFrame` 透传用例仍绿（`scene.cpp:177-183` 原样转发 `planView`，本任务不需要改它——如果它红了，说明你在 planFrame 里加了 switch，那是重复路由表，删掉）。
 
-- [ ] **Step 6: 变异验证**：把 `"OVERDRW"` 写成 `"OVERDRAW"`（9 字符）→ 长度断言红；把路由写成 `{debugNormalFS, View::Overdraw, ...}` → 透传断言红。
+- [ ] **Step 6: 变异验证**：把 `"OVERDRW"` 改成别的字符串 → **`strcmp` 断言红**（M7.5 实测纠正：写成 `"OVERDRAW"` 是 **8** 字符，`strlen <= 8` 那条**不会**红——长度断言只挡得住超过 8 字符的名字，别把它当拼写锚）；把路由写成 `{debugNormalFS, View::Overdraw, ...}` → 透传断言红。
 
 - [ ] **Step 7: Commit** `feat(app)+test: M7.5 第 5 个视图 ViewMode::Overdraw 的路由（枚举值即 V 循环顺序，名字受 ASCII≤8 约束）`
 
@@ -804,8 +804,10 @@ SR_TEST(timing_hud_line_prints_the_five_stage_breakdown) {
     // 而 0.1 那种写不出来的值会让"精确等于"变成 g++ 侧假红（C1′）。
     sr::FrameStats s;
     s.msVertex = 1.5; s.msClip = 0.25; s.msSetup = 0.125; s.msRaster = 2.0; s.msTotal = 4.0;
-    SR_ASSERT_EQ(app::timingHudLine(s),
-                 std::string("TIMING V 1.500  C 0.250  S 0.125  R 2.000  T 4.000 ms"));
+    // 注意：`SR_ASSERT_EQ` 只吃整型/枚举（harness.h:90 把两边 static_cast<long long>），
+    // 比字符串必须用 SR_ASSERT(a == b)——M7.6 实测：原写的 EQ 版本编译不过。
+    SR_ASSERT(app::timingHudLine(s) ==
+              std::string("TIMING V 1.500  C 0.250  S 0.125  R 2.000  T 4.000 ms"));
 }
 
 SR_TEST(timing_hud_line_labels_every_field_so_a_swap_is_visible) {
@@ -836,7 +838,7 @@ std::string timingHudLine(const sr::FrameStats& stats) {
 ```
 
 - [ ] **Step 4: 规程 A + 规程 B** — Expected: 2 条 PASS。
-- [ ] **Step 5: 变异验证**：把 `msSetup` 与 `msClip` 对调 → 第二条用例红（值 2.0/3.0 不同）。
+- [ ] **Step 5: 变异验证**：把 `msSetup` 与 `msClip` 对调 → **第一条用例红**（M7.6 实测纠正：原写"第二条"是错的，第一条的整串相等断言就吃掉了它）；把 `msVertex` 与 `msRaster` 对调 → 第二条用例的 V/R 两段红（这条才是"两值互换"的锚）。
 - [ ] **Step 6: Commit** `feat(app)+test: M7.6 timingHudLine 纯函数（五段口径注释与 --bench 对齐，两值互换钉住字段对应）`
 
 ---
