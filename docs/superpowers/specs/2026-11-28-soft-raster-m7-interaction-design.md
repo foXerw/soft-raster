@@ -230,3 +230,44 @@ pan 右键触发；W=线框 / B=背面演示 / T=计时键位。以及本轮 bui
 **隐藏线 vs 透视**：定隐藏线（depth-tested），透视作备选记录。
 
 没有遗留的"只有产品方能答"的问题。
+
+---
+
+## 9. 交接状态（2026-11-29 写入，供清上下文后的新会话接续）
+
+**已完成**
+- 设计文档定稿并**已获产品方批准**（本节之上的 §1–§8 就是批准内容）。提交：`d43e0ec`（初稿）、
+  `47e515e`（builder check + 两问裁定后定稿）。工作区干净。
+- 前提："从零实现"系列 00–11 已全部落地（`574b53a`），本会话的文档工作已结束。
+
+**下一步（尚未开始）**
+1. 用 `superpowers:writing-plans` 写 `docs/superpowers/plans/2026-11-29-soft-raster-m7-interaction.md`
+   —— 依据本文档。**计划文件目前不存在**（`docs/superpowers/plans/` 只有 m0-m3 / m4 / m5 / m6）。
+2. 计划写完后交产品方选执行方式（本会话惯例是 subagent-driven + 不开 worktree + 分支 `feat/m7-interaction`）。
+3. 里程碑收尾惯例：合并回 `main` 后推送（注意本机 GitHub push 偶发连接重置，失败就重试）。
+
+**写计划时已核实的事实**（避免新会话重复摸索）
+- `PipelineState`（`src/render/pipeline.h:113-122`）字段为 `target/vertexShader/fragmentShader/vu/fu/cull/depthTest/depthWrite/stats`
+  ⇒ overdraw 与线框两个 flag 按 `depthTest` 先例加**默认 false 的新字段**，这样所有既有调用点不动、
+  golden 天然不变（这是"关闭时零改动"验收的关键设计性质）。
+- `RenderTarget` 只有 `color` + `depth` 两个**视图**（`render_target.h:52-54`）；真正的 backing 在
+  `src/app/surface.cpp` 的 `m_color`/`m_depth`（offscreen `:19-22`、window `:60-64`）
+  ⇒ overdraw 计数缓冲要在**这两处各加一块** `m_overdraw` 并在 resize 时清零。
+- `drawModel(...)` 签名已有 `fsOverride/vsOverride` 尾参（`src/loader/model.h:123`、`model.cpp:209-211`）
+  ⇒ 新 flag 沿同一方式透传。
+- 帧循环顺序：fills → `g_sink.view = plan.sink; g_sink.present(...)` → HUD 文字（`src/app/main.cpp:205-216`）
+  ⇒ 线框描边必须插在 **present 之后、HUD 之前**，否则会被 Depth/Gray/Overdraw sink 覆写掉。
+- 键位现状：`ESC P O S V W R F 1 2 3 A 0 [ ] - =` 已占用，**`B`/`T` 空闲**（`win32_window.cpp:231-257`）；
+  `WM_RBUTTONDOWN`（`:174-178`）缺 `SetCapture/ReleaseCapture`，左键（`:161-172`）有。
+- 视图循环 `% 4` 在 `main.cpp:407`；HUD 行距递进 `line2Y=4+2*8+4`（`:225`）、`line3Y`（`:244`），
+  `kGlyphHeightPx=8`（`overlay_font.h:21`）⇒ 第 4 行 `line4Y = line3Y + 8 + 4`。
+- `shadeHudLine` 是既有的"纯函数产 HUD 文本"范式（`scene.h:144`、`scene.cpp:204`），`timingHudLine` 照它写并进同一测试文件。
+- 新测试文件**必须显式列进** `CMakeLists.txt` 的 `add_executable(soft_raster_tests ...)` 源列表
+  （`:92-147`，`:86` 有注释解释为什么）——漏列会让整个 TU 被链接器丢掉、一条用例都不跑且不报错。
+
+**本会话踩过的坑，写计划/实现时务必避开**
+- 设计/计划里凡是"某文件第几行说什么"的句子，**落地前先 grep 复核**（本会话因此返工多次；
+  已知一处漂移：orbit 符号注释在 `camera.h:34-40` 而非 `:20-26`）。
+- 改既有注释时保持**行数中性**，否则会顶偏 `docs/guide/` 里大量 `file:line` 引用。
+- 每个"已验证"的断言都要能指到原始工件（命令 + 输出）。
+- 同一文件同一时刻只允许一个代理写；代理声称交付时先 `wc -l` 确认文件真在盘上。
