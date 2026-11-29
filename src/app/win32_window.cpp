@@ -258,7 +258,7 @@ LRESULT Window::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     case VK_OEM_MINUS: in->stepKeyDown = true; break; // -
                     case VK_OEM_PLUS: in->stepKeyUp = true; break;    // =
                     case 'B': in->toggleBackfaces = true; break;      // 背面穿帮演示键位（M7.9 起 W/B/T 各归各）
-                    case 'T': in->toggleTiming = true; break;         // 分阶段计时 HUD 行 4；消费者在 renderFrame
+                    case 'T': in->toggleTiming = true; break;         // 分阶段计时 HUD 行 4；键位处理在 runWindow（翻 g_showTiming），renderFrame 读的是该全局
                     default: break;
                 }
             }
