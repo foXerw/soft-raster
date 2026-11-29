@@ -248,7 +248,7 @@ pan 右键触发；W=线框 / B=背面演示 / T=计时键位。以及本轮 bui
   `47e515e`（builder check + 两问裁定后定稿）。工作区干净。
 - 前提："从零实现"系列 00–11 已全部落地（`574b53a`），本会话的文档工作已结束。
 
-**下一步（2026-11-29 更新：第 1、2 步已完成）**
+**下一步（2026-11-29 更新：第 1、2 步与肉眼门均已完成，只剩第 3 步合并/推送）**
 1. ✅ 计划已写：`docs/superpowers/plans/2026-11-29-soft-raster-m7-interaction.md`（11 个任务，
    提交 `56e9e79`）。**写计划时对本文档做了三处偏离，均经产品方"三处全认"批准，理由与后果记在
    计划的"本会话复核"一节，实施时以计划为准而不是以本文档 §4.4/§9 的字面为准**：
@@ -263,6 +263,8 @@ pan 右键触发；W=线框 / B=背面演示 / T=计时键位。以及本轮 bui
    是我把两个口径混了，已改（M7.0 实跑复现：加 4 条后打印 472、grep 480）。
 2. ✅ 执行方式已由产品方选定：**subagent-driven + 不开 worktree + 分支 `feat/m7-interaction`**。
 3. 里程碑收尾惯例：合并回 `main` 后推送（注意本机 GitHub push 偶发连接重置，失败就重试）。
+4. ✅ 肉眼门（§7.2）：2026-11-29 产品方实跑通过（原话"验证没啥问题"）；六项明细、机器证据与
+   已接受的已知限制（左右键共用单条 `SetCapture`，根治归 M8）见 `docs/notes/M7-交互打磨与调试视图.md` 末节 Gate record。
 
 **写计划时已核实的事实**（避免新会话重复摸索）
 - `PipelineState`（`src/render/pipeline.h:113-122`）字段为 `target/vertexShader/fragmentShader/vu/fu/cull/depthTest/depthWrite/stats`

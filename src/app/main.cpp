@@ -460,7 +460,7 @@ int runWindow(const app::AppOptions& o) {
             std::printf("[timing] %s\n", g_showTiming ? "开" : "关");
         }
         if (input.cycleView) {
-            // M6.5（D23）：%3 → %4；M7.5 → %5 加 OVERDRW，循环 ViewMode（color→depth→gray→normal→overdraw）。
+            // M6.5（D23）：%3 → %4；OVERDRW 枚举在 M7.5（066c0a3）、本行 %5 在 M7.9（b2ad6d5），循环 ViewMode（color→depth→gray→normal→overdraw）。
             // 名字从 planView 取（单一真源）：本地名字数组会与路由表各自漂移。
             const int next = (static_cast<int>(g_viewMode) + 1) % 5;
             g_viewMode = static_cast<app::ViewMode>(next);
