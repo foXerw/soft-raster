@@ -352,9 +352,12 @@ SR_TEST(wireframe_triangle_has_three_edges_after_one_drawRange) {
 }
 
 SR_TEST(wireframe_shared_edge_survives_the_triangle_drawn_after_it) {
-    // Review Focus 2：两个共边三角形。共享边 x=8 的像素被**后画**的绿三角覆盖
-    //（描边前 (8,5)==绿的快照是证据）：设计 §4.1 论证就地"填完这段就描边"会被
-    // 后画的覆盖啃掉刚描的线，延迟描边把它钉在**所有填充之后**，于是完整存活。
+    // 共边情形的"描两遍无害"锚：红绿两片共享 x=8 这条边，各收一次 ⇒ 帧末各描一遍；
+    // 因 strokeLine 入口按 (y,x) 规范化（M7.1），两遍落在完全相同的像素上，同色覆写
+    // 幂等，边仍是完整一条。**本夹具不钉"啃边"**：共边时后画的绿片自己也会重描这条
+    // 边，就地描边同样补得回来；真正的擦除者是**不共边**的后画三角形，那条锚在
+    // wireframe_edge_survives_a_later_non_adjacent_overlap（设计 §4.1 原句"共享边 ⇒
+    // 虚线"的机制陈述有误，已由 fc521c1 修正；变异 #4 在那条用例上以最终像素断言见血）。
     Canvas c{kN, kN};
     sr::Mesh m;
     // 红 [A,C,B]、绿 [B,C,D]（屏幕像素 A(2,2) B(8,2) C(8,13) D(14,2)；NDC CCW ⇒ 正面）。
@@ -372,13 +375,45 @@ SR_TEST(wireframe_shared_edge_survives_the_triangle_drawn_after_it) {
     // 入口按 (y,x) 规范化、与绕向无关（M7.1），重复描边落在完全相同的像素上。
     // 将来若有人"优化"成去重，这条断言会红——那时该重读 M7.1 的裁定而不是改测试。
     SR_ASSERT_EQ(static_cast<long long>(buf.size()), 6);
-    // 夹具的牙齿：共享边像素 (8,5) 在描边前已被绿填充覆盖 ⇒ 后画者确实吃得到这条边。
+    // 夹具的牙齿：共享边像素 (8,5) 在描边前已是绿填充 ⇒ 后画者的覆盖确实落在这条边上
+    //（覆盖关系证据；"若先描后被覆盖会怎样"的擦除后果由不共边那条用例的变异实测钉）。
     SR_ASSERT_EQ(c.rt.color.readPacked(8, 5), kGreen);
     SR_ASSERT_EQ(c.rt.color.readPacked(6, 8), kRed);   // 红也确实画了（两遍都进了管线）
     sr::strokeWireframe(c.rt, buf, kInk);
     for (int y = 2; y <= 13; ++y) SR_ASSERT_EQ(c.rt.color.readPacked(8, y), kInk);
     SR_ASSERT_EQ(c.rt.color.readPacked(5, 2), kInk);    // 红侧水平上沿
     SR_ASSERT_EQ(c.rt.color.readPacked(11, 2), kInk);   // 绿侧水平上沿
+}
+
+SR_TEST(wireframe_edge_survives_a_later_non_adjacent_overlap) {
+    // Review Focus 2 的正锚（设计 §4.1 修正版）：啃掉就地描边的是**不共边**的后画三角形
+    // ——它的填充盖住边中段，而它自己的轮廓不含这条边、补不回被擦的像素。
+    // A(红)：屏幕 (2,2)(5,7)(12,7)，clip z=0 ⇒ 面深 0.5；水平底边在行 7，像素中心 7.5
+    //   全部在 A 覆盖之外 ⇒ A 的填充从不写这些格，只有描边写得到。
+    // C(绿)：屏幕 (2,13)(14,13)(8,5)，clip z=0.4 ⇒ 面深 0.7，比 A 远 ⇒ 盖不掉 A 的填充，
+    //   但行 7 的列 6..9（中心 (6.5..9.5,7.5)）在 C 内部 ⇒ 就地描边时这几格的红墨被
+    //   C 的填充抹成绿，而 C 的轮廓只把列 6、10 描回来——列 7..9 留白，线断成三截。
+    //   C 与 A 不共边、C 的边界不与行 7 重合，这就是"不共边的后续覆盖"本身。
+    Canvas c{kN, kN};
+    sr::Mesh m;
+    m.positions = {{-0.75f,  0.75f,  0.0f}, {-0.375f, 0.125f, 0.0f}, {0.5f,  0.125f, 0.0f},
+                   {-0.75f, -0.625f, 0.4f}, { 0.75f, -0.625f, 0.4f}, {0.0f,  0.375f, 0.4f}};
+    m.colors = {{1, 0, 0, 1}, {1, 0, 0, 1}, {1, 0, 0, 1},
+                {0, 1, 0, 1}, {0, 1, 0, 1}, {0, 1, 0, 1}};
+    m.indices = {0, 1, 2, 3, 4, 5};   // 先 A 后 C，同一个 drawRange
+    sr::WireframeBuffer buf;
+    c.rt.wireframe = &buf;
+    auto st = wireState(c);
+    sr::BackendA backend;
+    backend.drawRange(m, st, 0, 6);
+    SR_ASSERT_EQ(static_cast<long long>(buf.size()), 6);
+    // 夹具的牙齿：行 7 中段在描边前已是 C 的绿填充（A 的红从未到过这一行）。
+    SR_ASSERT_EQ(c.rt.color.readPacked(8, 7), kGreen);
+    SR_ASSERT_EQ(c.rt.color.readPacked(5, 6), kRed);   // A 的填充活着（C 比它远，遮不掉）
+    sr::strokeWireframe(c.rt, buf, kInk);
+    // 延迟描边在所有填充之后：A 的整条底边逐格回到线色。边深 0.5 < C 面深 0.7 ⇒
+    // hidden-line 放行（边本来就在 C 前方，该看见）。
+    for (int x = 5; x <= 12; ++x) SR_ASSERT_EQ(c.rt.color.readPacked(x, 7), kInk);
 }
 
 SR_TEST(wireframe_strokes_survive_the_depth_sink_when_applied_after_it) {
