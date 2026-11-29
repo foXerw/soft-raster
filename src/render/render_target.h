@@ -52,7 +52,7 @@ struct DepthTarget {
 
 // 逐像素覆盖计数的非拥有视图（M7 的 overdraw 诊断）。values == nullptr 表示
 // **本帧不计数**——开关与缓冲是同一个事实，不会出现"开关开着但没接缓冲"的休眠组合。
-// uint8_t 饱和到 255：overdraw 的诊断价值在 1..8 这一档（色阶上限见 DebugViewSink），
+// uint8_t 饱和到 255：overdraw 的诊断价值在 1..8 这一档（色阶上限 kOverdrawRampTop 由 M7.3 在 sink 侧定义），
 // 255 层重叠的场景在本项目里不存在，而为它翻一倍内存不值。
 struct OverdrawTarget {
     uint8_t* values = nullptr;
