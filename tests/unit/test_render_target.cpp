@@ -123,3 +123,47 @@ SR_TEST(render_target_bundles_the_two_attachments) {
     SR_ASSERT_EQ(rt.color.readPacked(3, 3), 0xFF000000u);
     SR_ASSERT_NEAR(rt.depth.read(3, 3), 1.0f, 1e-6f);
 }
+
+SR_TEST(overdraw_target_add_saturates_at_255_and_does_not_touch_neighbours) {
+    std::vector<uint8_t> mem(4 * 2, 0);
+    sr::OverdrawTarget od{mem.data(), 4, 2};
+    for (int i = 0; i < 300; ++i) od.add(1, 0);
+    SR_ASSERT_EQ(od.read(1, 0), 255);        // 饱和：uint8_t 回绕成 44 是最坏症状（画面闪）
+    SR_ASSERT_EQ(od.read(0, 0), 0);          // 邻居一个没加到
+    SR_ASSERT_EQ(od.read(2, 0), 0);
+}
+
+SR_TEST(overdraw_target_addresses_by_stride_not_width) {
+    // 4 列的视图放在跨度 6 的父缓冲里（DepthTarget 复审 I1 的同一条教训：
+    // 用 width 当跨度时 y>0 会落到上一行的第 4 列，而单测里 width==stride 看不出）。
+    std::vector<uint8_t> mem(6 * 3, 0);
+    sr::OverdrawTarget od;
+    od.values = mem.data(); od.width = 4; od.height = 3; od.stride = 6;
+    od.add(2, 2);
+    SR_ASSERT_EQ(mem[2 * 6 + 2], 1);
+    SR_ASSERT_EQ(mem[1 * 6 + 2], 0);
+    SR_ASSERT_EQ(od.read(4, 2), 0);          // x 越界：静默丢弃
+    SR_ASSERT_EQ(od.read(2, 3), 0);          // y 越界
+    SR_ASSERT_FALSE(od.contains(4, 2));
+    SR_ASSERT(od.contains(3, 2));
+}
+
+SR_TEST(overdraw_target_with_null_values_is_a_noop_not_a_crash) {
+    sr::OverdrawTarget od;                   // 这就是"关闭"的样子
+    od.clear();
+    od.add(0, 0);
+    SR_ASSERT_EQ(od.read(0, 0), 0);
+    SR_ASSERT_FALSE(od.contains(0, 0));
+}
+
+SR_TEST(overdraw_target_clear_zeroes_the_view_rect_only) {
+    std::vector<uint8_t> mem(6 * 2, 7);      // 跨度 6，视图只有 4 列 ⇒ 每行末尾两列是 padding
+    sr::OverdrawTarget od;
+    od.values = mem.data(); od.width = 4; od.height = 2; od.stride = 6;
+    od.clear();
+    for (int y = 0; y < 2; ++y)
+        for (int x = 0; x < 4; ++x) SR_ASSERT_EQ(od.read(x, y), 0);
+    SR_ASSERT_EQ(mem[4], 7);                 // padding 不许被清：越出 width 去 memset 整行的实现
+    SR_ASSERT_EQ(mem[5], 7);                 // 会让"计数"写到邻居 tile 的地盘上（M8 的 tile 前因）
+    SR_ASSERT_EQ(mem[10], 7);
+}

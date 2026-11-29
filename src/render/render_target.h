@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>  // size_t：add/read 内联寻址要用（本头不再靠传递包含拿到它）
 #include <cstdint>
 
 namespace sr {
@@ -49,9 +50,36 @@ struct DepthTarget {
     DepthTarget view(int x0, int y0, int w, int h) const;
 };
 
+// 逐像素覆盖计数的非拥有视图（M7 的 overdraw 诊断）。values == nullptr 表示
+// **本帧不计数**——开关与缓冲是同一个事实，不会出现"开关开着但没接缓冲"的休眠组合。
+// uint8_t 饱和到 255：overdraw 的诊断价值在 1..8 这一档（色阶上限见 DebugViewSink），
+// 255 层重叠的场景在本项目里不存在，而为它翻一倍内存不值。
+struct OverdrawTarget {
+    uint8_t* values = nullptr;
+    int width = 0;
+    int height = 0;
+    int stride = 0;                    // 单位：元素。与 width 分开（DepthTarget 复审 I1）
+
+    OverdrawTarget() = default;
+    OverdrawTarget(uint8_t* v, int w, int h) : values(v), width(w), height(h), stride(w) {}
+
+    // add/read/contains 内联在头文件里：它们在 forEachCoveredPixel 的最热循环上，
+    // 一个非内联的 out-of-line 调用在"关闭"时也要付 call 开销，那就不再是
+    // "只多一个恒假分支"（反目标 #4）。clear() 走 .cpp（每帧一次，不在热路径）。
+    void clear();                                   // values == nullptr ⇒ 无动作
+    bool contains(int x, int y) const { return values != nullptr && x >= 0 && x < width && y >= 0 && y < height; }
+    void add(int x, int y) {                        // 越界/nullptr：静默丢弃（同 ColorTarget::writePacked）
+        if (!contains(x, y)) return;
+        uint8_t& v = values[static_cast<size_t>(y) * stride + x];
+        if (v < 255) ++v;
+    }
+    uint8_t read(int x, int y) const { return contains(x, y) ? values[static_cast<size_t>(y) * stride + x] : 0; }
+};
+
 struct RenderTarget {
     ColorTarget color;
     DepthTarget depth;
+    OverdrawTarget overdraw;   // M7：values == nullptr ⇒ 光栅一个计数都不写
 };
 
 }  // namespace sr
