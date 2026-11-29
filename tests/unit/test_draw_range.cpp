@@ -236,13 +236,18 @@ SR_TEST(overdraw_pixel_counts_sum_to_fragments_covered) {
 }
 
 SR_TEST(overdraw_channel_off_writes_not_a_byte) {   // 反目标 #4
-    std::vector<uint8_t> od(static_cast<size_t>(kW) * kH, 0xAB);   // 哨兵值：写脏就看得见
+    // 本条的真实牙齿（M7.3 修复轮1 核定）：**门为 null 时不崩**——values == nullptr ⇒ add 在
+    // contains() 的指针检查处短路；外加 fragmentsCovered > 0 锚证明覆盖循环确实跑过、不是空转。
+    // 它**不证明**"关着也不白写"：这块 od 从未接进 rt.overdraw，后端没有任何路径写得到它，
+    // 下面的逐字节 0xAB 循环因而不可证伪（任何后端行为都绿），留着只为确认夹具自身没脏。
+    // 真要钉"关了零成本写"，需要另一条**先把缓冲接上、再显式断言 null 门**的对照用例——本轮裁定不增。
+    std::vector<uint8_t> od(static_cast<size_t>(kW) * kH, 0xAB);
     Canvas c{kW, kH};   // c.rt.overdraw 保持默认（values == nullptr）
     const sr::Mesh m = stackedTriangles();
     sr::BackendA backend;
     sr::FrameStats s;
     auto st = makeDepthState(c, s);
     backend.drawRange(m, st, 0, 6);
-    SR_ASSERT(s.fragmentsCovered > 0);   // 帧真的画了：哨兵数组没被接上，而不是没事发生
+    SR_ASSERT(s.fragmentsCovered > 0);   // null 门若改成崩或改成恒开，这条用例当场以断言红
     for (size_t i = 0; i < od.size(); ++i) SR_ASSERT_EQ(od[i], 0xAB);
 }
