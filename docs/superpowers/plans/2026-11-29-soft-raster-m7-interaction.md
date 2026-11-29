@@ -313,7 +313,8 @@ struct WireSegment {
 // （M7.2 的 hidden-line 用例用一个被推后 0.01 的边来证明上界仍然拒得了）。
 inline constexpr float kWireDepthBias = 1e-4f;
 
-// 整数 Bresenham（八角全对称、循环内无除法无浮点累加）：把线段以 1px 写进颜色目标。
+// 整数 Bresenham（八角全对称；循环内无除法——深度内插的 `1/steps` 提到循环外算一次，
+// 循环体里只有乘法与加法）：把线段以 1px 写进颜色目标。
 // hiddenLine == true ⇒ 逐点比较内插深度与 depth，只画可见的一段。
 // **只写 color，绝不写 depth**：描边发生在帧末 sink 之后，污染深度就会让后画的线
 // 遮住先画的线（以及 HUD 之后任何一次深度读）。
@@ -359,7 +360,8 @@ sr::WireSegment seg(float x0, float y0, float x1, float y1, float d0 = 0.5f, flo
 - `wire_line_degenerate_segment_writes_exactly_one_pixel`：`(5,5)->(5,5)` ⇒ 1 个像素；再加一条 `(|Δx|,|Δy|) = (0,0)` 但坐标带 `.4` 小数（`(5.4,5.4)->(5.4,5.4)`）证明是取整后重合而不是浮点相等。
 - `wire_line_clips_out_of_range_without_writing_neighbours`：描 `(-10,3)->(20,3)`（两端都在盒外，中间穿过）⇒ 只写 `x ∈ [0,15]` 的第 3 行，第 2/4 行全 0（`writePacked` 的静默丢弃纪律，越界写坏内存是本项目最贵的一类 bug）。
 - `wire_line_never_writes_depth_and_honours_the_hidden_line_test`：`Canvas c{16,16}`；先把 `depth` 的第 3 行第 2 列写成 `0.2f`（线深度 0.5 ⇒ 这一点被拒），其余留 `1.0f`。`hiddenLine = true` 描 `(0,3)->(4,3)` ⇒ 颜色只有 `{0,1,3,4}×{3}` 四点，缺 `x=2`；同一条线 `hiddenLine = false` ⇒ 五点全上。两半各断言一次，"忘了读深度"与"读了但方向反"都能分辨。
-- **bias 必须在本任务就有锚**（计划初稿把它推给 M7.2，那是错的：`kWireDepthBias` 住在 `strokeLine` 里，锚就该在这里，M7.2 只能端到端重验）。`hiddenLine = true` 时再取两个深度各写一格：`0.5f - 5e-5f`（比线深 0.5 早**半个 bias**）⇒ **必须画得出**；`0.5f + 1e-3f`（比线深晚 10 个 bias）⇒ **必须拒**。为什么不能用"深度正好相等"当锚：`<=` 是非严格的，去掉 bias 后相等仍然通过，那条断言永远杀不掉这个变异。
+- `wire_line_is_direction_independent`（**M7.1 修复轮追加**）：同一条线两个绕向 `(0,0)->(4,2)` 与 `(4,2)->(0,0)` 描出的**像素集合必须逐格相同**。Bresenham 在偶数增量的 tie 处默认是绕向敏感的（`(0,0)->(4,2)` 走 `(1,1),(3,2)`，反向走 `(1,0),(3,1)`），而 mesh 的共享边会被相邻两个三角形按相反绕向各生成一次 ⇒ 同一条边描成两排错开 1px 的线，直接撞 §7.2 的"完整白色线框"。**修法在步进器里而不是收集侧**：`strokeLine` 入口把端点按字典序规范化（连深度一起换），于是任何调用方都不可能生成"第二条错开的线"，M7.2 不必再去重。
+- **bias 必须在本任务就有锚**（计划初稿把它推给 M7.2，那是错的：`kWireDepthBias` 住在 `strokeLine` 里，锚就该在这里，M7.2 只能端到端重验）。`hiddenLine = true` 时判定是 `线深 <= 缓冲深 + bias`，所以两个锚要各夹住 bias 的一侧（**方向别写反**，计划初稿写反过一次，实施时实测纠正）：缓冲深 = `0.5f - 5e-5f`（表面挡在线前**半个 bias** 以内）⇒ **必须画得出**；缓冲深 = `0.5f - 1e-3f`（表面挡在**前 10 个 bias**）⇒ **必须拒**。写反成 `0.5f + 1e-3f` 的话，那是"表面在线后面"＝画得出，任何 bias 变异都杀不掉。为什么不能用"深度正好相等"当锚：`<=` 是非严格的，去掉 bias 后相等仍然通过，那条断言永远杀不掉这个变异。
 
 - [ ] **Step 3: 跑一次确认失败**
 
@@ -403,7 +405,7 @@ Expected: `wire_line_*` 5 条 PASS，执行条数 472 → **477**；两侧零警
 | 变异 | 必须变红 |
 |---|---|
 | 循环条件 `i < steps` | `..._inclusive`（少写端点）、`..._degenerate_...`（写 0 个像素） |
-| `if (e2 >= dy)` 与 `<= dx` 两支的 `dx`/`dy` 互换 | `..._eight_octant_symmetry` |
+| `if (e2 >= dy)` 与 `<= dx` 两支的 `dx`/`dy` 互换 | **实测：单靠"转置后像素集合互逆"这条断言杀不掉它**（变异后 A 退化成水平线、B 退化成竖线，`B == transpose(A)` 照样成立）。必须在同一条用例里再钉住 A 的**绝对落点**（逐格坐标集合，先跑出实测再写死），转置关系只当对称性检查用 |
 | 去掉 `+ kWireDepthBias` | `wire_line_never_writes_depth_and_honours_the_hidden_line_test` 的 `0.5 - 5e-5` 半段（**bias 的锚在本任务，不在 M7.2**）|
 | `lroundf` 换成 `(int)` 截断 | `..._degenerate_segment...` 的 `.4` 半段（截断后仍是同一点，故需 `x=5.6` 的另一半：补进该用例，断言 `(5.6,5.6)` 也落在第 5 列还是第 6 列——**先跑一次打印实际值再写死**，别猜） |
 
