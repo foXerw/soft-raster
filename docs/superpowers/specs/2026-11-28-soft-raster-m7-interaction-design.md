@@ -118,7 +118,11 @@ spec 把 M7 定义为"轨道相机 + 交互打磨 + 阶段可视化（wireframe/
 
 ### 4.4 相机 pan —— 沿 orbit/dolly 的既有形状
 
-- `OrbitCamera` 加 `pan(float dxPixels, float dyPixels)`（`camera.h`，与 `orbit`/`dolly` 并列）。
+- `OrbitCamera` 加 `pan(...)`（`camera.h`，与 `orbit`/`dolly` 并列）。
+  **落地签名是四个参数** `pan(float dxPixels, float dyPixels, float fovYRadians, int viewportHeightPx)`
+  ——原写的两参数形态只能靠 `distance × 常数` 猜世界/像素比（默认 1280×720 + 60° + distance 5 下差约 2 倍），
+  四参数才让"跟手"成为可断言的投影性质（计划 M7.4 的 `pan_keeps_the_cursor_point_under_the_cursor`）。
+  本节其余内容（right/up 平面、位移 ∝ distance、符号要实证）不受影响。
 - 平移方向 = 相机的 right/up 平面（由 yaw/pitch 导出，与 `eye()` 同源），位移量 ∝ `distance`
   （远时同样的像素拖拽对应更大的世界位移，手感一致）。符号约定要**实跑验证**：
   "抓住表面"——光标下的点应跟着光标走（与 `orbit` 注释 `camera.h:34-40` 同一套推理，但 pan 的两轴符号需各自验证）。
@@ -240,19 +244,30 @@ pan 右键触发；W=线框 / B=背面演示 / T=计时键位。以及本轮 bui
   `47e515e`（builder check + 两问裁定后定稿）。工作区干净。
 - 前提："从零实现"系列 00–11 已全部落地（`574b53a`），本会话的文档工作已结束。
 
-**下一步（尚未开始）**
-1. 用 `superpowers:writing-plans` 写 `docs/superpowers/plans/2026-11-29-soft-raster-m7-interaction.md`
-   —— 依据本文档。**计划文件目前不存在**（`docs/superpowers/plans/` 只有 m0-m3 / m4 / m5 / m6）。
-2. 计划写完后交产品方选执行方式（本会话惯例是 subagent-driven + 不开 worktree + 分支 `feat/m7-interaction`）。
+**下一步（2026-11-29 更新：第 1、2 步已完成）**
+1. ✅ 计划已写：`docs/superpowers/plans/2026-11-29-soft-raster-m7-interaction.md`（11 个任务，
+   提交 `56e9e79`）。**写计划时对本文档做了三处偏离，均经产品方"三处全认"批准，理由与后果记在
+   计划的"本会话复核"一节，实施时以计划为准而不是以本文档 §4.4/§9 的字面为准**：
+   ① 开关做成 `RenderTarget` 上的指针（不是 `PipelineState` 的新 bool）⇒ `pipeline.h`/`model.*`/
+   `surface.cpp`/`stats.h` 一字不动；② overdraw 内存由 `main.cpp` 持有——**§9 那句"在 resize 时清零"
+   没有对应代码路径**（上游 spec:245 窗口不可缩放、无 `WM_SIZE` 处理、`windowResized` 从不赋值）；
+   ③ `pan` 取四参数 `(dx, dy, fovY, viewportHeightPx)`，因为两参数只能猜世界/像素比（默认分辨率下
+   差约 2 倍），四参数才能让 §7.2 的"跟手"变成可断言的投影性质。
+   另：§7.1 写的"468+ 用例"是更早的数，实测基线 **476**。
+2. ✅ 执行方式已由产品方选定：**subagent-driven + 不开 worktree + 分支 `feat/m7-interaction`**。
 3. 里程碑收尾惯例：合并回 `main` 后推送（注意本机 GitHub push 偶发连接重置，失败就重试）。
 
 **写计划时已核实的事实**（避免新会话重复摸索）
 - `PipelineState`（`src/render/pipeline.h:113-122`）字段为 `target/vertexShader/fragmentShader/vu/fu/cull/depthTest/depthWrite/stats`
   ⇒ overdraw 与线框两个 flag 按 `depthTest` 先例加**默认 false 的新字段**，这样所有既有调用点不动、
   golden 天然不变（这是"关闭时零改动"验收的关键设计性质）。
-- `RenderTarget` 只有 `color` + `depth` 两个**视图**（`render_target.h:52-54`）；真正的 backing 在
-  `src/app/surface.cpp` 的 `m_color`/`m_depth`（offscreen `:19-22`、window `:60-64`）
-  ⇒ overdraw 计数缓冲要在**这两处各加一块** `m_overdraw` 并在 resize 时清零。
+- `RenderTarget` 只有 `color` + `depth` 两个**视图**（`render_target.h:52-55`）；真正的 backing 在
+  `src/app/surface.cpp` 的 `m_color`/`m_depth`（offscreen `:18-22`、window `:60-64`）。
+  ~~⇒ overdraw 计数缓冲要在**这两处各加一块** `m_overdraw` 并在 resize 时清零。~~
+  **【本条已被计划 M7.0/M7.9 取代，见上面"下一步"①②：缓冲由 `main.cpp` 持有，且"resize 时清零"
+  无对应代码路径（窗口不可缩放）。事实部分（backing 在哪）仍成立，推论部分作废。】**
+- 开关不进 `PipelineState`：原设想"按 `depthTest` 先例加默认 false 的新字段"改为**门 = 指针非空**
+  ⇒ 于是 `drawModel` 不必加第 9、10 个参数，`pipeline.h` 也不必动。
 - `drawModel(...)` 签名已有 `fsOverride/vsOverride` 尾参（`src/loader/model.h:123`、`model.cpp:209-211`）
   ⇒ 新 flag 沿同一方式透传。
 - 帧循环顺序：fills → `g_sink.view = plan.sink; g_sink.present(...)` → HUD 文字（`src/app/main.cpp:205-216`）

@@ -77,7 +77,7 @@
 
 设计文档 §9 的"已核实事实"我逐条重新 grep 过：`camera.h:41-48/50-55`、`render_target.h:52-55`、`render_backend.cpp:83-120/152`、`sink.h:18-30`、`view_mode.h:14-20`、`view_mode.cpp:8-23`、`pipeline.h:113-123`、`stats.h:24/39-43`、`input.h:48/54`、`win32_window.cpp:161-182/236-257`、`main.cpp:130/157/175/205/216-217/225/244/403/407/480-487/494-501`、`scene.h:144`、`scene.cpp:204`、`overlay_font.h:21`、`model.h:123`、`CMakeLists.txt:23-42/92-147` —— **全部成立**。B/T 确实空闲（键表 `:236-257` 无冲突）。
 
-**三处偏离，按本计划做：**
+**三处偏离已于 2026-11-29 经产品方逐条批准（"三处全认"），按本计划做：**
 
 1. **开关的位置**：§9 建议"按 `depthTest` 先例在 `PipelineState` 加默认 false 的新字段"。本计划把开关做成 `RenderTarget` 上的**指针本身**。理由：(a) 于是 `pipeline.h`、`model.h`、`model.cpp` 一字不动（省下 12+19 条文档引用的漂移，也省下给 `drawModel` 加第 9、10 个参数）；(b) 开关与缓冲是同一个事实，不会出现"flag 开了但缓冲没接"的休眠组合；(c) 与 `bump(stats, ...)` 靠 `stats != nullptr` 门控完全同形。
 2. **overdraw 缓冲的拥有者**：§9 说在 `surface.cpp` 两处各加一块 `m_overdraw` 并"在 resize 时清零"。**"resize 时清零"没有对应代码路径**：上游 spec `:245` 定"窗口尺寸不可拖拽缩放"，且实测 `grep -n "WM_SIZE" src/app/*.cpp` 零命中、`windowResized` 从无赋值。本计划让 `main.cpp` 的命名空间级 `g_overdraw` 持有内存、`renderFrame` 仅在该视图那一帧 `assign` 清零。理由：Surface 拥有的话，golden/离屏路径的 target 会被无条件接上缓冲 ⇒ 关掉也在计数 ⇒ 直接违背反目标 #4。
@@ -1089,7 +1089,7 @@ done
 
 - [ ] **Step 5: 用例数与 README 同步**：`grep -rho "SR_TEST(" tests/ | wc -l` 与 ctest 打印的数核对一致（不一致 = 有 TU 没列进 `CMakeLists.txt:92-147`，立刻补）；README 的按键表与运行示例逐条改完，并按规程 A/B 最后各跑一次。
 
-- [ ] **Step 6: ledger**（`.superpowers/sdd/` 下 M7 目录；**它在 gitignore 里，删工作区等于销毁全部 Rulings**）—— 记：三条偏离及理由、D23 示例更正（非推翻规则）、§4.4 的两处 builder check 落点、用例数基线 476 → 实测值、离屏字节锚的前后 md5。
+- [ ] **Step 6: ledger**（`.superpowers/sdd/` 下 M7 目录；**它在 gitignore 里，删工作区等于销毁全部 Rulings**）—— 记：三条偏离及理由（**含 2026-11-29 产品方"三处全认"的批准记录**——设计文档 §4.4/§9 的原文与计划的差异必须有裁决来源，否则下个里程碑会把它们当未落实的设计改回去）、D23 示例更正（非推翻规则）、§4.4 的两处 builder check 落点、用例数基线 476 → 实测值、离屏字节锚的前后 md5。
 
 - [ ] **Step 7: 规程 A + 规程 B 各一次全量，然后 commit**
 
