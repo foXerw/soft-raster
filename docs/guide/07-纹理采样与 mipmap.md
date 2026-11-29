@@ -314,8 +314,8 @@ log2(256)=8 级——"差一个固定常数"就是单位错的指纹（`tests/un
 
 **两个正交旋钮与按键。** `filter` 与 `useMip` 是独立字段（`src/render/sampler.h:34-43`，Ruling 31）：`useMip=false + Trilinear` 合法，语义是"永远 level 0 的双线性"；
 `Nearest + useMip=true` 是"在被选中级上取单纹素"。统一入口 `sample()` 先定 LOD 再分派（`sampler.cpp:186-199`）。app 里 **`1` 键开关 mip、`2` 键循环
-nearest→bilinear→trilinear**（`src/app/win32_window.cpp:248-249`、`src/app/main.cpp:472-479`）；没有 `--mip` 命令行旗标，状态打在终端 `[mip] 开/关` 与 HUD 的
-`MIP ON/OFF`（`main.cpp:476、565`）。golden 立方体用 ClampEdge：每面 uv 正好铺满 [0,1]，Repeat 会让右边缘回绕抄到第 0 列的颜色（`src/scene/golden_scene.cpp:35-45`）；
+nearest→bilinear→trilinear**（`src/app/win32_window.cpp:248-249`、`src/app/main.cpp:494-501`）；没有 `--mip` 命令行旗标，状态打在终端 `[mip] 开/关` 与 HUD 的
+`MIP ON/OFF`（`main.cpp:498、587`）。golden 立方体用 ClampEdge：每面 uv 正好铺满 [0,1]，Repeat 会让右边缘回绕抄到第 0 列的颜色（`src/scene/golden_scene.cpp:35-45`）；
 导入模型则用 Repeat（外部 uv 常越界，`main.cpp:224-229`）。
 
 **单一编码点，与 188。** 颜色目标的每次写入恰好在写那一刻编码一次：光栅出口 `encodeSRGB(fo.color)`（`src/render/render_backend.cpp:119`），FS 输出永远是线性
@@ -373,7 +373,7 @@ mip 的守门是 LOD 单测 + 参考图逐字节比对 + 肉眼验收（M4 notes
 
 真 app（`build/Debug/soft-raster.exe`，或你自己编的）：旋转的棋盘立方体，HUD 有 `MIP ON  TRILINEAR`。按 `1`：终端打 `[mip] 关（永远 level 0，会闪）`、
 HUD 变 `MIP OFF`；**盯着斜面与远处看**——level 0 在缩小处欠采样，旋转时相邻帧采到不同纹素，棋盘格会闪烁/爬行；再按 `1` 恢复，闪消失。
-按 `2` 循环过滤：NEAREST 时格边是硬边、BILINEAR 时格边是混合中间调。"关 mip 会闪"是 spec §8 M4 的验收判据（`main.cpp:474-476` 注释；M4 notes :3 记"关会闪、打开不闪"，产品方肉眼验收的记录在 `test_golden_scene_textured.cpp:291-292`）；
+按 `2` 循环过滤：NEAREST 时格边是硬边、BILINEAR 时格边是混合中间调。"关 mip 会闪"是 spec §8 M4 的验收判据（`main.cpp:496-498` 注释；M4 notes :3 记"关会闪、打开不闪"，产品方肉眼验收的记录在 `test_golden_scene_textured.cpp:291-292`）；
 静态证据是 `minified_quad_keeps_level_zero_aliasing`：它在 **mip 开着**（useMip=true）时跑，正确接线 rho=0.64<1 ⇒ level 0 保留锯齿（64 像素扫描里跳变 ≥10 次），gradU/gradV 转置会选到 level 1 均匀灰而红——它守的是梯度接线，不是 mip 开/关对照。我本章验证的是按键通路、状态打印与这条静态断言，
 闪烁本身请你在窗口里亲眼看——那是这一章的肉眼验收门。若关 mip 后**不闪**：先确认 HUD 真的变了 OFF，再看的是不是缩小/斜视的面（正对且放大时 level 0 本来就够）；
 若贴图整体偏半格或某个角颜色不对，回片段 1 的边界断言与 M4 §7 的 uv 角色化，别先怀疑采样器。

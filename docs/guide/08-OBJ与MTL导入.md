@@ -310,7 +310,7 @@ int main() {
 ./build/Debug/soft_raster_tests.exe --only anchor                     # 锚 1/2/3 + override 敏感性，4 用例失败 0
 ```
 
-offscreen 那条打印 `[obj] 已载入 assets/obj/twomats.obj: 24 三角形 / 3 组 / 1 贴图`（`scene.cpp:245-247`）——12 个四边形扇形分解成 24 三角形；plain/texA/texB 三组（texA 的冗余 `usemtl` 开关被相邻合并）；texA/texB 共用 `../tga/checker.tga` 去重成 1 张贴图。`--golden-write-obj` 写出 320×180，与 `assets/golden/m4_textured_cube.bmp` 只差 **63 字节且全在 HUD 条**（x<110、y<12，实测逐字节核对）；缺 `--obj` 时它响亮报错而不是画默认场景（`cmdline.cpp:303-307`）。载入失败保留旧模型/兜底立方体、零面 OBJ 在 app 层判失败（loader 问"解析对了吗"，app 问"有没有东西可看"，`scene.cpp:56-73`）。
+offscreen 那条打印 `[obj] 已载入 assets/obj/twomats.obj: 24 三角形 / 3 组 / 1 贴图`（`scene.cpp:245-247`）——12 个四边形扇形分解成 24 三角形；plain/texA/texB 三组（texA 的冗余 `usemtl` 开关被相邻合并）；texA/texB 共用 `../tga/checker.tga` 去重成 1 张贴图。`--golden-write-obj` 写出 320×180，与 `assets/golden/m4_textured_cube.bmp` 只差 **63 字节且全在 HUD 条**（x<110、y<12，实测逐字节核对）；缺 `--obj` 时它响亮报错而不是画默认场景（`cmdline.cpp:330-334`）。载入失败保留旧模型/兜底立方体、零面 OBJ 在 app 层判失败（loader 问"解析对了吗"，app 问"有没有东西可看"，`scene.cpp:56-73`）。
 
 ## 你应该看到 X；如果你看到 Y，说明 Z 错了
 

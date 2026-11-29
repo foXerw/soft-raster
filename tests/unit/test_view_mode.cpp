@@ -435,6 +435,9 @@ SR_TEST(parseViewMode_is_case_insensitive) {
     app::ViewMode v = app::ViewMode::Color;
     SR_ASSERT(app::parseViewMode("OverDraw", v));
     SR_ASSERT_EQ(static_cast<int>(v), static_cast<int>(app::ViewMode::Overdraw));
+    // 注释（view_mode.cpp 的"OverDraw"/"OVERDRAW" 都须命中）举了两个例子，断言就得钉两个——
+    // 只钉混合大小写那条，"恰好处理大写但不处理小写字母"之类的变异能存活（M7.11 T1 评审卫生）。
+    SR_ASSERT(app::parseViewMode("OVERDRAW", v));
 }
 
 SR_TEST(parseViewMode_rejects_unknown_and_leaves_out_untouched) {
@@ -445,7 +448,9 @@ SR_TEST(parseViewMode_rejects_unknown_and_leaves_out_untouched) {
     SR_ASSERT_FALSE(app::parseViewMode("OVERDRW", v));    // HUD 名不是输入名
     SR_ASSERT_EQ(static_cast<int>(v), static_cast<int>(before));
     SR_ASSERT_FALSE(app::parseViewMode("", v));
-    SR_ASSERT_FALSE(app::parseViewMode("wireframe", v));  // 那是另一个旗标，不是视图
+    SR_ASSERT_EQ(static_cast<int>(v), static_cast<int>(before));   // 每条失败路径各自钉"不写 out"（M7.11 T1 评审卫生：
+    SR_ASSERT_FALSE(app::parseViewMode("wireframe", v));  // 那是另一个旗标，不是视图   // 共享末检会让"某条恰好写了 out
+    SR_ASSERT_EQ(static_cast<int>(v), static_cast<int>(before));   // 又被下一条失败路径盖回"的变异存活）
     SR_ASSERT_FALSE(app::parseViewMode("tile", v));       // M8 的东西，现在不许存在
     SR_ASSERT_EQ(static_cast<int>(v), static_cast<int>(before));
 }

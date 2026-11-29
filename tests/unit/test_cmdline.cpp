@@ -769,6 +769,9 @@ SR_TEST(cmdline_rejects_debug_flags_with_golden_entries) {   // Review Focus 1
         parse(a, ok, err);
         SR_ASSERT_FALSE(ok);
         SR_ASSERT(!err.empty());
+        // 报错必须点名真实原因（cmdline.cpp 互斥块："golden 路径走 renderGoldenScene*"），
+        // 否则文案退化成泛泛"参数冲突"仍然全绿（M7.11 T2 评审卫生，Review Focus 1 的下半场）。
+        SR_ASSERT(err.find("renderGoldenScene") != std::string::npos);
     }
     // 反面对照：旗标 + 普通离屏是**合法**的（否则上一段可能只是"什么都报错"）
     Args fine{{"--view", "depth", "--offscreen", "--out", "x.bmp"}};

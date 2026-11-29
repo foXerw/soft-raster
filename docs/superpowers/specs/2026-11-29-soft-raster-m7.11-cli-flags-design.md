@@ -63,8 +63,11 @@ M7 交付了 overdraw 视图、真线框、分阶段计时 HUD。但它们的**�
 ### 4.1 `--timing` 在离屏怎么办（唯一的产品方级取舍，已定 W1）
 
 - **W1｜离屏打印到 stdout，不画像素（选定）**：`renderFrame` 的第 4 行绘制条件从
-  `if (g_showTiming)` 改成 `if (g_showTiming && !offscreen)`，离屏时在 `runOffscreen` 的帧循环里
-  把 `timingHudLine(stats)` 原样 `std::printf`。
+  `if (g_showTiming)` 改成 `if (g_showTiming && !offscreen)`；离屏在**渲染循环结束之后**打印一行
+  累计值（`main.cpp:385-391`：`std::printf("[timing] %s…", timingHudLine(benchStats))`，
+  `FrameStats::merge` 是 `+=`，故 N>1 时这行是累计而非均值，行内已注明"每帧均值见 `--bench`"）。
+  落地时曾把本句误写成"帧循环里逐帧打印"——那会打 N 行，违反"必须是一行"的自定硬要求；
+  **实现是对的，本句已按实现改正**，下个代理勿拿旧措辞去"修"现在正确的代码。
   - 好处：锚与确定性都保住；诊断信息仍然拿得到（`--timing` 的用途本来就是"看数字"，而数字在终端更好读）。
   - 代价：离屏 BMP 与窗口画面在"有没有第 4 行"上**故意不同**。这必须在 `--help` 与 README 里写明，
     否则将来有人把它当 bug 修掉。

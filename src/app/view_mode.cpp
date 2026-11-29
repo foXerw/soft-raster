@@ -35,10 +35,10 @@ bool parseViewMode(const std::string& text, ViewMode& out) {
     for (char& ch : lower) {
         if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
     }
-    if (lower == "color")   { out = ViewMode::Color;    return true; }
-    if (lower == "depth")   { out = ViewMode::Depth;    return true; }
-    if (lower == "gray")    { out = ViewMode::Gray;     return true; }
-    if (lower == "normal")  { out = ViewMode::Normal;   return true; }
+    if (lower == "color")    { out = ViewMode::Color;    return true; }
+    if (lower == "depth")    { out = ViewMode::Depth;    return true; }
+    if (lower == "gray")     { out = ViewMode::Gray;     return true; }
+    if (lower == "normal")   { out = ViewMode::Normal;   return true; }
     if (lower == "overdraw") { out = ViewMode::Overdraw; return true; }
     return false;   // 含 HUD 名 "OVERDRW"：显示名不是输入名；out 一字不动
 }
