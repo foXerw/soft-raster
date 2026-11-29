@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 #include "render/pipeline.h"   // sr::FragmentShaderFn
 #include "render/sink.h"       // sr::DebugViewSink::View
@@ -32,5 +33,12 @@ struct ViewPlan {
 };
 
 ViewPlan planView(ViewMode mode, sr::FragmentShaderFn defaultFS);
+
+// M7.11（spec §4.2）：CLI 输入名 → ViewMode 的唯一映射。**大小写不敏感**地接受全称小写
+// 词 color/depth/gray/normal/overdraw；HUD 显示名（planView 的 COLOR/.../OVERDRW）是位图
+// 字体的 7 字符宽度预算，不是输入接口——复用它会让"改显示名"变成"改 CLI 契约"，两套不合并。
+// 未知值返回 false 且**不写 out**。这条与 parseShadeMode（scene.cpp:163-168 对非法值
+// "回默认"）**刻意不同形**：CLI 上静默回退意味着回归跑的是 COLOR 而记录写着 OVERDRW。
+bool parseViewMode(const std::string& text, ViewMode& out);
 
 }  // namespace app
