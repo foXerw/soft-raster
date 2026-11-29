@@ -1,10 +1,10 @@
 # 08 — OBJ 与 MTL 导入
 
-第 07 章结束时 uv 已能变成颜色，但几何还是程序生成的立方体。这一章把**外部文件**接进来：`--obj <path>` 载入任意 OBJ（含 MTL 与 PNG/JPG/TGA 贴图），不管单位是 mm 还是 m，立刻可见。结束时你手里有一个能跑的迷你解析器、一个"两次翻转互相抵消"的判别演示，以及四件各自会咬人的事——`(v,vt,vn)` 三元组去重与缺 vn 的 unroll、负索引按各自表长解析、`map_Kd` 选项 arity、全栈唯一一次 v 翻转，外加多材质分批、相机 fit、UTF-8 路径。本章片段本机实测：MSVC `cl /W4 /utf-8` 与 MSYS2 g++ 16.1.0（`-ffp-contract=off`）零警告、两侧输出逐字相同；生产侧 `soft_raster_tests.exe` 468 用例失败 0（命令见"真 app"节）。
+第 07 章结束时 uv 已能变成颜色，但几何还是程序生成的立方体。这一章把**外部文件**接进来：`--obj <path>` 载入任意 OBJ（含 MTL 与 PNG/JPG/TGA 贴图），不管单位是 mm 还是 m，立刻可见。结束时你手里有一个能跑的迷你解析器、一个"两次翻转互相抵消"的判别演示，以及四件各自会咬人的事——`(v,vt,vn)` 三元组去重与缺 vn 的 unroll、负索引按各自表长解析、`map_Kd` 选项 arity、全栈唯一一次 v 翻转，外加多材质分批、相机 fit、UTF-8 路径。本章片段本机实测：MSVC `cl /W4 /utf-8` 与 MSYS2 g++ 16.1.0（`-ffp-contract=off`）零警告、两侧输出逐字相同；生产侧 `soft_raster_tests.exe` 468 用例失败 0（M6 末口径，M7 后 505；命令见"真 app"节）。
 
 ## 分层：谁碰像素
 
-解析在 core、装配在 loader、场景持有在 app——这不是偏好，是三方交集的唯一解（M5 notes §3）。`parseObj`/`parseMtl` 只认文本、零 IO（D2，`src/loader/obj.h:2-4`、`mtl.h:2-3`），畸形输入因此能内联在测试里当夹具；装配"OBJ+MTL+贴图"必须解码像素，而 C2 禁 core 感知第三方解码器（守卫是文本的：`grep -rn "stb_image" src/` 只命中 `image_stb.*`——M5.1 曾在 `mtl.h` 注释里写了字面量 `stb_image`，当场被这条 grep 抓红）；tests 链 core+loader（`CMakeLists.txt:148`）、不链 app 的 Win32 主程序（`:177-178`）。三条画成集合，**loader 是唯一交集**，`loader/model.cpp` 是 IO 的唯一发生处（`model.h:8-9`）。目录 ≠ target：文件住哪个目录不回答它链不链 stb，CMake 源列表才回答。
+解析在 core、装配在 loader、场景持有在 app——这不是偏好，是三方交集的唯一解（M5 notes §3）。`parseObj`/`parseMtl` 只认文本、零 IO（D2，`src/loader/obj.h:2-4`、`mtl.h:2-3`），畸形输入因此能内联在测试里当夹具；装配"OBJ+MTL+贴图"必须解码像素，而 C2 禁 core 感知第三方解码器（守卫是文本的：`grep -rn "stb_image" src/` 只命中 `image_stb.*`——M5.1 曾在 `mtl.h` 注释里写了字面量 `stb_image`，当场被这条 grep 抓红）；tests 链 core+loader（`CMakeLists.txt:150`）、不链 app 的 Win32 主程序（`:179-180`）。三条画成集合，**loader 是唯一交集**，`loader/model.cpp` 是 IO 的唯一发生处（`model.h:8-9`）。目录 ≠ target：文件住哪个目录不回答它链不链 stb，CMake 源列表才回答。
 
 ## 片段 1：迷你 OBJ 解析器
 
@@ -195,7 +195,7 @@ cl /nologo /EHsc /std:c++20 /W4 /utf-8 mini_obj.cpp   # 中文串要 /utf-8；�
 [bad] out 已清空: pos=0 idx=0
 ```
 
-三个读数各自钉住一件事。**去重与 unroll 方向相反**（`obj.h:12-14`）：面 1/2 共享 `(1,0,0)`/`(2,0,0)` 两个角，6 个角去重成 4 个顶点；面 2 的 `(0,1,0)` 与面 1 的 `(0,0,0)` 位置相同但 vt 不同 ⇒ 必须是两个顶点——键是三元组不是 vIdx（`obj_dedups_vertices_by_the_v_vt_vn_triple`，`test_obj.cpp:69-96`，变异"键退化成 vIdx"会把 4 并成 3 而红）。最后两个裸 `f 1 2 4` 完全相同却各拿 3 个独占顶点（共 6，不是 3）：共享顶点无法携带两个面法线，这是几何事实（`obj_unrolls_faces_that_have_no_normals`，`test_obj.cpp:289-331`）。生产版给缺 vn 的角补真面法线而不是靠后端兜底——`render_backend.cpp:134` 对缺失 normal 兜底 `(0,1,0)` 是安全网不是功能，靠它的话 M6 一上光照整个模型朝 +Y 打光（`obj.cpp:274-276`）。**负索引各用各的表长**：`resolve` 的第二个参数对 v/vt/vn 分别传 `P/T/N.size()`（生产 `obj.cpp:246-252`）；经典错法是三个负索引都拿 v 的表长解，判别夹具让两表长度不同且错解仍落在表内 ⇒ 断言级红而不是越界 abort（`obj_negative_vt_vn_indices_resolve_against_their_own_table_lengths`，`test_obj.cpp:671-744`，双向 + 正控制；"一次 abort 的变异运行不算证据"，Ruling 57，notes §2）。`bad.obj` 的 `-3` 若错用 v 长 4 会解成 1 而被接受——这条夹具就是抓那个错的。**分组只合并相邻 run**：A-B-A ⇒ 3 组不重排（`obj.cpp:320-331`，`test_obj.cpp:387-424`）；`MeshGroup` 的单位是索引数组（`obj.h:32-34`），`drawRange` 仍防御非 3 倍数丢尾 + 计数（Ruling 45，`test_draw_range.cpp:145-163`）。
+三个读数各自钉住一件事。**去重与 unroll 方向相反**（`obj.h:12-14`）：面 1/2 共享 `(1,0,0)`/`(2,0,0)` 两个角，6 个角去重成 4 个顶点；面 2 的 `(0,1,0)` 与面 1 的 `(0,0,0)` 位置相同但 vt 不同 ⇒ 必须是两个顶点——键是三元组不是 vIdx（`obj_dedups_vertices_by_the_v_vt_vn_triple`，`test_obj.cpp:69-96`，变异"键退化成 vIdx"会把 4 并成 3 而红）。最后两个裸 `f 1 2 4` 完全相同却各拿 3 个独占顶点（共 6，不是 3）：共享顶点无法携带两个面法线，这是几何事实（`obj_unrolls_faces_that_have_no_normals`，`test_obj.cpp:289-331`）。生产版给缺 vn 的角补真面法线而不是靠后端兜底——`render_backend.cpp:136` 对缺失 normal 兜底 `(0,1,0)` 是安全网不是功能，靠它的话 M6 一上光照整个模型朝 +Y 打光（`obj.cpp:274-276`）。**负索引各用各的表长**：`resolve` 的第二个参数对 v/vt/vn 分别传 `P/T/N.size()`（生产 `obj.cpp:246-252`）；经典错法是三个负索引都拿 v 的表长解，判别夹具让两表长度不同且错解仍落在表内 ⇒ 断言级红而不是越界 abort（`obj_negative_vt_vn_indices_resolve_against_their_own_table_lengths`，`test_obj.cpp:671-744`，双向 + 正控制；"一次 abort 的变异运行不算证据"，Ruling 57，notes §2）。`bad.obj` 的 `-3` 若错用 v 长 4 会解成 1 而被接受——这条夹具就是抓那个错的。**分组只合并相邻 run**：A-B-A ⇒ 3 组不重排（`obj.cpp:320-331`，`test_obj.cpp:387-424`）；`MeshGroup` 的单位是索引数组（`obj.h:32-34`），`drawRange` 仍防御非 3 倍数丢尾 + 计数（Ruling 45，`test_draw_range.cpp:180-198`）。
 
 ## 片段 2：两次翻转互相抵消
 
@@ -282,7 +282,7 @@ int main() {
 ## 指回本仓库：生产版本多了什么
 
 - **共享词法**（`lex.h`）：BOM/CRLF/裸 CR/tab 容忍（`:55-78`），`parseFloat` 整 token 必须是有限数字、拒尾随垃圾与 inf/nan（`:32-39`）；OBJ 索引另要求非零整数（`obj.cpp:19-26`，"1.0" 不是合法索引）。两份解析器对畸形输入的容忍由"同一份代码"保证同构，不是两份恰好一样的副本。
-- **D6 全有或全无**：任何结构性错误 ⇒ false、out 清空、err 带行号与肇事 token（`obj.h:10-11`），没有"跳过这一面继续"。但**退化面**（≥3 角、位置引用重复）是丢弃 + 警告不是错误（`obj.cpp:256-269`）；越界索引是 D6 错误不是 clamp——`render_backend.cpp:133` 的 `positions[idx]` 没有边界保护，放进去就是渲染期越界读（`obj.cpp:221-223`）。
+- **D6 全有或全无**：任何结构性错误 ⇒ false、out 清空、err 带行号与肇事 token（`obj.h:10-11`），没有"跳过这一面继续"。但**退化面**（≥3 角、位置引用重复）是丢弃 + 警告不是错误（`obj.cpp:256-269`）；越界索引是 D6 错误不是 clamp——`render_backend.cpp:135` 的 `positions[idx]` 没有边界保护，放进去就是渲染期越界读（`obj.cpp:221-223`）。
 - **统计口径**（`obj.h:47-61`）：`faceCorners` 计文件输入（含被丢的退化面）；`uvOutOfRange` 按 vt 声明行计、越界值照存不 clamp（`obj.cpp:139-145`，wrap 本就为越界 uv 设计）；`negativeIndices` 按分量计；未知指令 D3 忽略 + 计数 + 警告（`obj.cpp:343-346`），`o`/`g`/`mtllib` 是已知指令、名字不切分几何（`obj.cpp:338-341`）。
 - **材质兜底**（Ruling 46，`obj.h:75-82`）：入参空 ⇒ 恰好一个 `defaultMaterial()`；`usemtl` 未知名 ⇒ 警告 + 末尾追加**一次**并复用。默认纯白 1 1 1 不是 0.8 灰——baseColor 是乘性 tint，0.8 会让没带 MTL 的模型整体暗一档，症状像"光照错了"（`mtl.h:22-24`）。
 - **MTL 的 sRGB 不对称**（D5）：Kd/Ka/Ks 在解析时解码成线性（`mtl.cpp:117-121`），贴图像素**不在加载时解码**——`makeTexture(img, /*colorDataIsSrgb=*/true)` 只设标志 + 建 mip 链，解码在采样时逐纹素（`model.cpp:197-198`）。设计文档曾把这句写反（说解码在 makeTexture 里），按那句规划会得到双重解码（notes §4(d)）——文档陈述是待验证断言。
@@ -314,7 +314,7 @@ offscreen 那条打印 `[obj] 已载入 assets/obj/twomats.obj: 24 三角形 / 3
 
 ## 你应该看到 X；如果你看到 Y，说明 Z 错了
 
-你应该看到：片段 1 `uniqueVertices=15`（去重 9 + unroll 6）、`groups=3: A[0,6) B[6,12) A[12,18)`、`negativeIndices=9`，`bad.obj` 报"第 6 行 … 越界（当前只有 2 个 vt）"且 out 清空；片段 2 非对称纹理单错 `diff=32/32 maxDelta=224`、两处都错 `diff=0/32`，对称纹理四配置全 0。仓库侧 `--only anchor` 4 用例失败 0、全套 468 失败 0、twomats 载入 24/3/1。如果你看到：
+你应该看到：片段 1 `uniqueVertices=15`（去重 9 + unroll 6）、`groups=3: A[0,6) B[6,12) A[12,18)`、`negativeIndices=9`，`bad.obj` 报"第 6 行 … 越界（当前只有 2 个 vt）"且 out 清空；片段 2 非对称纹理单错 `diff=32/32 maxDelta=224`、两处都错 `diff=0/32`，对称纹理四配置全 0。仓库侧 `--only anchor` 4 用例失败 0、全套 468（M7 后 505）失败 0、twomats 载入 24/3/1。如果你看到：
 
 - **去重后顶点数没变少 / 同位置不同 uv 被并成一个**：键退化成 vIdx 了，回片段 1 的三元组（`test_obj.cpp:69`）。
 - **缺 vn 的面共享了顶点 / 光照后整个模型朝 +Y**：unroll 分支没走，或靠了后端 `(0,1,0)` 兜底而没补真面法线。

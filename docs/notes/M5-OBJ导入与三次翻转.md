@@ -105,7 +105,7 @@ abort、拿不到"红了哪几条"，所以夹具要让错解落在表内，给�
 1. **C2**：`stb_image.h` 只许被 `src/loader/image_stb.*` 碰到，core 不得感知它
    （守卫是文本的：`grep -rn "stb_image" src/` 只命中 `image_stb.*`）。
 2. **装配需要 stb**："一个 OBJ + 它的 MTL + 它的 PNG"必须在同一处合成，而那处要解码像素。
-3. **`tests` 链 core + loader、不链 app**（`CMakeLists.txt:142`；app 的链接在 `:172`）。
+3. **`tests` 链 core + loader、不链 app**（`CMakeLists.txt:150`；app 的链接在 `:180`）。
 
 把三条画成集合：装配层要含 stb ⇒ 不能在 core；要端到端可测 ⇒ 必须被 `tests` 链接 ⇒ 不能在 app。
 **loader 是唯一交集**（设计 §6 方案 A）。于是 `loader/obj.*`、`loader/mtl.*`（纯文本→纯数据，零 IO、
@@ -149,7 +149,7 @@ grep 守卫是给机器读的，两者撞车时机器赢。代价：两个 targe
 **(c) winding 不动（D10）。** OBJ 的 `f` 顶点按从正面看逆时针排列，与我们 NDC 的 CCW 约定一致
 （top-down 屏幕上的判据是 **area2 < 0 为正面**，`pipeline.h:107-110`；"正面是 CW"是旧错词，178e9db 已更正）⇒ 解析器不改顺序、不翻转法线。
 若某导出器写成 CW，`backfaceCull` 开着的症状是"模型看起来凹进去/内表面"，
-`W` 键（`main.cpp:375`，借来做背面演示）就是诊断工具。不加自动翻转选项——猜方向是 A3 那一族的另一支。
+`W` 键（`main.cpp:448`，M5 时借来做背面演示；M7 起 W=真线框、背面演示挪 `B`）就是诊断工具。不加自动翻转选项——猜方向是 A3 那一族的另一支。
 
 **(d) `Kd`/`Ka`/`Ks` 在解析时解码 sRGB，贴图像素在采样时解码——这两件事不对称（D5）。**
 `Kd` 是文件里的一个浮点数，没有"采样时"可用，只能在解析时定身（`mtl.cpp:118` 走 `srgbToLinear(float)`，

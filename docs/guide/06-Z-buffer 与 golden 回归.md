@@ -9,27 +9,27 @@
 
 ## 深度缓冲：三个约定，一个都不能反
 
-`DepthTarget` 是非拥有 float 视图（`src/render/render_target.h:32-50`）；约定来自设计文档（`docs/superpowers/specs/2026-11-21-soft-raster-design.md:164、167`）：
+`DepthTarget` 是非拥有 float 视图（`src/render/render_target.h:33-51`）；约定来自设计文档（`docs/superpowers/specs/2026-11-21-soft-raster-design.md:164、167`）：
 
 | 约定 | 代码 | 反了的症状 |
 |---|---|---|
 | 非 reverse-Z：`ndcZ*0.5+0.5`，[−1,1]→[0,1]，**近小远大** | `src/render/viewport.cpp:15` | 所有遮挡反过来 |
-| clear 到 **1.0**（最远），float32 | `render_target.h:44` | 清成 0 ⇒ 判据变成 `depth ≤ 0`，连**首个**片段都被拒（画面近乎全空） |
-| 比较用 **`<=`** | `src/render/render_backend.cpp:95` | 共面平局换赢家（见下） |
+| clear 到 **1.0**（最远），float32 | `render_target.h:45` | 清成 0 ⇒ 判据变成 `depth ≤ 0`，连**首个**片段都被拒（画面近乎全空） |
+| 比较用 **`<=`** | `src/render/render_backend.cpp:97` | 共面平局换赢家（见下） |
 
 深度值是非线性 `z/w`（近高远密）；方向由 `depth_values_are_written_and_monotonic_with_distance` 钉住：近处中心 <
 远处边缘，都在 [0,1]（`tests/unit/test_depth.cpp:200-212`）。**"哪个面赢"是行为，"数值方向"是另一件事**，分开红。
 
 ## 为什么是 `<=`，不是 `<`
 
-生产代码（`render_backend.cpp:92-102`）：读旧值，`if (!(ip.depth <= d))` 则拒并计数。两个细节：**共面平局**——
+生产代码（`render_backend.cpp:94-104`）：读旧值，`if (!(ip.depth <= d))` 则拒并计数。两个细节：**共面平局**——
 深度相等时 `<=` 让**后画者赢**，Z-fighting 的取舍被 pin 住而不是假装不存在
 （`coplanar_triangles_last_writer_wins_because_comparison_is_less_or_equal`，`test_depth.cpp:93-129`：同几何同深度
 只换颜色，断言第二个画进去了）；`<` 则先画者赢，共面的后画细节（贴花、同深度覆盖层）永远出不来。两种选择都在
 平局上依赖绘制顺序，设计文档拍板 `<=` 且两后端必须一致（设计文档 :167）。**否定形式顺带挡 NaN**：`!(NaN <= d)` 为真
 ⇒ NaN 被拒，写成 `if (ip.depth > d) reject` 会放 NaN 进去。`depthTest` 与 `depthWrite` **互相独立**
 （`src/render/pipeline.h:120-121`）：write=false 既不遮挡也不污染深度
-（`render_backend.cpp:119`；`depth_write_false_does_not_occlude_and_does_not_pollute`，`test_depth.cpp:131-167`）。
+（`render_backend.cpp:121`；`depth_write_false_does_not_occlude_and_does_not_pollute`，`test_depth.cpp:131-167`）。
 绑在一起是容易犯的错，所以有专门测试分开失败。
 
 ### 最小片段 1：两种提交顺序 × 两种比较
@@ -137,7 +137,7 @@ coplanar   <     covered=12 written= 6 rejected= 6  probe(0,0)=FFFF0000 depth=0.
 
 `FrameStats` 分 `fragmentsCovered`（过覆盖判定）、`fragmentsWritten`（实际落色）、`fragmentsDepthRejected`（被深度拒）
 （`src/render/stats.h:22-27`）。无 FS discard 时 **covered − written = depthRejected**；有 discard 时差里还含被丢弃的
-片段（`render_backend.cpp:112` 的 `return` 在深度通过之后、深度写入之前 ⇒ discard 也不污染深度）。为什么要三个：
+片段（`render_backend.cpp:114` 的 `return` 在深度通过之后、深度写入之前 ⇒ discard 也不污染深度）。为什么要三个：
 written 少，可能没覆盖、可能被深度拒、可能被 FS 丢——**比值定位阶段**：`covered=0` 查绕向/剔除（第 03 章），
 `covered≫written` 且 `rejected≈0` 查 FS，该遮挡的场景 `rejected=0` 查开关与绘制顺序（M8 后端一致性靠它们对账，`stats.h:23`）。
 
@@ -157,7 +157,7 @@ written 少，可能没覆盖、可能被深度拒、可能被 FS 丢——**比
 
 比对只有一份循环（`tests/golden/golden.cpp:41-86`）：两份副本会让容差/报告/缺图行为只被改到一处，没被改的那份
 一直绿着（:38-40）。三条硬规则：**缺参考图 = 失败不是 SKIP**（:50-58，静默 SKIP 让"从没跑过"看起来像全绿）；
-**路径由 CMake 注入 `SR_SOURCE_DIR`**（`CMakeLists.txt:151`，CTest 的 cwd 是 build/，相对路径把"找不到"误读成
+**路径由 CMake 注入 `SR_SOURCE_DIR`**（`CMakeLists.txt:153`，CTest 的 cwd 是 build/，相对路径把"找不到"误读成
 "没提交"）；**只在 MSVC 判定**，g++ 打印可见 `[skip]`（:91-95，C1′，第 00 章）。BMP 往返：写侧**先校验、再拼帧、
 最后才开文件**（`src/loader/bmp_writer.cpp:40-55`，坏参数会截断已有截图、看起来像渲染回归），行序翻转只此一次
 （:91-101）；读回在 `tests/golden/bmp_read.h` 而非 loader（:2-4），只收 BI_RGB 24bpp（:25），行序还原一次（:31-38）。
@@ -339,7 +339,7 @@ golden 不走的路。③下锚 3 的红是舍入残差，**不可依赖**——
 - **退出码夹到 1**：`return failed > 1 ? 1 : failed`（`tests/main.cpp:62-65`）。POSIX 截断到 0–255，恰好 256 条失败
   ⇒ rc=0 像全绿。M4 终审发现、**M5.0 修复**（commit `1fdf43f`；`git log -S "failed > 1 ? 1 : failed" -- tests/main.cpp`
   命中它，`-- tests/harness.cpp` 为空——夹钳从来不在 harness 里）。
-- **测试 TU 必须显式列进 `add_executable`**（`CMakeLists.txt:86-88` 注释、:92-146 列表，`test_depth.cpp` 在 :115）：
+- **测试 TU 必须显式列进 `add_executable`**（`CMakeLists.txt:87-89` 注释、:93-149 列表，`test_depth.cpp` 在 :116）：
   做成静态库再链，自注册 TU 被整个丢掉，**零用例零报错**（第 00 章坑 3）。
 - **Release 验证一律 `--clean-first`**（M4 notes §10）：增量构建藏警告——`plane_eq.h` 那条 C4723 是全量重建才定位到
   的。配套：**构建失败绝不读测试结果**。
