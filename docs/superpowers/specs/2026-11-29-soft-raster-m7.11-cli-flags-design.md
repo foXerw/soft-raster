@@ -9,13 +9,13 @@
 
 M7 交付了 overdraw 视图、真线框、分阶段计时 HUD。但它们的**开启方式只有窗口按键**：
 `g_viewMode` / `g_wireframe` / `g_showTiming` 三个全局只在 `runWindow` 的按键处理里被改
-（`src/app/main.cpp:446-460` 一带），而 `runOffscreen` 用默认值跑 `renderFrame`。后果是：
+（`src/app/main.cpp:470-493`，W/B/T/V 四段；设计时原值 `446-460`），而 `runOffscreen` 用默认值跑 `renderFrame`。后果是：
 
-| 事实（本会话核实） | 后果 |
+| 事实（设计时核实；行号已在 2026-11-30 终审修复波按 HEAD `089a64e` 重锚） | 后果 |
 |---|---|
-| 离屏路径永远 `g_viewMode == Color`、`g_wireframe == false` | **开启的三条路径没有任何机器覆盖**，全靠 §7.2 肉眼门（产品方已点头，但那是一次人肉判断，不可重跑） |
+| 离屏路径永远 `g_viewMode == Color`、`g_wireframe == false`（指 M7.11 落地前） | **开启的三条路径没有任何机器覆盖**，全靠 §7.2 肉眼门（产品方已点头，但那是一次人肉判断，不可重跑） |
 | `--bench` 只打印 `[bench]` 表，不碰视图 | 想在 CI 里回归"OVERDRW 画面长什么样"目前**做不到**，连命令都给不出 |
-| `cmdline.cpp:274-282` 的 `--shade` 是现成的"枚举旗标 + 校验 + 报错文案"先例 | 加旗标有既有形状可抄，不必发明新机制 |
+| `cmdline.cpp:301-309` 的 `--shade` 是现成的"枚举旗标 + 校验 + 报错文案"先例（设计时原值 `274-282`） | 加旗标有既有形状可抄，不必发明新机制 |
 
 **为什么现在做**：M8 要做 tile 后端与性能工作，而 tile 后端的验收方式之一是"与 Backend A
 逐像素一致"。如果 overdraw/线框这些**读同一批缓冲**的视图不能在命令行复现，M8 的一致性测试
@@ -53,8 +53,8 @@ M7 交付了 overdraw 视图、真线框、分阶段计时 HUD。但它们的**�
 
 - **C4**：`<windows.h>` 只在 `src/app/`。`parseViewMode` 进 `view_mode.cpp`（该 TU 已被 tests 链接，M6.5 先例）。
 - **零警告地板**：MSVC `/W4 /utf-8`、GNU `-Wall -Wextra -ffp-contract=off`。
-- **新文件必须手工列进 CMakeLists**（本里程碑**不新增文件**，只改既有文件）。
-- **行数中性**：改既有注释时保持行数（`docs/guide` 对 `main.cpp` 有 34 条、`cmdline.cpp` 有若干 `file:line` 引用）。
+- **新文件必须手工列进 CMakeLists**（本里程碑**不新增文件**，只改既有文件。终审修复波 2026-11-30 放宽的唯一例外：`scripts/verify-m711-debug-flags.sh`——黑盒 CLI 关系校验、不进构建系统，理由见计划 Global Constraints 同条）。
+- **行数中性**：改既有注释时保持行数（`docs/guide` 对 `main.cpp` 有 **31 处出现 / 29 个不同的 (文件:行号) 对**，口径 `docs/guide/*.md`、`src/app/` 前缀与裸文件名两种写法都计入，命令 `grep -o 'main\.cpp:[0-9]\+' docs/guide/*.md | wc -l`（对数再 `| sort -u`）；`docs/notes/` 另有 17 处（`grep -rho 'main\.cpp:[0-9][0-9,-]*' docs/notes/ | wc -l`）。旧值"34 条"不可复现，2026-11-30 终审修复波实测改正；`cmdline.cpp` 有若干 `file:line` 引用）。
 - **用例数口径 = 测试二进制打印的执行条数**（起点 505）。
 - **肉眼门前不得生成参考图**（纪律 ④）；Release 验证一律 `--clean-first`（纪律 ③）。
 

@@ -48,6 +48,7 @@ CTest 会把它记成 Timeout —— 没有上限时，一个误导性故障能�
 ./build/Debug/soft-raster.exe --offscreen --frames 1 --width 640 --height 360 --out overdraw.bmp --view overdraw --wireframe   # M7.11：调试视图+线框可从命令行出图（离屏/窗口同一套初值，V/W 键仍可运行期再改）
 ./build/Debug/soft-raster.exe --offscreen --frames 1 --width 640 --height 360 --out shot.bmp --timing   # M7.11：计时——离屏只往 stdout 打 [timing] 行、不画进像素（带不带它离屏 BMP 逐字节相同）；窗口模式则画 HUD 第 4 行
 ./build/Debug/soft-raster.exe --help          # 完整选项表
+bash scripts/verify-m711-debug-flags.sh       # M7.11 调试旗标→全局接线的可重跑校验：只断图像间的关系（t==a、b0==a、b1==b2、o1==o2、ov0!=ov1、a 与 d/g/w 互异），不硬断绝对哈希；需已构建的 Debug exe，全 PASS 时退出码 0
 ```
 
 计时口径三行（真源在 [`src/render/stats.h`](src/render/stats.h) 第 31-38 行的注释，这里只搬运不复述）：

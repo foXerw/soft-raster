@@ -777,7 +777,7 @@ SR_TEST(cmdline_rejects_debug_flags_with_golden_entries) {   // Review Focus 1
     Args fine{{"--view", "depth", "--offscreen", "--out", "x.bmp"}};
     bool ok = false; std::string err;
     parse(fine, ok, err);
-    SR_ASSERT(ok); SR_ASSERT(err.empty()); SR_ASSERT(ok);
+    SR_ASSERT(ok); SR_ASSERT(err.empty());
 }
 
 SR_TEST(cmdline_timing_coexists_with_bench) {

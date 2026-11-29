@@ -437,20 +437,26 @@ SR_TEST(parseViewMode_is_case_insensitive) {
     SR_ASSERT_EQ(static_cast<int>(v), static_cast<int>(app::ViewMode::Overdraw));
     // 注释（view_mode.cpp 的"OverDraw"/"OVERDRAW" 都须命中）举了两个例子，断言就得钉两个——
     // 只钉混合大小写那条，"恰好处理大写但不处理小写字母"之类的变异能存活（M7.11 T1 评审卫生）。
+    // 终审加固：上一行结束时 v 已是 Overdraw，光断返回值会让"OVERDRAW 返回 true 却不写 out"
+    // 的变异存活 ⇒ 从 Color 重启并核 out 值，这条才算真钉住。
+    v = app::ViewMode::Color;
     SR_ASSERT(app::parseViewMode("OVERDRAW", v));
+    SR_ASSERT_EQ(static_cast<int>(v), static_cast<int>(app::ViewMode::Overdraw));
 }
 
 SR_TEST(parseViewMode_rejects_unknown_and_leaves_out_untouched) {
     // 与 parseShadeMode（scene.cpp:163 "非法回默认"）**必须不同形**：CLI 上静默回退
     // 意味着回归跑的是 COLOR 而记录写着 OVERDRW。out 不动是这条契约的一半。
+    // 每条失败路径各自钉"不写 out"（M7.11 T1 评审卫生）：共享末检会让"某条恰好写了 out
+    // 又被下一条失败路径盖回"的变异存活。（本注释原被拆挂在三条断言行尾，终审修复波归位。）
     const app::ViewMode before = app::ViewMode::Overdraw;
     app::ViewMode v = before;
     SR_ASSERT_FALSE(app::parseViewMode("OVERDRW", v));    // HUD 名不是输入名
     SR_ASSERT_EQ(static_cast<int>(v), static_cast<int>(before));
     SR_ASSERT_FALSE(app::parseViewMode("", v));
-    SR_ASSERT_EQ(static_cast<int>(v), static_cast<int>(before));   // 每条失败路径各自钉"不写 out"（M7.11 T1 评审卫生：
-    SR_ASSERT_FALSE(app::parseViewMode("wireframe", v));  // 那是另一个旗标，不是视图   // 共享末检会让"某条恰好写了 out
-    SR_ASSERT_EQ(static_cast<int>(v), static_cast<int>(before));   // 又被下一条失败路径盖回"的变异存活）
+    SR_ASSERT_EQ(static_cast<int>(v), static_cast<int>(before));
+    SR_ASSERT_FALSE(app::parseViewMode("wireframe", v));  // 那是另一个旗标，不是视图
+    SR_ASSERT_EQ(static_cast<int>(v), static_cast<int>(before));
     SR_ASSERT_FALSE(app::parseViewMode("tile", v));       // M8 的东西，现在不许存在
     SR_ASSERT_EQ(static_cast<int>(v), static_cast<int>(before));
 }

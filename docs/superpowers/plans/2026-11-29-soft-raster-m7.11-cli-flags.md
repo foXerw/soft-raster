@@ -20,9 +20,10 @@
 - **`parseViewMode` 与 `parseShadeMode` 必须不同形**：后者"非法值回默认"（`scene.cpp:163-168`），前者"非法值必须报错"——CLI 上静默回退意味着"回归跑的是 COLOR 而你以为在测 OVERDRW"。注释里写这条区别。
 - **两套名字不许合并**：输入名是 `color` / `depth` / `gray` / `normal` / `overdraw`（小写、全称；报错文案里连写的形式一律用竖线分隔 `color|depth|gray|normal|overdraw`，那串是**契约**、测试断言它），HUD 显示名是 `COLOR/DEPTH/GRAY/NORMAL/OVERDRW`（大写、`OVERDRW` 是 7 字符的位图字体宽度预算）。复用 `planView(...).name` 当输入接口会把显示契约变成 CLI 契约。
 - **零警告地板**：MSVC `/W4 /utf-8`、GNU `-Wall -Wextra -ffp-contract=off`。
-- **行数中性**：改既有注释时保持行数（`docs/guide` 对 `main.cpp` 有 34 条、对 `cmdline.cpp` 有若干 `file:line` 引用）。加代码不可避免地理赔不了 ⇒ 收尾任务统一重锚。
+- **行数中性**：改既有注释时保持行数（`docs/guide` 对 `main.cpp` 有 **31 处出现 / 29 个不同的 (文件:行号) 对**，口径 `docs/guide/*.md`、`src/app/` 前缀与裸文件名两种写法都计入，命令 `grep -o 'main\.cpp:[0-9]\+' docs/guide/*.md | wc -l`（对数再 `| sort -u`）；`docs/notes/` 另有 17 处：`grep -rho 'main\.cpp:[0-9][0-9,-]*' docs/notes/ | wc -l`。旧值"34 条"不可复现，2026-11-30 终审修复波实测改正，计数教训见 notes 的 M7.11 待办小节；对 `cmdline.cpp` 有若干 `file:line` 引用）。加代码不可避免地理赔不了 ⇒ 收尾任务统一重锚。
 - **用例数口径 = 测试二进制打印的执行条数**（起点 **505**）。
 - **新文件**：本计划**不新建任何文件**，所以 `CMakeLists.txt` 不该出现在 diff 里。
+  - **终审修复波放宽（主控裁定 2026-11-30）**：唯一例外是 `scripts/verify-m711-debug-flags.sh`——旗标生效性证据原只活在 gitignored 报告里，不补这条可重跑的关系校验，M8 的后端一致性工作就没有任何 debug 视图守卫；脚本走黑盒 CLI 断言、不接入 CMake/CTest，`CMakeLists.txt` 仍不进 diff。
 - **验证纪律四条**：① 每个新测试配变异验证，**abort 不算证据**；② 构建失败时绝不读测试结果（规程 A 已内置）；③ Release 一律 `--clean-first`；④ 生成 golden 前必须产品方肉眼验收（本计划不生成）。
 - **一个文件同一时刻只有一个代理在写**；代理声称交付时先确认文件真在盘上。
 
@@ -180,6 +181,9 @@ SR_TEST(cmdline_rejects_debug_flags_with_golden_entries) {   // Review Focus 1
     // 每组**直接列字面量**，别用固定长度的 const char* 数组装可变个数的 token：
     // 数组留空的那格是 nullptr，进 std::string(nullptr) 是 UB —— 初稿这么写过，
     // 症状是测试二进制**段错误**（不是断言红），差点被当成"用例挂了"。
+    //（终审修复波补一句：**逐槽显式跳过 nullptr 的**固定长度数组形状同样可接受——盘上
+    // shipped 版本正是 `const char* flags[4]` + `if (f != nullptr)` 守卫并经评审接受，
+    // 禁令针对的是"不带守卫地"把 nullptr 喂进 std::string；勿拿本注释去"修"那个正确测试。）
     const std::vector<std::vector<const char*>> cases = {
         {"--view", "overdraw", "--golden-write", "x.bmp"},
         {"--wireframe", "--golden-write-textured", "x.bmp"},
@@ -232,6 +236,8 @@ SR_TEST(cmdline_timing_coexists_with_bench) {
 - Produces: 无新接口（本任务只接线）。行为契约：`--view X` 同时影响窗口与离屏初值；`--timing` 在离屏**只**产生 stdout。
 
 **这个任务没有单元测试层**（`main.cpp` 不在 `soft_raster_tests` 的源列表里，`CMakeLists.txt:93-149`），所以证据全部来自 CLI 的 md5 关系。**不许为了"有测试"去给 main.cpp 造接缝**——那是休眠接口那一族的另一种形态。
+
+**终审修复波放宽（主控裁定 2026-11-30）**："本里程碑不新增文件"为 `scripts/verify-m711-debug-flags.sh` 让路——替代方案是把 md5 关系的证据永远留在 gitignored 报告里，让 M8 的后端一致性工作没有任何可重跑的调试视图校验；脚本是黑盒 CLI 断言，**没有**给 `main.cpp` 造任何接缝，本条反目标原样有效。
 
 - [ ] **Step 1: 落地四个全局**（离屏与窗口**同一套**，spec §4.3）
 
