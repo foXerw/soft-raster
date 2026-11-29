@@ -275,4 +275,15 @@ void reloadObjScene(SceneState& scene, const AppOptions& o, const std::filesyste
     }
 }
 
+// ---- M7.6：分阶段耗时 HUD 行（纯函数；范式同 shadeHudLine：栈上 buf + snprintf）----
+
+std::string timingHudLine(const sr::FrameStats& stats) {
+    char buf[160];
+    // 五段的口径：V/C/S/R 是 drawRange 内的四段划分，T 是 drawRange 总时间（**不含** clear/HUD/sink），
+    // 与 --bench 的表同一口径（main.cpp:334-346 的 [bench] 行）。整帧时间在 HUD 第一行的 "N MS"。
+    std::snprintf(buf, sizeof(buf), "TIMING V %.3f  C %.3f  S %.3f  R %.3f  T %.3f ms",
+                  stats.msVertex, stats.msClip, stats.msSetup, stats.msRaster, stats.msTotal);
+    return std::string(buf);
+}
+
 }  // namespace app

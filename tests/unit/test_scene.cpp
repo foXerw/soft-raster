@@ -907,3 +907,25 @@ SR_TEST(reload_gate_failed_load_does_not_reset_lights_or_shade_mode) {
     SR_ASSERT(s.shade == app::parseShadeMode(o.shade));
     SR_ASSERT_NEAR(s.baselineRig.keyIntensity, 2.0f, 1e-6f);
 }
+
+SR_TEST(timing_hud_line_prints_the_five_stage_breakdown) {
+    // 五个数都取**二进制精确**的值：%.3f 对 0.5/0.25/0.125 这类数是跨编译器逐位稳定的，
+    // 而 0.1 那种写不出来的值会让"精确等于"变成 g++ 侧假红（C1′）。
+    sr::FrameStats s;
+    s.msVertex = 1.5; s.msClip = 0.25; s.msSetup = 0.125; s.msRaster = 2.0; s.msTotal = 4.0;
+    SR_ASSERT(app::timingHudLine(s) ==
+              std::string("TIMING V 1.500  C 0.250  S 0.125  R 2.000  T 4.000 ms"));
+}
+
+SR_TEST(timing_hud_line_labels_every_field_so_a_swap_is_visible) {
+    // Ruling 67 的两值互换：把 V 与 R 换一组不同的数，输出里前两个与第四个数必须跟着换。
+    // "只证明读了、没证明读的是哪一个"是本项目反复扫出来的那一类假测试。
+    sr::FrameStats a; a.msVertex = 1.0; a.msClip = 2.0; a.msSetup = 3.0; a.msRaster = 4.0; a.msTotal = 5.0;
+    sr::FrameStats b = a; b.msVertex = 4.0; b.msRaster = 1.0;
+    const std::string sa = app::timingHudLine(a), sb = app::timingHudLine(b);
+    SR_ASSERT(sa != sb);
+    SR_ASSERT(sa.find("V 1.000") != std::string::npos && sa.find("R 4.000") != std::string::npos);
+    SR_ASSERT(sb.find("V 4.000") != std::string::npos && sb.find("R 1.000") != std::string::npos);
+    SR_ASSERT(app::timingHudLine(sr::FrameStats{}) ==
+              std::string("TIMING V 0.000  C 0.000  S 0.000  R 0.000  T 0.000 ms"));   // 空帧也是合法输入
+}
