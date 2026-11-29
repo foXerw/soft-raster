@@ -1122,6 +1122,8 @@ done
   - `tests/unit/test_draw_range.cpp:251` — 行尾说两个假设变异"当场以断言红"，实际都会 **abort**（null 门改成崩 / 恒开仍写 null 都绕开指针检查），而本仓纪律不承认 abort 是牙齿。措辞收一分。
   - `src/render/wireframe.h:52-53` — "少描轮廓"挂在"辐条 `(0,k),(0,k+1)`"上，而"n>3 才可分辨"是**全扇形边集**的性质（纯辐条在 n=3 就已缺 `(1,2)`）。理顺所指对象。
   - `src/render/wireframe.cpp:30` — 引用 `/fp:precise` 却不在 `CMakeLists.txt` 里（它是 MSVC 默认值，只出现在真实命令行）。按可 grep 的写法改成"MSVC 默认 `/fp:precise`（未在 CMakeLists 显式设置）"。
+  - `src/render/sink.h:29` — "视图状态在 `app::ViewMode`（**4 个**）"自 M7.5 起就是假话（现在是 5 个）。M7.10 改成 5 个，**行数中性**。
+  - `src/app/main.cpp:558` 一带 — 注释写"最长组合串约 96 字符"，而报告自己复核出的最坏值是 **~101**（`DRAG+PAN`）/**~108**（`PAUSED DRAG+PAN`）。承重结论（`buf[200]` 余量充足、`snprintf` 截断有定义）不变，但数字要与报告对齐，别让下个读者拿 96 当精确上界。
   - `tests/unit/test_scene.cpp:922` — 用例名"labels every field so a swap is visible"略微超卖：这条单独看对 C↔S 是盲的（变异 1 已证），只有第一条精确串钉得住。加一行注释说明分工，**防止将来有人把第一条当冗余删掉**。
 - [ ] **Step 6: ledger**（`.superpowers/sdd/` 下 M7 目录；**它在 gitignore 里，删工作区等于销毁全部 Rulings**）—— 记：三条偏离及理由（**含 2026-11-29 产品方"三处全认"的批准记录**——设计文档 §4.4/§9 的原文与计划的差异必须有裁决来源，否则下个里程碑会把它们当未落实的设计改回去）、D23 示例更正（非推翻规则）、§4.4 的两处 builder check 落点、用例数基线（**二进制打印口径 468** → 收尾实测值；grep 口径恒多 8，别混用）、离屏字节锚的前后 md5。
 
