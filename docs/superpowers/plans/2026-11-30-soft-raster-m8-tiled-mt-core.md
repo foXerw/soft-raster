@@ -130,7 +130,9 @@ SR_TEST(collect_polygon_edges_rejects_polygons_above_kMaxClippedVerts) { ... }  
 - [ ] **Step 2: 跑一次确认失败** — `./build/Debug/soft_raster_tests.exe --only collect_polygon_edges`；Expected: 偏移那条红（旧判据 `a < 0.0f` 对 `x ∈ [0,10)` 判"在内"），其余按实际记录。
 - [ ] **Step 3: 实现** — `whollyOutside(float a, float b, float lo, float hi)`（多一个下界参数），两个调用点传 `vp.x`/`vp.x + vp.width` 与 `vp.y`/`vp.y + vp.height`。注释写清"绝对坐标判据在 tile 视口带偏移后会剔错（M7 ⑥.3）"。
 - [ ] **Step 4: 跑用例通过 + 全套** — Expected: 新增 4 条 PASS，执行条数 514 → **518**；`ctest --test-dir build -C Debug --timeout 60` 全绿（线框的既有锚不许破：`strokeWireframe` 的行为在全屏视口下逐字节不变）。
-- [ ] **Step 5: 变异验证** — ① 把 `lo` 参数传成 `0.0f` ⇒ 偏移那条红；② 把防御分支 `n < 3 || n > kMaxClippedVerts` 删掉 ⇒ 两条防御用例红（**必须是断言红，不是崩溃**：夹具用栈上数组，`n = 11` 时读越界是 UB，所以夹具必须真的准备 11 个有效顶点，让"删守卫"的后果是多收边而不是读垃圾）。
+- [ ] **Step 5: 变异验证** — ① 把 `lo` 参数传成 `0.0f` ⇒ 偏移那条红；② 把防御分支 `n < 3 || n > kMaxClippedVerts` 删掉 ⇒ 两条防御用例红，**必须是确定性断言红，不是崩溃**。
+  - **R-P11（预检后改正，评审证伪了原处方）**：原稿写"夹具准备 11 个有效顶点就能让删守卫的后果是 UB"——**不成立**：`collectPolygonEdges` 里的 `ScreenVertex sv[kMaxClippedVerts]`（`wireframe.cpp:42`）定容 10，放行 `n = 11` 必然写 `sv[10]` 越界，与 `clipped` 数组准备多少元素**无关**。修法沿用本仓库 M7.0 overdraw 夹具的先例（把非法落点选在**已分配**内存里，使越界"可断言、可失败，而不是 UB 崩溃"）：**给 `sv` 留一格哨兵** `sv[kMaxClippedVerts + 1]` 并注释写明"这一格只为变异可复现而存在，守卫不许删/不许放宽"。
+  - 证据必须在**两个构建配置**下都取：Debug（现状）与 Release（`--clean-first`，纪律③）——因为 RTC 只在 Debug 生效，而"删守卫"的旧证据正是靠 RTC 报而不 abort。
 - [ ] **Step 6: 离屏锚** — `./build/Debug/soft-raster.exe --offscreen --frames 1 --width 640 --height 360 --out sr_tmp_bmp/anchor.bmp && md5sum sr_tmp_bmp/anchor.bmp` ⇒ `4d988faaa4e2541e85ed5e6a2f7ee214`。
 - [ ] **Step 7: Commit** — `fix(render)+test(M8.0): whollyOutside 判据挪进视口局部坐标——tile 视口带偏移前补四侧与防御分支用例`
 
