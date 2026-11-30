@@ -228,7 +228,8 @@ SR_TEST(cmdline_allows_dense_with_backend_and_view_flags)        // 反面对照
   - 默认帧 md5 仍是 `4d988faaa4e2541e85ed5e6a2f7ee214`（`--dense` 不给时一行代码都不该走到）。
   - `./build/Debug/soft-raster.exe --offscreen --frames 1 --width 320 --height 180 --dense 4000 --out sr_tmp_bmp/dense.bmp` 成功写图，终端打印的三角形数 ≈ 4000。
   - **肉眼验收（纪律 ④ 的同族要求）**：把 `dense.bmp` 打开看一眼——应该是一个贴着棋盘的球（不是黑屏、不是碎片、不是全白）。看不见就别往下走。
-- [ ] **Step 6: 变异验证** — ① 把提交顺序改成半径降序（外层先画）⇒ `dense_scene_covers_...` 的"最大值 == kDenseShells"红（外层先画时内层全被深度拒掉，`fragmentsShaded` 掉到 1/8）；② 把 `--dense` 的互斥校验删掉 ⇒ `cmdline_rejects_dense_with_obj` 红；③ 把 main.cpp 的分支条件写反（`denseTriangles > 0` 时仍走立方体）⇒ 步骤 5 的三角形数对不上。
+- [ ] **Step 6: 变异验证** — ① 把提交顺序改成半径降序（外层先画）⇒ **`fragmentsDepthRejected == 0` 与 `fragmentsShaded == fragmentsCovered` 两条断言红**（外层先画时内层全被深度拒掉）。
+  - **R-P16（预检后改正，实施者证伪了原处方）**：原稿写"最大值 == kDenseShells 会红"——**不成立**：overdraw 是**覆盖口径**（`render_backend.cpp:86` 在深度测试**之前**计数），与提交顺序无关，反转顺序后 max 仍是 8。真正随顺序变化的是**着色工作量**（内层先画 ⇒ 8 层都过深度测试 ⇒ `shaded == covered`；反转 ⇒ 7 层被拒 ⇒ `shaded ≈ covered/8`），而"让 8 层都着色"正是这个夹具存在的全部理由（spec §3.8 的 177 ns/片元预算算的是着色片元）。所以顺序锚挂在 depthRejected/shaded 上，**比挂在 overdraw 上更强**；`max == kDenseShells` 保留为"层数没被腰斩"的锚（由 Task 1.1 的字面量锚 + 它共同守）。② 把 `--dense` 的互斥校验删掉 ⇒ `cmdline_rejects_dense_with_obj` 红；③ 把 main.cpp 的分支条件写反（`denseTriangles > 0` 时仍走立方体）⇒ 步骤 5 的三角形数对不上。
 - [ ] **Step 7: Commit** — `feat(scene+app)+test(M8.1): renderDenseScene 与 --dense 旗标——验收夹具进得了离屏回归`
 
 ---
