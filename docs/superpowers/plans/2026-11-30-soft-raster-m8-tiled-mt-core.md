@@ -19,7 +19,7 @@
   - 默认离屏帧必须仍是 `4d988faaa4e2541e85ed5e6a2f7ee214`：
     `./build/Debug/soft-raster.exe --offscreen --frames 1 --width 640 --height 360 --out sr_tmp_bmp/anchor.bmp && md5sum sr_tmp_bmp/anchor.bmp`
   - **不新增、不重生成任何参考图**（纪律 ④／spec 反目标 A6）。
-- **用例数口径 = 测试二进制打印的执行条数**，基线 **514**（2026-11-30 实测 `./build/Debug/soft_raster_tests.exe | tail -1`）。grep 恒多 8 条，别用它。各任务 Step 里的"→ N"是**累计快照**（判据永远是命令本身），预检改正后的链：`0.1 → 514`、`0.2 → 518`、`0.3 → 519`、`1.1 → 523`、`1.2 → 529`、`2.1 → 535`、`3.1 → 541`、`4.1 → 544`、`4.2 → 550`、`4.3 → 551`、`4.4 → 551`、`5.1 → 555`（R-P1：原稿 0.3 与 1.1 的起点互相矛盾，已按任务顺序重算）。
+- **用例数口径 = 测试二进制打印的执行条数**，基线 **514**（2026-11-30 实测 `./build/Debug/soft_raster_tests.exe | tail -1`）。grep 恒多 8 条，别用它。各任务 Step 里的"→ N"是**写计划时的快照**，多处已与实测不符（4.1 的实施者按实测报 `547 → 550`，与计划快照不一致）。**自 4.1 起，计划里所有"→ N"一律作废**：每个任务只认两个数——**开始前的二进制打印基线**与**结束后的二进制打印终值**，两者都写进报告与 ledger。当前基线（控制器在 `e3e430d` 实测）：MSVC Debug `550/0`、Release `549/0`、g++ `550/0`；离屏 md5 `4d988faaa4e2541e85ed5e6a2f7ee214`。
 - **C4**：`<windows.h>` 只许出现在 `src/app/`。本计划新建的 `dense_scene`、`thread_pool`、`tile_bin`、`backend_b` 全进 `soft_raster_core`，因此必须不含 Win32（否则 tests 链接不上）。
 - **C5**：虚调用每个 draw call 一次；逐像素内层不许间接派发（`forEachCoveredPixelIn` 必须是模板 + `inline`）。
 - **零警告地板**：MSVC `/W4 /utf-8`；GNU `-Wall -Wextra -ffp-contract=off`。新文件必须手工列进 `CMakeLists.txt`（core 与 tests 都不用 GLOB；漏列 tests 的症状是**该 TU 静默贡献 0 条用例**，不报错）。
