@@ -788,3 +788,110 @@ SR_TEST(cmdline_timing_coexists_with_bench) {
     SR_ASSERT(ok); SR_ASSERT(err.empty());
     SR_ASSERT(o.timing); SR_ASSERT_EQ(o.bench, 10);
 }
+
+// ---- M8.1：--dense 密集夹具旗标（spec §3.8 的 CLI 面）----
+
+SR_TEST(cmdline_parses_dense_and_rejects_negative) {
+    // 默认 0 = "没给"（关）：fps 门只在显式 --dense 时才走夹具。
+    {
+        Args a{{}};
+        bool ok = false; std::string err;
+        const auto o = parse(a, ok, err);
+        SR_ASSERT(ok); SR_ASSERT(err.empty());
+        SR_ASSERT_EQ(o.denseTriangles, 0);
+    }
+    // 正预算原样存。**不**隐含 --offscreen（与 --bench 不同）：--dense 的窗口模式同样
+    // 有意义（肉眼验收与 fps 目测都在窗口里发生），离屏与否由用户自己说。
+    {
+        Args a{{"--dense", "8000"}};
+        bool ok = false; std::string err;
+        const auto o = parse(a, ok, err);
+        SR_ASSERT(ok); SR_ASSERT(err.empty());
+        SR_ASSERT_EQ(o.denseTriangles, 8000);
+        SR_ASSERT_FALSE(o.offscreen);
+    }
+    // 负数：夹具预算没有"负三角形"这种语义，报错而不是静默当 0。
+    {
+        Args a{{"--dense", "-1"}};
+        bool ok = false; std::string err;
+        parse(a, ok, err);
+        SR_ASSERT_FALSE(ok);
+        SR_ASSERT(err.find("--dense") != std::string::npos);
+    }
+    // 非数字与缺值同样点名 --dense（房风同 --threads）。
+    {
+        Args a{{"--dense", "many"}};
+        bool ok = false; std::string err;
+        parse(a, ok, err);
+        SR_ASSERT_FALSE(ok);
+        SR_ASSERT(err.find("--dense") != std::string::npos);
+    }
+    {
+        Args a{{"--dense"}};
+        bool ok = false; std::string err;
+        parse(a, ok, err);
+        SR_ASSERT_FALSE(ok);
+        SR_ASSERT(err.find("--dense") != std::string::npos);
+    }
+}
+
+SR_TEST(cmdline_rejects_dense_with_obj) {
+    // 两个模型来源不能同时生效：main 的场景分支只能走一个，静默忽略另一个比报错危险
+    //（spec §3.8 CLI 段）。报错必须点名**是哪两个旗标**（M7.11 的先例），两个顺序都要拒。
+    bool ok = false;
+    std::string err;
+    Args a{{"--obj", "m.obj", "--dense", "8000"}};
+    parse(a, ok, err);
+    SR_ASSERT_FALSE(ok);
+    SR_ASSERT(err.find("--dense") != std::string::npos);
+    SR_ASSERT(err.find("--obj") != std::string::npos);
+    Args b{{"--dense", "8000", "--obj", "m.obj"}};
+    parse(b, ok, err);
+    SR_ASSERT_FALSE(ok);
+    SR_ASSERT(err.find("--dense") != std::string::npos);
+    SR_ASSERT(err.find("--obj") != std::string::npos);
+}
+
+SR_TEST(cmdline_rejects_dense_with_golden_entries) {
+    // golden/资产入口各有自己的场景函数（renderGoldenScene* / 不渲染），根本不读
+    // denseTriangles ⇒ 同时给会让 --dense 被静默忽略（Ruling 38 同因）。
+    bool ok = false;
+    std::string err;
+    Args a{{"--dense", "4000", "--golden-write", "g.bmp"}};
+    parse(a, ok, err);
+    SR_ASSERT_FALSE(ok);
+    SR_ASSERT(err.find("--dense") != std::string::npos);
+    SR_ASSERT(err.find("golden") != std::string::npos);
+    Args b{{"--golden-write-lit", "g.bmp", "--dense", "4000"}};
+    parse(b, ok, err);
+    SR_ASSERT_FALSE(ok);
+    SR_ASSERT(err.find("--dense") != std::string::npos);
+    Args c{{"--emit-checker-tga", "c.tga", "--dense", "4000"}};
+    parse(c, ok, err);
+    SR_ASSERT_FALSE(ok);
+    SR_ASSERT(err.find("--dense") != std::string::npos);
+    SR_ASSERT(err.find("emit-checker-tga") != std::string::npos);
+}
+
+SR_TEST(cmdline_allows_dense_with_backend_and_view_flags) {
+    // 反面对照（没有这条，上一段的拒绝可能只是"什么都报错"）：--dense 的全部用途就是
+    // 与 --backend/--threads/--view/--wireframe/--timing 组合（spec §3.8 CLI 段），
+    // 这些组合必须**原样通过**且字段各自生效。
+    Args a{{"--dense", "4000", "--backend", "b", "--threads", "4",
+            "--view", "overdraw", "--wireframe", "--timing",
+            "--offscreen", "--out", "d.bmp"}};
+    bool ok = false;
+    std::string err;
+    const auto o = parse(a, ok, err);
+    SR_ASSERT(ok);
+    SR_ASSERT(err.empty());
+    SR_ASSERT_EQ(o.denseTriangles, 4000);
+    SR_ASSERT(o.backend == "b");
+    SR_ASSERT_EQ(o.threads, 4);
+    SR_ASSERT(o.viewGiven);
+    SR_ASSERT_EQ(static_cast<int>(o.view), static_cast<int>(app::ViewMode::Overdraw));
+    SR_ASSERT(o.wireframe);
+    SR_ASSERT(o.timing);
+    SR_ASSERT(o.offscreen);
+    SR_ASSERT(o.out == "d.bmp");
+}

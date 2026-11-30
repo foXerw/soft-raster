@@ -2,7 +2,16 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
+#include "math/mat.h"
+#include "math/transform.h"
+#include "render/builtin_shaders.h"
+#include "render/color.h"
+#include "render/lights.h"
+#include "scene/camera.h"
+#include "scene/fit.h"
+#include "scene/golden_scene.h"
 #include "scene/mesh.h"
 
 namespace sr {
@@ -37,6 +46,58 @@ int makeDenseShells(int triangleBudget, std::vector<Mesh>& out) {
         total += out.back().triangleCount();  // 提交口径，见头文件承诺 (2)
     }
     return total;
+}
+
+void renderDenseScene(int triangleBudget, RenderTarget& target, FrameStats* stats,
+                      RenderBackend& backend) {
+    // 与 renderGoldenScene* 同一形状：深度清零 + 背景 → 建 PipelineState → 提交。
+    // 每层一次 draw call、半径升序提交的理由见头文件（DC=8 与顺序锚）。
+    target.depth.clear();
+    goldenBackground(target.color);
+
+    std::vector<Mesh> shells;
+    makeDenseShells(triangleBudget, shells);
+    if (shells.empty()) return;  // 预算 ≤0 ⇒ 只清背景，不发明场景（makeDenseShells 契约 (3)）
+
+    PipelineState st;
+    st.target = &target;
+    st.stats = stats;
+    st.vertexShader = sr::transformVS;
+    st.fragmentShader = sr::blinnPhongPerPixelFS;
+    st.depthTest = true;
+    st.depthWrite = true;
+    st.cull.backfaceCull = true;
+
+    // 相机：对最外层壳的包围盒做 fit，姿态 = goldenView 约定（eye 在 +Z）。
+    // 为什么用 fit 而不是抄 golden 的 kGoldenCamZ=5.0：夹具的屏幕覆盖率是 fps 分母的
+    // 前提（spec §3.8 的 44% 预估按 fit 算），fit 让"贴着棋盘的球"对任意 target 尺寸
+    // 都成立；写死距离会让 160×120 的小 target 上球只占一角，overdraw 断言直接失真。
+    // aspect 取 target 的真实宽高比（golden 用 320×180 常量，这里 target 由调用方定）。
+    OrbitCamera base;
+    base.yaw = 0.0f;
+    base.pitch = 0.0f;   // eye = target + (0,0,distance) ⇒ 精确落在 +Z（goldenView 的约定）
+    const float aspect = static_cast<float>(target.color.width) / static_cast<float>(target.color.height);
+    const FittedCamera fit = fitCamera(shells.back().bounds, kDefaultFovYRadians, aspect, base);
+
+    st.vu.model = Mat4::identity();
+    st.vu.view = fit.camera.view();
+    st.vu.proj = makePerspective(kDefaultFovYRadians, aspect, fit.nearPlane, fit.farPlane);
+    // 纯旋转/单位 model ⇒ normalMatrix = 自身；奇异兜底走 P91 单一实现。
+    setNormalMatrix(st.vu, st.vu.model, "dense ");
+
+    // lit 状态全部复用 golden 单例（spec §3.8：材质/光照/采样沿用 golden 的那一套）。
+    const LightRig& rig = goldenLitRig();
+    st.vu.lights = &rig;
+    st.fu.lights = &rig;
+    st.vu.mat = &litDefaultMaterialShade();
+    st.fu.mat = &litDefaultMaterialShade();
+    st.fu.texture = &goldenCheckerTexture();
+    st.fu.sampler = goldenSampler();
+    st.fu.baseColor = LinearColor{1.0f, 1.0f, 1.0f};
+
+    for (const Mesh& shell : shells) {
+        backend.draw(shell, st);  // 每层独立 draw call（DC=8，见头文件）
+    }
 }
 
 }  // namespace sr

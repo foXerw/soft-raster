@@ -21,6 +21,12 @@ struct AppOptions {
     int height = 720;
     int frames = 1;       // 离屏模式渲染多少帧
     int threads = 0;      // 0 = 用满逻辑核，由 Backend B 解释
+    // M8.1：`--dense` 密集夹具的**总**三角形预算（spec §3.8）。0 = 关（默认）：
+    // 不给这个旗标时，renderDenseScene 一行代码都不该走到——离屏回归帧的 md5 锚靠它。
+    // 与 --obj 互斥（两个模型来源）、与 golden/资产入口互斥（它们有自己的场景函数，
+    // 理由同 Ruling 38）；与 --backend/--threads/--view/--wireframe/--timing 可组合
+    //（那正是它的用途）。校验在 parseCmdline 循环之后成文，两条都点名冲突旗标。
+    int denseTriangles = 0;
     int bench = 0;        // >0 = 跑 N 帧并打印分阶段耗时（隐含 offscreen）
     int autoClose = 0;    // >0 = 窗口模式渲染这么多帧后自动关闭（冒烟测试用，见 M0 notes）
     bool offscreen = false;

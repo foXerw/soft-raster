@@ -2,6 +2,7 @@
 
 #include <vector>
 
+#include "render/render_backend.h"  // RenderBackend / RenderTarget / FrameStats（pipeline.h 传递）
 #include "scene/mesh.h"
 
 namespace sr {
@@ -42,5 +43,27 @@ inline constexpr float kDenseShellRadiusStep = 0.02f;  // r_i = 1.0·(1 − step
 //     遮挡。**后续"OVERDRW 色阶整片落 8 档"类断言字面不可达，必须按占比容差写。**
 //  3) **out 先清空**。重复调用 = 重新生成，不是追加。
 int makeDenseShells(int triangleBudget, std::vector<Mesh>& out);
+
+// 用 kDenseShells 层密集壳渲染一帧（spec §3.8 的验收场景；与 renderGoldenScene* 同一
+// 形状的**生产函数**：测试与 CLI 调的是这一个函数，参考画面不是第二份实现——Ruling 39 先例）。
+// 状态：transformVS + blinnPhongPerPixelFS + goldenCheckerTexture()/goldenSampler()（三线性+mip）
+// + goldenLitRig() + litDefaultMaterialShade()，背景 goldenBackground。相机：对**最外层**壳的
+// 包围盒做 fitCamera（与 --obj 路径同源，P24 同一个 fov 常量），姿态取 goldenView 的约定
+// （yaw=pitch=0 ⇒ eye 精确落在 +Z 轴上）。**不读任何 app 全局**（core 层，C4）：视图/sink/
+// HUD/线框缓冲都由调用方在 target 上接好，本函数只管往 target 里画。
+//
+// 为什么**每层是一个独立 draw call**（DC=8）而不是合并成一个大 mesh：M8 Backend B 的
+// 并行边界是"每 draw call 一次分箱 + 一次屏障"（D3）。合成一个 mesh 就只测到 1 次屏障，
+// "屏障会不会把加速吃光"这件事根本没发生；8 次 draw call 让屏障成本是被**测出来**的，
+// --bench 的 DC 列也如实显示 8（spec §3.8）。
+//
+// 为什么**提交顺序 = 半径升序**（makeDenseShells 的 out[0] 最内层先画）：深度测试是
+// `<=`，内层先画 ⇒ 每个外层片元都比缓冲里的更近 ⇒ 8 层**全部通过深度并被着色**
+// （fragmentsShaded ≈ 8× 轮廓面积，shading-dominated——这正是 §10.1 门要压的对象）。
+// 反过来外层先画，7 层内壳全被深度拒掉，夹具静默退化成"覆盖 8×、着色 1×"，
+// 而 overdraw 缓冲（覆盖口径）**看不见这个退化**——顺序锚必须挂在深度拒绝/着色数上
+// （dense_scene_covers_the_silhouette_about_shell_count_times 钉住）。
+void renderDenseScene(int triangleBudget, RenderTarget& target, FrameStats* stats,
+                      RenderBackend& backend);
 
 }  // namespace sr

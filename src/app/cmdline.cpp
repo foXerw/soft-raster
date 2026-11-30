@@ -216,6 +216,15 @@ bool parseCmdline(int argc, char** argv, AppOptions& out, std::string& err) {
             out.threads = v;
             continue;
         }
+        // M8.1：--dense 总三角形预算。负数在边界就拒（"负三角形"没有语义，且 makeDenseShells
+        // 的 ≤0 分支会静默产空，报错比让它悄悄退化成"没场景"清楚）。0 合法 = 关。
+        if (a == "--dense") {
+            int v = 0;
+            if (!p.nextInt("--dense", v)) return false;
+            if (v < 0) return p.fail("--dense 不能为负，收到 " + std::to_string(v));
+            out.denseTriangles = v;
+            continue;
+        }
         if (a == "--bench") {
             int v = 0;
             if (!p.nextInt("--bench", v)) return false;
@@ -353,6 +362,26 @@ bool parseCmdline(int argc, char** argv, AppOptions& out, std::string& err) {
                       "（要调视图就别写 --golden-write*/--emit-checker-tga；要刷基准图就别带调试旗标）");
     }
 
+    // M8.1：--dense 与 --obj 互斥（两个模型来源）。main 的场景选择分支是
+    // "denseTriangles>0 → 密集夹具，否则 → OBJ/立方体"，同时给只能有一个赢 —— 静默
+    // 忽略另一个比报错危险（用户以为两个都在画）。文案点名是哪两个旗标（M7.11 先例）。
+    if (out.denseTriangles > 0 && !out.obj.empty()) {
+        return p.fail("--dense 与 --obj 不能同时给："
+                      "--dense 画程序生成的同心壳夹具、--obj 画外部模型，"
+                      "两个模型来源不能同时生效（要夹具就别带 --obj；要模型就别带 --dense）");
+    }
+
+    // M8.1：--dense 与 golden/资产入口互斥。golden 路径走 renderGoldenScene*（各有自己的
+    // 场景函数），根本不读 denseTriangles，同时给会让 --dense 被静默忽略（Ruling 38 同因，
+    // 症状同样是"重新生成基准图之后一切正常"）。放在 debugFlag 之后，让"两个 --dense 冲突"
+    // 里 golden/obj 的报错先于视图冲突（--dense 常与 --view overdraw 同给，那是合法的，
+    // 见上面的 debugFlag 只管 golden 不管 dense）。
+    if (out.denseTriangles > 0 && (goldenEntries > 0 || !out.emitCheckerTga.empty())) {
+        return p.fail("--dense 与 --golden-write*/--emit-checker-tga 不能同时给："
+                      "golden 路径走 renderGoldenScene*，不读 --dense 夹具 ⇒ 会被静默忽略"
+                      "（要跑密集夹具就别带 golden/资产入口；要刷基准图夹具就无效）");
+    }
+
     // 离屏模式没给 --out 时给一个默认名：这样 `--bench 60` 这类纯测量的调用
     // 不会因为没有输出文件而报错，也不会有人误以为"没写 --out 就会弹窗"。
     if (out.offscreen && out.out.empty()) out.out = "out.bmp";
@@ -371,6 +400,10 @@ std::string usageString() {
            "  --bench <N>        离屏跑 N 帧并打印分阶段耗时（隐含 --offscreen）\n"
            "  --backend <a|b>    a=标量逐像素，b=tile+多线程（M8 起生效）\n"
            "  --threads <N>      Backend B 的线程数，0=用满逻辑核\n"
+           "  --dense <N>        M8 验收夹具：N 个三角形的同心壳（0=关，默认）。与 --obj 与\n"
+           "                     golden/资产入口互斥；与 --backend/--threads/--view/--wireframe/"
+           "--timing\n"
+           "                     可组合（fps 对照与 OVERDRW 视图就是它的用途，spec §3.8）\n"
            "  --gradient         背景用全屏渐变（默认纯色；渐变每帧要吃 width*height 次编码）"
            "\n"
            "  --no-fit           载入模型后不自动调整相机\n"

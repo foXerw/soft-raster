@@ -3,10 +3,13 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 #include "harness.h"
 #include "math/vec.h"
+#include "render/render_backend.h"
+#include "render/stats.h"
 #include "scene/mesh.h"
 #include "test_util.h"
 
@@ -124,10 +127,17 @@ SR_TEST(dense_shells_zero_or_negative_budget_yields_empty_not_a_crash) {
     SR_ASSERT(out.empty());
 }
 
-// 数值字面量锚（修复轮 1，评审 I-1）。其余用例引用常量、或复写常量参与的表达式，
-// 所以它们约束的是"相对结构"：常量本身变了，断言会跟着一起挪，值就脱锚了。
-// 评审给的算术证明：kDenseShells 8→4 时 per=2000⇒slices=45/stacks=23，总 7920
-// 仍落进用例 2 的 [7600,8400] 带，四条全绿——overdraw 锚的层数被腰斩而无人报警。
+// 数值字面量锚（修复轮 1，评审 I-1；修复轮 2 改正本注释的算术证明）。其余用例引用
+// 常量、或复写常量参与的表达式，所以它们约束的是"相对结构"：常量本身变了，断言会跟着
+// 一起挪，值就脱锚了。真正**隐形**的两个变异（Task 1.2 变异取证，非纸面推演）：
+//  * kDenseShellRadiusStep 0.02→0.01：用例 1 的 shellRadius 复写了同一个常量 ⇒ 相对
+//    结构不变，同心/升序/±5% 预算/法线属性四条全绿，只有本锚的字面量 rInner=0.86 与
+//    step=0.02 红（实测 2 处断言红）。
+//  * kDenseShells 8→16：per=500⇒slices=22（偶数 ⇒ 同心副锚仍绿）、总 7744 仍落
+//    [7600,8400]，四条全绿，只有本锚的字面量红（实测 3 处：常量 8、size 8、rInner 0.86）。
+// 旧证明曾写"kDenseShells 8→4 四条全绿"——**错**：8→4 时 per=2000⇒slices=45 恰为奇数，
+// 用例 1 的同心副锚（boundCenter，容差 1e-5）会红出 center.x≈1.1e-3（实测 4 处）。那是
+// 网格奇偶的巧合，不是锚的功劳；锚的正当性由上面两个**真隐形**变异承载（假注释比无注释危险）。
 // 本用例因此只写**字面量**：层数、步长、最内/最外层的实际几何半径。
 // kDenseShells 在 plan 里是可调旋钮（A 过门时提 12/16，"改夹具不改门"），本锚不是
 // 拦着调参，而是让调参必须响：**动旋钮 = 同时、有意识地改三处**——
@@ -150,4 +160,103 @@ SR_TEST(dense_shells_spec_identity_values_are_anchored) {
         SR_ASSERT_NEAR(rInner, 0.86f, 1e-4f);
         SR_ASSERT_NEAR(rOuter, 1.00f, 1e-4f);
     }
+}
+
+// ---- Task 1.2：renderDenseScene —— 夹具第一次被真的渲染，overdraw 对着量 ----------------
+
+// 夹具自己的锚（Review Focus 5）：这个场景的存在意义是"每像素 ≈ kDenseShells 层着色"，
+// 如果渲染出来的 overdraw 只有 1（或任何与层数无关的量），M8 的 A/B fps 表就是空转。
+// 三条事实决定了断言的形状（见 dense_scene.h 承诺(2) 与 spec R-P14/R-P15）：
+//  * **overdraw 是覆盖口径**（render_backend.cpp:86 "覆盖即计，含随后被深度拒掉的"），
+//    与提交顺序无关 ⇒ 抓"外层先画"的变异靠的是下面的**深度/着色**断言，不是 max 断言。
+//  * 极冠有孔（makeUVSphere 扇形对角线缺陷）⇒ "所有覆盖像素都落 8 档"字面不可达，
+//    均匀性必须按**占比**写，容差从预算几何推（下面详述）。
+//  * 提交数 ≠ 光栅数（两极退化被 Setup 判 Degenerate 拒掉）⇒ 不许假设"每个提交的
+//    三角形都产像素"。
+SR_TEST(dense_scene_covers_the_silhouette_about_shell_count_times) {
+    constexpr int kW = 160, kH = 120;
+    constexpr int kBudget = 1600;   // 小预算快跑；实测提交数 1568（−2.0%，锯齿见 R-P15，
+                                    // 断言一律引用同预算的 makeDenseShells 返回值，不写字面预算）
+    Canvas canvas(kW, kH);
+    std::vector<uint8_t> od(static_cast<size_t>(kW) * kH, 0);
+    canvas.rt.overdraw = sr::OverdrawTarget{od.data(), kW, kH};
+    sr::BackendA backend;
+    sr::FrameStats stats;
+    sr::renderDenseScene(kBudget, canvas.rt, &stats, backend);
+
+    // 提交口径锚：renderDenseScene 与 makeDenseShells 是同一套几何（同一个生产函数），
+    // 提交三角形数必须等于夹具返回值；DC = 层数（spec §3.8：每层独立 draw call）。
+    std::vector<sr::Mesh> shells;
+    const int submitted = sr::makeDenseShells(kBudget, shells);
+    SR_ASSERT_EQ(stats.trianglesSubmitted, submitted);
+    SR_ASSERT_EQ(stats.drawCalls, sr::kDenseShells);
+    // 提交 ≠ 光栅（事实 2）：两极退化 + 背面剔除都发生在 Setup，两者必须都非零地把
+    // 光栅数压到提交数以下。写成 == 的那类断言（"每个提交三角形都产像素"）在这条
+    // 夹具上永远是假的——那才是"实现正确但永远不可能红"的反面教材。
+    SR_ASSERT(stats.trianglesDegenerate > 0);
+    SR_ASSERT(stats.trianglesRasterized < stats.trianglesSubmitted);
+
+    // overdraw 缓冲的三个独立统计。
+    long long sum = 0;
+    int covered = 0;      // overdraw > 0 的像素数
+    int atShells = 0;     // overdraw == kDenseShells 的像素数
+    int mx = 0;
+    for (int y = 0; y < kH; ++y) {
+        for (int x = 0; x < kW; ++x) {
+            const int v = od[static_cast<size_t>(y) * kW + x];
+            sum += v;
+            if (v > 0) ++covered;
+            if (v == sr::kDenseShells) ++atShells;
+            if (v > mx) mx = v;
+        }
+    }
+
+    SR_ASSERT(stats.fragmentsShaded > 0);
+    // 非孔区严格 8 档：抓"层数腰斩/几何塌了"这类整体失效（孔只影响占比，不影响 max）。
+    SR_ASSERT_EQ(mx, sr::kDenseShells);
+    // 两个独立计数互相印证：光栅每计一次 covered 就 overdraw.add 一次，
+    // 全帧缓冲 ⇒ 总和必须严格相等。uint8 饱和在 255 档，本夹具上限 8 碰不到。
+    SR_ASSERT_EQ(stats.fragmentsCovered, sum);
+
+    // **顺序锚**（变异①的真捕手）：内层先画 ⇒ 每个外层片元都比深度缓冲里的内层更近
+    // ⇒ 零深度拒绝、covered 全部走到 shading。把提交顺序反转（外层先画）后 7 层全被
+    // 深度拒掉，这两条当场红（fragmentsShaded 掉到 ≈1/8）。注意 brief 原话"反转后
+    // max==kDenseShells 红"在"覆盖即计"语义下不成立——反转动的是深度拒绝，不是覆盖，
+    // 所以顺序证据必须挂在这里（实测见 Task 1.2 报告）。
+    SR_ASSERT_EQ(stats.fragmentsDepthRejected, 0);
+    SR_ASSERT_EQ(stats.fragmentsShaded, stats.fragmentsCovered);
+
+    // 占比锚（事实 1）：冠孔与壳间环带都在，"整片 8 档"字面不可达（R-P14），但**多数**
+    // 覆盖像素必须落 8 档。下界不是拍的：overdraw==8 的像素 ⊇ {最内层盘 ∩ |y| ≤ 0.86·r_min·R}
+    //（该区域内 8 层都覆盖、且都在每层可见冠孔的下缘之外——冠孔下缘在 0.86·r_i·R ≥ 0.86²·R，
+    //  r_min = 1 − 0.02·7 = 0.86，冠角 π/stacks = 22.5°，cos22.5° ≈ 0.924）。面积比
+    //  ≥ (0.86²π − 2·弓形) / π ≈ 0.69。实测 **71.9%**（2180/3032，160×120/budget1600，
+    //  MSVC Debug）；66% 是给像素化与两侧 libm 差异留了 ~6pp 余量的下界。
+    SR_ASSERT(covered > 0);
+    SR_ASSERT(static_cast<long long>(atShells) * 100 >= 66 * covered);
+    // 非均匀性也在场（冠孔与环带的存在证明）：全落 8 档意味着"孔不存在"的旧假陈述复活，
+    // 这条把它钉成可见；同时它给上一行的占比断言兜底（covered==atShells 时占比退化成 1）。
+    SR_ASSERT(atShells < covered);
+}
+
+SR_TEST(dense_scene_is_deterministic_across_two_runs) {
+    // fps 表的资格前提：同一个预算渲两遍必须逐字节相同（颜色 + 深度 + 计数）。
+    // 夹具里没有任何时间/随机项；这条断言的是**实现**没有偷偷引入（逐帧重建几何的
+    // 分配顺序、单例初始化次序都会在红线上漂）。
+    constexpr int kW = 160, kH = 120;
+    Canvas canvas(kW, kH);
+    sr::BackendA backend;
+    sr::FrameStats s1;
+    sr::renderDenseScene(1600, canvas.rt, &s1, backend);
+    const std::vector<uint8_t> colorSnap = canvas.colorMem;
+    const std::vector<float> depthSnap = canvas.depthMem;
+    sr::FrameStats s2;
+    sr::renderDenseScene(1600, canvas.rt, &s2, backend);
+    // SR_ASSERT_EQ 只吃整型 ⇒ memcmp 用 SR_ASSERT 包（brief 明说）。
+    SR_ASSERT(std::memcmp(colorSnap.data(), canvas.colorMem.data(), colorSnap.size()) == 0);
+    SR_ASSERT(std::memcmp(depthSnap.data(), canvas.depthMem.data(), depthSnap.size()) == 0);
+    SR_ASSERT_EQ(s2.trianglesSubmitted, s1.trianglesSubmitted);
+    SR_ASSERT_EQ(s2.drawCalls, s1.drawCalls);
+    SR_ASSERT_EQ(s2.fragmentsCovered, s1.fragmentsCovered);
+    SR_ASSERT_EQ(s2.fragmentsShaded, s1.fragmentsShaded);
 }

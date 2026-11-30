@@ -41,6 +41,7 @@
 #include "render/patterns.h"
 #include "scene/golden_scene.h"
 #include "scene/camera.h"
+#include "scene/dense_scene.h"   // M8.1：renderDenseScene（--dense 验收夹具）
 #include "scene/fit.h"   // kDefaultFovYRadians（P24：投影与 fit 同一个角）
 #include "scene/mesh.h"
 #include "render/raster_scalar.h"
@@ -184,7 +185,15 @@ void renderFrame(sr::RenderTarget& target, float phase, const std::string& statu
     g_wireBuf.clear();
     target.wireframe = g_wireframe ? &g_wireBuf : nullptr;
 
-    if (scene.model == nullptr) {
+    if (opts.denseTriangles > 0) {
+        // M8.1：--dense 验收夹具。renderDenseScene 是 core 的生产函数，与测试共用同一实现
+        //（Ruling 39 先例）：它自清深度、自铺 golden 背景、按半径升序提交 8 层独立 draw call。
+        // 上面的 scene/plan 是为立方体/OBJ 路径准备的，夹具不读它们；而 overdraw/线框缓冲已由
+        // renderFrame 按 --view 接进 target（第 175-185 行），所以 `--dense --view overdraw` 的
+        // 计数与线框会照常作用在夹具帧上——这正是夹具的用途。既有 `scene.model == nullptr` 分支
+        // 一字未动（brief 的硬约束：无 --dense 时一行代码都不该走到这里）。
+        sr::renderDenseScene(opts.denseTriangles, target, &stats, backend);
+    } else if (scene.model == nullptr) {
         // 老路径（M2–M4）：立方体 + 程序棋盘。这一分支的像素必须逐字节不变 ——
         // 无 --obj 的离屏图与 M4 golden 是它的回归证据。立方体本体在 scene.cpp
         // （fallbackCube 单例）：renderFrame 只负责画，不持有场景内容。
@@ -361,8 +370,9 @@ int runOffscreen(const app::AppOptions& o) {
                                    std::to_string(o.frames) + "  " + std::to_string(o.width) + "X" +
                                    std::to_string(o.height);
         // M7.11：--timing 也要采样 stats——离屏不画第 4 行（W1），但 stdout 那行要用。
+        // M8.1：--dense 同样要采样（[dense] 行要报提交三角形数——Step 5 的"打印数 ≈ 预算"锚）。
         renderFrame(target, static_cast<float>(i) / static_cast<float>(o.frames), status, scene, o,
-                    (o.bench > 0 || o.timing) ? &benchStats : nullptr);
+                    (o.bench > 0 || o.timing || o.denseTriangles > 0) ? &benchStats : nullptr);
         frameMs.push_back(frameTimer.elapsedMs());
     }
     const double ms = total.elapsedMs();
@@ -382,6 +392,16 @@ int runOffscreen(const app::AppOptions& o) {
     std::printf("[offscreen] %dx%d, %d 帧, 平均 %.3f ms/帧 (最快 %.3f / 最慢 %.3f), 总 %.1f ms\n",
                 o.width, o.height, o.frames, sum / static_cast<double>(frameMs.size()), best, worst,
                 ms);
+    if (o.denseTriangles > 0) {
+        // M8.1：打印**实测**提交三角形数——它必须 ≈ 名义预算（Step 5 的验收），但偏差是预算
+        // 的锯齿函数（lround 半 tie，spec R-P15：1600→1568 −2.0%、4000→3872 −3.2%、
+        // 1680→1792 +6.67%），所以报"实测数"而不是"≈ 预算"的口径。fps 表的分母就是这个数。
+        const double n = static_cast<double>(o.frames);
+        std::printf("[dense] 预算 %d → 提交三角形/帧 %.0f  着色片元/帧 %.0f  DC/帧 %.0f\n",
+                    o.denseTriangles, static_cast<double>(benchStats.trianglesSubmitted) / n,
+                    static_cast<double>(benchStats.fragmentsShaded) / n,
+                    static_cast<double>(benchStats.drawCalls) / n);
+    }
     if (o.timing) {
         // M7.11（W1）：离屏的计时信息只进 stdout、不进像素（renderFrame 第 4 行的
         // `!opts.offscreen` 是同一裁定的另一半）。数字沿用 timingHudLine 的口径，帧数 >1
