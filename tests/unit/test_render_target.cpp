@@ -138,12 +138,16 @@ SR_TEST(overdraw_target_addresses_by_stride_not_width) {
     // 用 width 当跨度时 y>0 会落到上一行的第 4 列，而单测里 width==stride 看不出）。
     // 父缓冲给到 4 行（视图只声明 3 行）：第 4 行 mem[18..23] 在数组内，
     // 是"y 越界的 add 去掉了守卫会写到哪"的断言落点（见下方 fix round 1）。
-    std::vector<uint8_t> mem(6 * 4, 0);
+    // stride 的字面量只许出现在 kStride 一处：夹具尺寸、od.stride 赋值、界内命中断言与
+    // 尾部扫描全部由它派生，改 stride 只动一个数——否则就是"改了夹具、没改界"那类哑锚。
+    constexpr int kStride = 6;
+    constexpr size_t kHitIndex = 2 * kStride + 2;
+    std::vector<uint8_t> mem(kStride * 4, 0);
     sr::OverdrawTarget od;
-    od.values = mem.data(); od.width = 4; od.height = 3; od.stride = 6;
+    od.values = mem.data(); od.width = 4; od.height = 3; od.stride = kStride;
     od.add(2, 2);
-    SR_ASSERT_EQ(mem[2 * 6 + 2], 1);
-    SR_ASSERT_EQ(mem[1 * 6 + 2], 0);
+    SR_ASSERT_EQ(mem[kHitIndex], 1);
+    SR_ASSERT_EQ(mem[1 * kStride + 2], 0);
     SR_ASSERT_EQ(od.read(4, 2), 0);          // x 越界：静默丢弃
     SR_ASSERT_EQ(od.read(2, 3), 0);          // y 越界
     SR_ASSERT_FALSE(od.contains(4, 2));
@@ -156,10 +160,12 @@ SR_TEST(overdraw_target_addresses_by_stride_not_width) {
     od.add(0, 3);    // y 越界：去守卫 → 写 mem[18]（第 4 行 = 邻居 tile 首行）
     od.add(-6, 1);   // 负 x（第一参数！）：去守卫 → `1*6+(-6)` 有符号先算或 `(size_t)y*6+x`
                      // 无符号回绕都恰得 0 → 写 mem[0]，界内格子被负坐标啃到，断言抓得住
-    for (int i = 0; i < 24; ++i) {
+    // 界取 mem.size() 而不是字面量 24：夹具若哪天加长（stride 或行数变了），
+    // 扫描必须跟着盖住新槽位，而不是静默跳过尾部——锚失去牙齿的方式恰恰是"改了夹具、没改界"。
+    for (size_t i = 0; i < mem.size(); ++i) {
         // 全缓冲扫一遍：整块内存只许 mem[14] 一个是 1（来自界内 add(2,2)）。
         // 任何守卫缺失的写——padding、邻居行、回绕进界内——都在此处变成断言级红。
-        if (i == 2 * 6 + 2) SR_ASSERT_EQ(mem[i], 1);
+        if (i == kHitIndex) SR_ASSERT_EQ(mem[i], 1);
         else SR_ASSERT_EQ(mem[i], 0);
     }
 }

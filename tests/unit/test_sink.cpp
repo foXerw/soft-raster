@@ -1,5 +1,6 @@
 #include "render/sink.h"
 
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -112,10 +113,14 @@ SR_TEST(overdraw_view_paints_zero_as_black) {
 
 SR_TEST(overdraw_view_ramp_goes_cold_to_warm_and_plateaus_at_the_top) {
     const int top = sr::kOverdrawRampTop;                    // = 8
-    Canvas c{16, 1};                                         // 16 格放 n = 1..16
-    std::vector<uint8_t> od(16);
-    for (int i = 0; i < 16; ++i) od[i] = static_cast<uint8_t>(i + 1);
-    c.rt.overdraw = sr::OverdrawTarget{od.data(), 16, 1};
+    // 画布宽从写死的 16 解耦成 top 的函数：平台断言要比较"夹取生效的两格"，
+    // 它成立的前提是 kOverdrawRampTop < canvasW（见下方 static_assert 的耦合方向）。
+    // max 的 16 是下限而非约定值——M8 若抬上限，画布跟着长，断言不会静默变哑。
+    const int canvasW = std::max(16, sr::kOverdrawRampTop + 8);
+    Canvas c{canvasW, 1};                                    // canvasW 格放 n = 1..canvasW
+    std::vector<uint8_t> od(canvasW);
+    for (int i = 0; i < canvasW; ++i) od[i] = static_cast<uint8_t>(i + 1);
+    c.rt.overdraw = sr::OverdrawTarget{od.data(), canvasW, 1};
     sr::DebugViewSink sink;
     sink.view = sr::DebugViewSink::View::Overdraw;
     sink.present(c.rt);
@@ -125,9 +130,15 @@ SR_TEST(overdraw_view_ramp_goes_cold_to_warm_and_plateaus_at_the_top) {
     SR_ASSERT((lo & 0xFF) > ((lo >> 16) & 0xFF));            // 蓝 > 红（harness 没有 GT/GE，只有四个断言宏）
     const uint32_t hi = c.rt.color.readPacked(top - 1, 0);   // n = top ⇒ 暖
     SR_ASSERT(((hi >> 16) & 0xFF) > (hi & 0xFF));            // 红 > 蓝
-    // 平台：n = top+1 与 n = 16 必须**逐字节相等**（同一个夹取值走两次 pow，两侧编译器都相等）。
+    // 平台：n = top+1 与 n = canvasW 必须**逐字节相等**（同一个夹取值走两次 pow，两侧编译器都相等）。
     // 它证明夹住画面的是**可视化上限 kOverdrawRampTop**，不是 uint8_t 的 255 饱和。
-    SR_ASSERT_EQ(c.rt.color.readPacked(top, 0), c.rt.color.readPacked(15, 0));
+    // 耦合方向：**这条断言要求 kOverdrawRampTop < canvasW** —— 上限一旦抬到 ≥ canvasW，
+    // readPacked(top, 0) 落到画布外（返回 0）或两格退化成同一格，比较就不再量夹取。
+    // canvasW 由 max 保证 ≥ 16，所以岗哨钉在常数 16 上等于钉在 canvasW 的下限：
+    // 上限越过 16 的瞬间编译期就响，而不是留一条还会绿但已失去牙齿的锚给 M8。
+    static_assert(sr::kOverdrawRampTop < 16,
+                  "平台断言比较第 top 格与第 canvasW-1 格，要求 kOverdrawRampTop < 16（canvasW 的下限）");
+    SR_ASSERT_EQ(c.rt.color.readPacked(top, 0), c.rt.color.readPacked(canvasW - 1, 0));
     // 单调：n 从 1 到 top 时 (R − B) 不降（抓"两通道写反"；"漏了 min 夹取"只有上面的平台段抓得到，
     // 因为循环只走到 n=top，夹取在那之前不生效 —— 变异实测）。
     // **必须先在 int 里做差**：packed 是 uint32_t，冷端 R−B 本来是负数，无符号减法会绕回
