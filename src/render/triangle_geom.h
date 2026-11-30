@@ -72,17 +72,36 @@ inline bool buildTriangleGeometry(const Vec2 in[3], int targetWidth, int targetH
     return buildTriangleGeometryChecked(in, targetWidth, targetHeight, out) == GeomReject::None;
 }
 
-// 逐像素回调。模板而不是 std::function：内层每个像素都要调用一次，
-// 任何间接派发都会让编译器无法内联（设计文档 C5），而这里正是 M9 要 SIMD 的那一段。
-// 返回值 = 通过覆盖判定的像素数，也就是 paint 被调用的次数：
-// extent 在第 66 行已经 clampedTo(target) 过，循环里不会再有"越界被丢"的像素。
-// （旧版本这里写着"含被目标边界丢弃的那些"——那要求循环内还有一次边界判定，代码里没有。）
+// scissor 版逐像素循环（M8 tile pass 的地基）。模板 + inline 的理由与下方
+// forEachCoveredPixel 相同（设计文档 C5：逐像素回调必须能内联）。
+//
+// 契约（spec D4/D5，逐字节一致性的关键）：
+//   1. scissor 是**闭区间**像素矩形（与 Rect 房风一致），只与 g.extent 求交后
+//      **收窄循环范围**。覆盖判定完全不变：covers() 的输入仍是**全帧**像素中心
+//      (x + 0.5, y + 0.5)，paint 收到的也是全帧坐标，不是 scissor 局部坐标。
+//      一旦 scissor 动了判定坐标，tile 边缘像素就会在 A/B 之间差一个，
+//      而那种症状（"偶尔一个像素不对"）几乎不可定位 —— 这正是 D4/D5 点名要避免的。
+//   2. 交集为空（scissor 与 extent 无重叠，或 scissor 本身是反区间）⇒ 返回 0，
+//      一次 paint 都不调。判空用 x0>x1 || y0>y1，不用 width()/height()：
+//      空矩形的 width() 是负数而不是 0（rect.h 的 empty() 同理）。
+//   3. 不需要再夹 target：extent 已在 buildTriangleGeometryChecked 里
+//      clampedTo(target)（本文件第 66 行），与它求交的结果天然在目标内。
+//   4. 若干 scissor 矩形拼成 extent 的完整划分时，各自的 paint 集合之并
+//      == 不切时的集合且两两不交 —— 这是 Backend B 分箱不漏不重的最小模型
+//      （测试 scissored_and_unscissored_visits_partition_the_full_coverage）。
 template <class Fn>
-inline int forEachCoveredPixel(const TriangleGeom& g, Fn&& paint) {
+inline int forEachCoveredPixelIn(const TriangleGeom& g, const Rect& scissor, Fn&& paint) {
+    const int x0 = (g.extent.x0 > scissor.x0) ? g.extent.x0 : scissor.x0;
+    const int x1 = (g.extent.x1 < scissor.x1) ? g.extent.x1 : scissor.x1;
+    const int y0 = (g.extent.y0 > scissor.y0) ? g.extent.y0 : scissor.y0;
+    const int y1 = (g.extent.y1 < scissor.y1) ? g.extent.y1 : scissor.y1;
+    if (x0 > x1 || y0 > y1) return 0;   // 交集为空：一次 paint 都不调
+
     int covered = 0;
-    for (int y = g.extent.y0; y <= g.extent.y1; ++y) {
-        for (int x = g.extent.x0; x <= g.extent.x1; ++x) {
-            // 像素中心：整数像素 (x, y) 的中心是 (x + 0.5, y + 0.5)
+    for (int y = y0; y <= y1; ++y) {
+        for (int x = x0; x <= x1; ++x) {
+            // 像素中心：整数像素 (x, y) 的中心是 (x + 0.5, y + 0.5)——全帧坐标，
+            // 与 scissor 无关（契约 1）。
             const Vec2 p{static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f};
             if (!g.edges[0].covers(p)) continue;
             if (!g.edges[1].covers(p)) continue;
@@ -92,6 +111,18 @@ inline int forEachCoveredPixel(const TriangleGeom& g, Fn&& paint) {
         }
     }
     return covered;
+}
+
+// 逐像素回调。模板而不是 std::function：内层每个像素都要调用一次，
+// 任何间接派发都会让编译器无法内联（设计文档 C5），而这里正是 M9 要 SIMD 的那一段。
+// 返回值 = 通过覆盖判定的像素数，也就是 paint 被调用的次数：
+// extent 在第 66 行已经 clampedTo(target) 过，循环里不会再有"越界被丢"的像素。
+// （旧版本这里写着"含被目标边界丢弃的那些"——那要求循环内还有一次边界判定，代码里没有。）
+// 包装成 forEachCoveredPixelIn(g, g.extent, …) 后，循环界/判定/坐标语义与逐格手写
+// 完全同一序列（max/min 在两边相等时取原值），A 的行为逐位不变——离屏锚守住这条。
+template <class Fn>
+inline int forEachCoveredPixel(const TriangleGeom& g, Fn&& paint) {
+    return forEachCoveredPixelIn(g, g.extent, paint);
 }
 
 }  // namespace sr

@@ -1,13 +1,17 @@
 #include "render/raster_scalar.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cmath>
+#include <utility>
 #include <vector>
 
 #include "harness.h"
+#include "math/rect.h"
 #include "math/vec.h"
 #include "render/color.h"
 #include "render/render_target.h"
+#include "render/triangle_geom.h"
 
 using sr::ColorTarget;
 using sr::FlatTriangle;
@@ -307,3 +311,167 @@ SR_TEST(shared_edge_leaves_no_gap_even_with_awkward_coordinates) {
     SR_ASSERT_EQ(gaps, 0);
 }
 
+
+// ---- M8.4 Task 4.1：forEachCoveredPixelIn（scissor 版逐像素循环）----
+//
+// scissor 只改循环范围，**不改覆盖判定**：covers() 的输入仍是全帧像素中心
+// (x+0.5, y+0.5)，paint 收到的坐标仍是全帧坐标（spec D4/D5）。
+// 下面三条用例是 M8 逐字节一致性（A / B@1 / B@N 相同）的地基：
+// 第二条"分块之并 == 不切、两两不交"是 tile pass 不漏不重的最小模型。
+
+namespace {
+
+using PixelList = std::vector<std::pair<int, int>>;
+
+// 按 (y,x) 字典序排序，方便用"多重集相等"一次性表达"并集完整 + 无越界 + 无重叠"：
+// 任何像素漏一次 ⇒ 拼接串比参考短且缺一格；任何像素重一次 ⇒ 拼接串多一格；
+// 一缺一重"补偿"的情形也会让排序序列在同一位置露出不同的值。
+PixelList sortedPixels(const PixelList& v) {
+    PixelList out = v;
+    std::sort(out.begin(), out.end(), [](const std::pair<int, int>& a, const std::pair<int, int>& b) {
+        if (a.second != b.second) return a.second < b.second;   // 先 y
+        return a.first < b.first;                               // 后 x
+    });
+    return out;
+}
+
+bool inRect(const sr::Rect& r, int x, int y) {
+    return x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1;
+}
+
+}  // namespace
+
+SR_TEST(for_each_covered_pixel_in_scissor_visits_only_the_intersection) {
+    // 64×64 目标 = 2×2 个 32×32 tile。三角形横跨全部 4 个 tile，且左上顶点
+    // (-30,-30) 在目标外 —— extent 被 clampedTo 夹成 [0..63]，目标外的像素在
+    // forEachCoveredPixel 的参考集合里**不存在**。
+    // scissor 取"左上 tile 向目标外扩 8 像素"的 {-8,-8,31,31}。这一步是刻意的：
+    // 覆盖 ⊆ bbox ⊆ 夹取前的 extent，所以完全落在目标内的 scissor 在数学上不可能
+    // 越出 extent 走进"仍被覆盖"的区域 —— 变异①（交集只用 scissor、不夹 extent）
+    // 只有当 scissor 越出目标边界、且三角形在同一侧越出目标时才有牙齿，
+    // 症状正是 brief 说的"越界坐标进 paint"。
+    sr::TriangleGeom g;
+    const sr::Vec2 v[3] = {{-30.0f, -30.0f}, {70.0f, 20.0f}, {20.0f, 70.0f}};
+    SR_ASSERT(sr::buildTriangleGeometry(v, 64, 64, g));
+    SR_ASSERT_FALSE(g.extent.empty());
+
+    // 参考：不切 scissors 的全帧遍历（A 的行为，逐位同今天的 forEachCoveredPixel）
+    PixelList fullRaw;
+    const int fullCount = sr::forEachCoveredPixel(g, [&](int x, int y) { fullRaw.emplace_back(x, y); });
+    SR_ASSERT_EQ(fullCount, static_cast<int>(fullRaw.size()));
+    SR_ASSERT(fullCount > 0);
+
+    const sr::Rect tile{-8, -8, 31, 31};
+    PixelList gotRaw;
+    int paintCalls = 0;
+    const int ret = sr::forEachCoveredPixelIn(g, tile, [&](int x, int y) {
+        ++paintCalls;
+        gotRaw.emplace_back(x, y);
+    });
+    SR_ASSERT_EQ(ret, static_cast<int>(gotRaw.size()));   // 返回值 == paint 调用次数
+    SR_ASSERT_EQ(paintCalls, static_cast<int>(gotRaw.size()));
+    SR_ASSERT(ret > 0);                                    // 交集必须非平凡，否则用例没牙
+
+    // 1) paint 坐标全部落在 scissor 内
+    for (const auto& p : gotRaw) SR_ASSERT(inRect(tile, p.first, p.second));
+    // 2) paint 坐标全部落在 g.extent 内（目标外/包围盒外的像素一条都不许进 paint）
+    for (const auto& p : gotRaw) SR_ASSERT(inRect(g.extent, p.first, p.second));
+    // 3) 集合相等：scissored 之集 == 不切集合 ∩ scissor（总数 == 该 tile 内的覆盖数）
+    PixelList expectedRaw;
+    for (const auto& p : fullRaw) {
+        if (inRect(tile, p.first, p.second)) expectedRaw.push_back(p);
+    }
+    const PixelList got = sortedPixels(gotRaw);
+    const PixelList expected = sortedPixels(expectedRaw);
+    SR_ASSERT_EQ(static_cast<int>(got.size()), static_cast<int>(expected.size()));
+    for (size_t i = 0; i < got.size() && i < expected.size(); ++i) {
+        SR_ASSERT(got[i].first == expected[i].first);
+        SR_ASSERT(got[i].second == expected[i].second);
+    }
+}
+
+SR_TEST(scissored_and_unscissored_visits_partition_the_full_coverage) {
+    // 三角形完全在目标内：顶点 (1.5,1.5),(60.5,1.5),(1.5,60.5)（像素中心格点），
+    // 斜边是 x+y=62 的像素中心直线，extent = [1..60]×[1..60]。
+    // 沿中线把 extent 切成 2×2 个**闭区间**块：左列 [1..30]、右列 [31..60]，行同理。
+    // 切分线刻意落在**覆盖区内部**（论证见块边界断言）：列 x=30 的中心横坐标 30.5，
+    // (30.5,1.5) 满足 30.5+1.5=32<62 ⇒ 被覆盖；列 x=31 的 (31.5,1.5) 同样被覆盖；
+    // 行 y=30/31 对称地也被覆盖。于是任何 off-by-one（边界列少一格 ⇒ 该列覆盖像素
+    // 两块都不认领；多一格 ⇒ 同一像素两块都认领）都会同时破坏"之并 == 不切"与
+    // "两两不交"—— 这正是这条用例的牙齿所在。
+    sr::TriangleGeom g;
+    const sr::Vec2 v[3] = {{1.5f, 1.5f}, {60.5f, 1.5f}, {1.5f, 60.5f}};
+    SR_ASSERT(sr::buildTriangleGeometry(v, 64, 64, g));
+
+    PixelList fullRaw;
+    const int fullCount = sr::forEachCoveredPixel(g, [&](int x, int y) { fullRaw.emplace_back(x, y); });
+    SR_ASSERT_EQ(fullCount, static_cast<int>(fullRaw.size()));
+    SR_ASSERT(fullCount > 0);
+
+    // 2×2 切分（闭区间，无缝无叠）：左块 [x0..mid-1]，右块 [mid..x1]。
+    const int midX = g.extent.x0 + (g.extent.width() + 1) / 2;   // = 31
+    const int midY = g.extent.y0 + (g.extent.height() + 1) / 2;  // = 31
+    const sr::Rect blocks[4] = {
+        {g.extent.x0, g.extent.y0, midX - 1, midY - 1},
+        {midX, g.extent.y0, g.extent.x1, midY - 1},
+        {g.extent.x0, midY, midX - 1, g.extent.y1},
+        {midX, midY, g.extent.x1, g.extent.y1},
+    };
+
+    // 牙齿守卫：块边界两侧各 1 像素宽的列/行必须真的有覆盖像素，
+    // 否则"off-by-one 会破坏并集/不相交"只是口头承诺。
+    int colL = 0, colR = 0, rowT = 0, rowB = 0;
+    for (const auto& p : fullRaw) {
+        if (p.first == midX - 1) ++colL;
+        if (p.first == midX) ++colR;
+        if (p.second == midY - 1) ++rowT;
+        if (p.second == midY) ++rowB;
+    }
+    SR_ASSERT(colL > 0);
+    SR_ASSERT(colR > 0);
+    SR_ASSERT(rowT > 0);
+    SR_ASSERT(rowB > 0);
+
+    PixelList joined;
+    for (const sr::Rect& r : blocks) {
+        PixelList part;
+        const int ret = sr::forEachCoveredPixelIn(g, r, [&](int x, int y) { part.emplace_back(x, y); });
+        SR_ASSERT_EQ(ret, static_cast<int>(part.size()));
+        // 每块坐标必须落在自己块内（scissor 不外溢）
+        for (const auto& p : part) SR_ASSERT(inRect(r, p.first, p.second));
+        joined.insert(joined.end(), part.begin(), part.end());
+    }
+
+    // 多重集相等 ⇒ 并集完整（不漏）、每像素恰好一次（不重）、没有块外像素（不溢）。
+    const PixelList got = sortedPixels(joined);
+    const PixelList ref = sortedPixels(fullRaw);
+    SR_ASSERT_EQ(static_cast<int>(got.size()), static_cast<int>(ref.size()));
+    for (size_t i = 0; i < got.size() && i < ref.size(); ++i) {
+        SR_ASSERT(got[i].first == ref[i].first);
+        SR_ASSERT(got[i].second == ref[i].second);
+    }
+}
+
+SR_TEST(empty_scissor_visits_nothing) {
+    // 小三角形：extent = [1..10]×[1..10]。三种"交集为空"的形状都要一次 paint 都不调、返回 0：
+    // a) scissor 完全在 extent 外；b) 反区间 x1 < x0；c) 反区间 y1 < y0；d) 默认 Rect{}（即空）。
+    // 如实记录：本条对变异③（空交集不 early-return、靠 for 循环自然结束）**无杀伤力** ——
+    // 循环条件本身保证 0 次迭代，判据靠①②（见 task-4.1-report.md 的变异验证节）。
+    sr::TriangleGeom g;
+    const sr::Vec2 v[3] = {{2.0f, 2.0f}, {10.0f, 2.0f}, {2.0f, 10.0f}};
+    SR_ASSERT(sr::buildTriangleGeometry(v, 64, 64, g));
+    SR_ASSERT_FALSE(g.extent.empty());
+
+    const sr::Rect empties[4] = {
+        {30, 30, 40, 40},        // 完全在 extent 外
+        {10, 10, 5, 20},         // x1 < x0：反区间
+        {5, 10, 20, 5},          // y1 < y0：反区间
+        sr::Rect{},              // 默认值 {0,0,-1,-1} 就是空矩形
+    };
+    for (const sr::Rect& r : empties) {
+        int calls = 0;
+        const int ret = sr::forEachCoveredPixelIn(g, r, [&](int, int) { ++calls; });
+        SR_ASSERT_EQ(ret, 0);
+        SR_ASSERT_EQ(calls, 0);
+    }
+}
