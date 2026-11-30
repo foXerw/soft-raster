@@ -124,8 +124,12 @@ SR_TEST(color_view_inherits_pitch_not_width) {
     v.writePacked(0, 2, 0xFFC0FFEEu);               // 局部 (0,2) → 父 (3,6)
     SR_ASSERT_EQ(t.readPacked(3, 6), 0xFFC0FFEEu);
     // 全内存扫描：整块里只许这一个 uint32 是魔数，且必须在父的 (3,6) 槽位上；
-    // 错位实现（span 用 width、pitch 按字节乘、基址用 x0*(pitch/4)+y0）把魔数放去别的槽位，
+    // 错位实现（span 用 width、基址用 x0*(pitch/4)+y0）把魔数放去别的槽位，
     // 或踩进本不该动的像素/padding——都在这条扫描里变成断言级红，而不是"没人看"。
+    // 取证边界（M2）：本夹具无 slack，只支持**跨度缩小族**变异（width 顶替 pitch/4 ⇒ 落点
+    // 前移，界内可断言）；**跨度膨胀族**（如基址按 pitch 字节乘 y0 = 元素 307 > 190）在
+    // 任何断言之前就是越界写 ⇒ 要取那族证据，用带 slack 的夹具（见 clamps 用例）或把
+    // 写排在指针断言之后——别在无 slack 夹具上硬试，红不出来的那次可能是崩溃不是证据。
     const uint32_t* u = reinterpret_cast<const uint32_t*>(mem.data());
     size_t hits = 0;
     for (size_t i = 0; i < mem.size() / 4; ++i) {
@@ -144,9 +148,15 @@ SR_TEST(color_view_clamps_out_of_range_requests) {
     // 夹具：父 40x40、pitch 176 字节（44 元素 != 40）。语义照抄 DepthTarget::view：
     // Debug assert + Release 夹取（复审 I2：只有 assert 等于没做，NDEBUG 下越界 view 会
     // 算出越界基址 + 未检查宽高 ⇒ 静默写坏邻居内存）。
+    // pixels 前后各留 240 个元素的 slack：**正确代码永远用不到它**（view 被夹在父矩形内），
+    // 它是变异取证的安全气囊——"删掉负原点夹取"的变异体把基址算成 pixels-225，
+    // 本仓库纪律（overdraw_target_addresses_by_stride 的教训）要求越界落点仍在已分配内存里、
+    // 可断言而非 UB。没有 slack，那条变异在 Release 下就是堆破坏而不是断言级红。
     constexpr int kW = 40, kH = 40, kPitchBytes = kW * 4 + 16;
-    std::vector<uint8_t> mem(static_cast<size_t>(kPitchBytes) * kH, 0);
-    sr::ColorTarget t{reinterpret_cast<uint32_t*>(mem.data()), kW, kH, kPitchBytes};
+    constexpr int kElt = kPitchBytes / 4;
+    constexpr size_t kSlack = 240;  // ≥ 变异落点 |y0|*44+|x0| = 5*44+5 = 225
+    std::vector<uint32_t> mem(kSlack + static_cast<size_t>(kElt) * kH + kSlack, 0u);
+    sr::ColorTarget t{mem.data() + kSlack, kW, kH, kPitchBytes};
     t.clear(0xFF000000u);
 #ifdef NDEBUG
     // 越界请求在 Debug 下会先被 assert 拦下——那是崩溃，不是断言级证据（Task 0.1 先例），
@@ -183,6 +193,8 @@ SR_TEST(color_view_clear_only_touches_its_own_pixels) {
     // 夹具：pitch/4(20) != width(18)；view = 父 18x14 上的 (5,2)+6x3 ⇒ view 同行的右侧还有
     // 7 列父像素、每行尾部还有 2 个 padding 元素。"按整行 memset 到 pitch/4"或
     // "clear 的跨度写错成 width"都会在这里红（OverdrawTarget::clear 注释的同一条纪律）。
+    // 取证边界同 inherits_pitch_not_width（M2）：本夹具无 slack，跨度**缩小族**落点界内、
+    // 可断言；跨度**膨胀族**（基址按字节乘）会先越界写，取证请去带 slack 的夹具。
     constexpr int kW = 18, kH = 14, kPitchBytes = kW * 4 + 8;  // 80 字节 = 20 元素
     constexpr int kElt = kPitchBytes / 4;
     std::vector<uint8_t> mem(static_cast<size_t>(kPitchBytes) * kH, 0x11);  // 0x11 填充 ⇒ 每元素 0x11111111
@@ -217,6 +229,16 @@ SR_TEST(depth_target_view_aliases_the_parent_buffer) {
     SR_ASSERT_NEAR(d.read(4, 5), 1.0f, 1e-6f);
     SR_ASSERT_EQ(sub.width, 8);
     SR_ASSERT_EQ(sub.height, 8);
+
+    // M3（修复轮 1）：全套必须给三个 target 各留一条"恰好铺满"的边缘请求，否则把 assert 的
+    // `x0 + w <= width` 改成 `<`（边缘 tile 死在断言上，M8 网格的第一个症状）能全绿存活。
+    // 16x16 上的 view(8,8,8,8)：8+8 == 16，行列都顶到父边界。
+    auto sub2 = d.view(8, 8, 8, 8);
+    SR_ASSERT_EQ(sub2.width, 8);
+    SR_ASSERT_EQ(sub2.height, 8);
+    SR_ASSERT(sub2.values == d.values + 8 * 16 + 8);
+    sub2.write(0, 0, 0.5f);
+    SR_ASSERT_NEAR(d.read(8, 8), 0.5f, 1e-6f);
 }
 
 SR_TEST(depth_target_out_of_bounds_read_is_infinity) {
@@ -341,6 +363,16 @@ SR_TEST(overdraw_view_round_trips_into_the_parent_buffer) {
         }
     }
     SR_ASSERT_EQ(hits, 1);
+
+    // M3（修复轮 1）："恰好铺满"的边缘请求（view(6,4,6,5) 于 12x9：6+6==12、4+5==9，
+    // 行列都顶到父边界）——没有它，OverdrawTarget::view 的 <= 改成 < 会全绿存活。
+    auto e = od.view(6, 4, 6, 5);
+    SR_ASSERT_EQ(e.width, 6);
+    SR_ASSERT_EQ(e.height, 5);
+    SR_ASSERT(e.values == mem.data() + 4 * kStride + 6);
+    e.add(5, 4);                                  // 局部右下角 → 父 (11, 8) = 元素 8*15+11
+    SR_ASSERT_EQ(mem[8 * kStride + 11], 1);       // 边缘 tile 的最后一个像素可寻址
+    SR_ASSERT_EQ(od.read(11, 8), 1);
 }
 
 SR_TEST(overdraw_view_with_null_values_stays_null) {

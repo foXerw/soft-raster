@@ -14,6 +14,12 @@ namespace sr {
 // 之所以带 pitch 而不是假定 width*4：DIB 的 stride 有 4 字节对齐要求，
 // 而测试里的目标故意用不连续的 pitch，好让"行跨度写错"在第一行之后立刻暴露。
 struct ColorTarget {
+    // 不变量：pixels == nullptr 必须伴随 width == height == 0。null 的安全性靠**零几何**
+    // （contains 的无符号 inRange 对 size==0 恒假 ⇒ 读写全被丢弃）而非指针检查——与
+    // OverdrawTarget::contains 查 values != nullptr **刻意不对称**：那边的 null 是"本帧
+    // 不计数"的开关（有独立语义），这边的 null 只是空对象。{nullptr, w>0, h>0} 是危险
+    // 形状（clear 会无条件解引用），现存构造点产不出它；M8.2 后端逐 tile 调 color.view()
+    // 时，这条不变量就是"空 target 天然安全"的前提。
     uint32_t* pixels = nullptr;
     int width = 0;
     int height = 0;
