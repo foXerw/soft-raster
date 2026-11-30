@@ -53,25 +53,27 @@
 
 **修改**
 
-| 文件 | 改什么 | 文档引用条数 |
+| 文件 | 改什么 | 文档引用条数（快照 251dd0e；判据是命令 = `grep -o "<文件名>:[0-9]\+" docs/guide/*.md \| wc -l`；子串匹配，误配见表注） |
 |---|---|---|
-| `src/render/render_target.h` | `OverdrawTarget` 新类型；`RenderTarget` 加 `overdraw` + `wireframe` 两字段；`struct WireframeBuffer;` 前向声明 | 5 |
-| `src/render/render_target.cpp` | `OverdrawTarget::clear()` | 0 |
-| `src/render/render_backend.cpp` | 覆盖判定后 `target.overdraw.add(x, y)` 一行；裁剪后 `collectPolygonEdges(...)` 一处 | **35** |
-| `src/render/sink.h` | `View` 加 `Overdraw`（同一行，**行数中性**）；`kOverdrawRampTop`；**更正 D23 那句"以后的 overdraw 计数走普通 FS"**（行数中性） | 4 |
-| `src/render/sink.cpp` | `case View::Overdraw` 色阶 | 9 |
-| `src/app/view_mode.h` | `ViewMode` 加 `Overdraw`（同一行）；**更正同一句预言**（行数中性） | 2 |
-| `src/app/view_mode.cpp` | `planView` 加 `Overdraw` 路由 | 7 |
-| `src/scene/camera.h` | `pan()` | **0**（可自由加行） |
-| `src/app/scene.h` / `.cpp` | `timingHudLine()` 纯函数（**追加在文件末尾**，不动既有行号） | 5 / 19 |
+| `src/render/render_target.h` | `OverdrawTarget` 新类型；`RenderTarget` 加 `overdraw` + `wireframe` 两字段；`struct WireframeBuffer;` 前向声明 | 6 |
+| `src/render/render_target.cpp` | `OverdrawTarget::clear()` | 2（净 1） |
+| `src/render/render_backend.cpp` | 覆盖判定后 `target.overdraw.add(x, y)` 一行；裁剪后 `collectPolygonEdges(...)` 一处 | **33** |
+| `src/render/sink.h` | `View` 加 `Overdraw`（同一行，**行数中性**）；`kOverdrawRampTop`；**更正 D23 那句"以后的 overdraw 计数走普通 FS"**（行数中性） | 6 |
+| `src/render/sink.cpp` | `case View::Overdraw` 色阶 | 12（净 7） |
+| `src/app/view_mode.h` | `ViewMode` 加 `Overdraw`（同一行）；**更正同一句预言**（行数中性） | 3 |
+| `src/app/view_mode.cpp` | `planView` 加 `Overdraw` 路由 | 8（净 2） |
+| `src/scene/camera.h` | `pan()` | **1**（近零：guide 10 的 pan 锚一处） |
+| `src/app/scene.h` / `.cpp` | `timingHudLine()` 纯函数（**追加在文件末尾**，不动既有行号） | 6（净 1）/ 16（净 10） |
 | `src/app/input.h` | `toggleBackfaces`、`toggleTiming`（追加在结构体末尾 `windowResized` 之前） | 1 |
 | `src/app/win32_window.cpp` | `case 'B'`、`case 'T'`；`WM_RBUTTONDOWN/UP` 补 `SetCapture/ReleaseCapture` | 4 |
-| `src/app/main.cpp` | 全局开关、`g_overdraw`/`g_wireBuf` 通道接线、W/B/T 消费、右键 pan + 转台门控、sink 后描边、HUD 第 4 行与状态位、`%4`→`%5` | **34** |
+| `src/app/main.cpp` | 全局开关、`g_overdraw`/`g_wireBuf` 通道接线、W/B/T 消费、右键 pan + 转台门控、sink 后描边、HUD 第 4 行与状态位、`%4`→`%5` | **31（净 22）** |
 | `tests/unit/`：`test_render_target.cpp`、`test_sink.cpp`、`test_view_mode.cpp`、`test_draw_range.cpp`、`test_camera.cpp`、`test_scene.cpp`、`test_input.cpp` | 各自的用例 | — |
 | `CMakeLists.txt` | `:42` 后加 `src/render/wireframe.cpp`；`:146` 后加 `tests/unit/test_wireframe.cpp` | — |
 | `README.md`、`docs/superpowers/specs/2026-11-21-soft-raster-design.md`（§7.6 回写）、`docs/guide/05,09,10` | 键位表 / 视图循环 / 分界更正 / **file:line 修复** | — |
 
-**不动**（这是设计的证据，不是遗漏）：`src/render/pipeline.h`（12 条引用）、`src/render/stats.h`（11 条；overdraw 复用 `fragmentsCovered`，不加新计数）、`src/render/vertex.h`、`src/loader/model.h/.cpp`（19 条）、`src/app/surface.cpp`（5 条）、`src/scene/golden_scene.cpp`、任何 `assets/golden/*`。
+表注：判据命令是子串匹配，会顺带命中同尾文件——快照日（251dd0e）的误配数：`main.cpp` 9（`tests/main.cpp`）、`view_mode.cpp` 6（`test_view_mode.cpp`）、`scene.cpp` 6（`golden_scene.cpp`/`obj_scene.cpp`/`test_scene.cpp`）、`scene.h` 5（`golden_scene.h`）、`sink.cpp` 5（`test_sink.cpp`）、`model.cpp` 3（`test_model.cpp`）、`render_target.cpp` 1（`test_render_target.cpp`）⇒ 带"净"括号的格 = 表值−误配。**本列只有一个口径**：格值一律是上式命令的处数；数字是快照，判据是命令，对账前重跑（:27、:1103 同一句话）。最密两处仍是 `render_backend.cpp`（33）与 `main.cpp`（31）。
+
+**不动**（这是设计的证据，不是遗漏；括号内为上式快照值——pipeline/stats/surface 无同尾误配，model.cpp 的 13 含 3 处 `test_model.cpp` 误配（见表注，净 10））：`src/render/pipeline.h`（11）、`src/render/stats.h`（11；overdraw 复用 `fragmentsCovered`，不加新计数）、`src/render/vertex.h`、`src/loader/model.h/.cpp`（5+13）、`src/app/surface.cpp`（5）、`src/scene/golden_scene.cpp`、任何 `assets/golden/*`。
 
 ## 本会话复核（2026-11-29，写计划时实测）
 
@@ -79,9 +81,9 @@
 
 **三处偏离已于 2026-11-29 经产品方逐条批准（"三处全认"），按本计划做：**
 
-1. **开关的位置**：§9 建议"按 `depthTest` 先例在 `PipelineState` 加默认 false 的新字段"。本计划把开关做成 `RenderTarget` 上的**指针本身**。理由：(a) 于是 `pipeline.h`、`model.h`、`model.cpp` 一字不动（省下 12+19 条文档引用的漂移，也省下给 `drawModel` 加第 9、10 个参数）；(b) 开关与缓冲是同一个事实，不会出现"flag 开了但缓冲没接"的休眠组合；(c) 与 `bump(stats, ...)` 靠 `stats != nullptr` 门控完全同形。
+1. **开关的位置**：§9 建议"按 `depthTest` 先例在 `PipelineState` 加默认 false 的新字段"。本计划把开关做成 `RenderTarget` 上的**指针本身**。理由：(a) 于是 `pipeline.h`、`model.h`、`model.cpp` 一字不动（省下其文档引用 11+5+13 处的漂移，快照 251dd0e、判据同文件结构表；也省下给 `drawModel` 加第 9、10 个参数）；(b) 开关与缓冲是同一个事实，不会出现"flag 开了但缓冲没接"的休眠组合；(c) 与 `bump(stats, ...)` 靠 `stats != nullptr` 门控完全同形。
 2. **overdraw 缓冲的拥有者**：§9 说在 `surface.cpp` 两处各加一块 `m_overdraw` 并"在 resize 时清零"。**"resize 时清零"没有对应代码路径**：上游 spec `:245` 定"窗口尺寸不可拖拽缩放"，且实测 `grep -n "WM_SIZE" src/app/*.cpp` 零命中、`windowResized` 从无赋值。本计划让 `main.cpp` 的命名空间级 `g_overdraw` 持有内存、`renderFrame` 仅在该视图那一帧 `assign` 清零。理由：Surface 拥有的话，golden/离屏路径的 target 会被无条件接上缓冲 ⇒ 关掉也在计数 ⇒ 直接违背反目标 #4。
-3. **`pan` 的签名**：§4.4 写的是 `pan(float dxPixels, float dyPixels)`。本计划取四参数 `pan(dx, dy, fovYRadians, viewportHeightPx)`。理由：世界/像素比必须来自投影本身；默认 1280×720 + 60° fov + distance 5 下，任何 `distance × 常数` 的系数都与真值差约 2 倍，"跟手"会肉眼可见地失败（§7.2 的门），而四参数让这条门可被 M7.4 的投影断言钉死。`camera.h` 的文档引用为 0 ⇒ 零漂移代价。
+3. **`pan` 的签名**：§4.4 写的是 `pan(float dxPixels, float dyPixels)`。本计划取四参数 `pan(dx, dy, fovYRadians, viewportHeightPx)`。理由：世界/像素比必须来自投影本身；默认 1280×720 + 60° fov + distance 5 下，任何 `distance × 常数` 的系数都与真值差约 2 倍，"跟手"会肉眼可见地失败（§7.2 的门），而四参数让这条门可被 M7.4 的投影断言钉死。`camera.h` 的文档引用设计时为 0；快照 251dd0e 复测 1 处（guide 10 的 pan 锚）⇒ 漂移代价仍近零。
 
 **基线（实测于 2026-11-29，HEAD `4f8aa1f`，工作区干净）**
 
@@ -474,7 +476,7 @@ inline void strokeWireframe(RenderTarget& target, const WireframeBuffer& buf, ui
 
 `collectPolygonEdges` 的做法：把 `n` 个顶点各投影一次（`vp.project(clipped[k])` ⇒ `ScreenVertex` 的 `pos` 与 `depth`），再按 `(k, k+1 mod n)` 追加；`n < 3` 直接返回（防御：`clipPolygonToFrustum` 只会给 0 或 ≥3）。
 
-- [ ] **Step 4: 在 `render_backend.cpp` 接线**——**只加两行**（该文件有 35 条文档引用，能不加行就不加）
+- [ ] **Step 4: 在 `render_backend.cpp` 接线**——**只加两行**（`render_backend.cpp` 有 33 处 guide 引用，快照 251dd0e、判据同 :27 命令；能不加行就不加）
 
 在 `:147`（`if (n == 0) { ... continue; }`）之后、扇形循环 `:151` 之前：
 
@@ -599,7 +601,7 @@ SR_TEST(overdraw_view_without_a_buffer_paints_black_and_leaves_depth_alone) {
 
 - [ ] **Step 5: 实现 sink 侧**
 
-`sink.h`：`View` 枚举加第 4 个值（**改同一行，保持行数中性**——`sink.h:18-25/28-30/36-37` 共 4 条 guide 引用）：
+`sink.h`：`View` 枚举加第 4 个值（**改同一行，保持行数中性**——guide 对 `sink.h` 共 6 处引用，落点 `:18`×2/`:19`/`:28`/`:36`/`:40`（快照 251dd0e，判据同文件结构表命令））：
 
 ```cpp
     enum class View : uint8_t { Color, Depth, Gray, Overdraw };
@@ -790,7 +792,7 @@ SR_TEST(planView_routes_overdraw_to_the_sink_and_passes_the_FS_through) {
 
 **Files:**
 - Modify: `src/app/scene.h`（**追加在 `reloadObjScene` 声明之后、`namespace app` 收尾之前**：追加在文件末尾 ⇒ `shadeHudLine:144` 等既有引用不漂）
-- Modify: `src/app/scene.cpp`（同样**追加在文件末尾**；guide 有 19 条 `scene.cpp:` 引用，插在前面就全漂）
+- Modify: `src/app/scene.cpp`（同样**追加在文件末尾**；guide 的 `scene.cpp:` 引用 16 处、净指本文件 10 处（余 6 为 golden/obj/test 同尾误配，见表注；快照 251dd0e），插在前面就全漂）
 - Test: `tests/unit/test_scene.cpp`（末尾追加）
 
 **Interfaces:**
@@ -932,7 +934,7 @@ Expected: 三条都各出现"setter 一处 + 消费者一处"。**注意**：本
 - Consumes: M7.4 的 `camera.pan(dx, dy, fovY, heightPx)`、M7.7 的 `input.rightPressed`（既有字段，`input.h:48`）。
 - Produces: `g_wireframe`、`g_showTiming`（匿名命名空间，M7.9 的通道接线与 HUD 第 4 行读它们）。HUD 第一行出现 `PAN` / `WIRE` / `BACK` / `TIME` 四个状态词。
 
-- [ ] **Step 1: 声明两个开关全局**（紧跟 `g_viewMode`（`:68`）**之后**插入，别插进 `:62-65` 中间——guide 有 5 条引用指那一段）
+- [ ] **Step 1: 声明两个开关全局**（紧跟 `g_viewMode`（`:68`）**之后**插入，别插进 `:62-65` 中间——guide 命中 `main.cpp:62-65` 的 5 处全是 `tests/main.cpp`（app `main.cpp` 该段引用为 0，快照 251dd0e，判据 `grep -rho "main\.cpp:6[2-5]\b" docs/guide/*.md`））
 
 ```cpp
 // M7 的两个应用开关。默认全关：关掉的画面逐字节等于 M6（§7 的硬验收），
