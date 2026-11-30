@@ -9,13 +9,13 @@
 
 M7 交付了 overdraw 视图、真线框、分阶段计时 HUD。但它们的**开启方式只有窗口按键**：
 `g_viewMode` / `g_wireframe` / `g_showTiming` 三个全局只在 `runWindow` 的按键处理里被改
-（`src/app/main.cpp:446-460` 一带），而 `runOffscreen` 用默认值跑 `renderFrame`。后果是：
+（`src/app/main.cpp:470-493`，W/B/T/V 四段；设计时原值 `446-460`），而 `runOffscreen` 用默认值跑 `renderFrame`。后果是：
 
-| 事实（本会话核实） | 后果 |
+| 事实（设计时核实；行号已在 2026-11-30 终审修复波按 HEAD `089a64e` 重锚） | 后果 |
 |---|---|
-| 离屏路径永远 `g_viewMode == Color`、`g_wireframe == false` | **开启的三条路径没有任何机器覆盖**，全靠 §7.2 肉眼门（产品方已点头，但那是一次人肉判断，不可重跑） |
+| 离屏路径永远 `g_viewMode == Color`、`g_wireframe == false`（指 M7.11 落地前） | **开启的三条路径没有任何机器覆盖**，全靠 §7.2 肉眼门（产品方已点头，但那是一次人肉判断，不可重跑） |
 | `--bench` 只打印 `[bench]` 表，不碰视图 | 想在 CI 里回归"OVERDRW 画面长什么样"目前**做不到**，连命令都给不出 |
-| `cmdline.cpp:274-282` 的 `--shade` 是现成的"枚举旗标 + 校验 + 报错文案"先例 | 加旗标有既有形状可抄，不必发明新机制 |
+| `cmdline.cpp:301-309` 的 `--shade` 是现成的"枚举旗标 + 校验 + 报错文案"先例（设计时原值 `274-282`） | 加旗标有既有形状可抄，不必发明新机制 |
 
 **为什么现在做**：M8 要做 tile 后端与性能工作，而 tile 后端的验收方式之一是"与 Backend A
 逐像素一致"。如果 overdraw/线框这些**读同一批缓冲**的视图不能在命令行复现，M8 的一致性测试
@@ -53,8 +53,8 @@ M7 交付了 overdraw 视图、真线框、分阶段计时 HUD。但它们的**�
 
 - **C4**：`<windows.h>` 只在 `src/app/`。`parseViewMode` 进 `view_mode.cpp`（该 TU 已被 tests 链接，M6.5 先例）。
 - **零警告地板**：MSVC `/W4 /utf-8`、GNU `-Wall -Wextra -ffp-contract=off`。
-- **新文件必须手工列进 CMakeLists**（本里程碑**不新增文件**，只改既有文件）。
-- **行数中性**：改既有注释时保持行数（`docs/guide` 对 `main.cpp` 有 34 条、`cmdline.cpp` 有若干 `file:line` 引用）。
+- **新文件必须手工列进 CMakeLists**（本里程碑**不新增文件**，只改既有文件。终审修复波 2026-11-30 放宽的唯一例外：`scripts/verify-m711-debug-flags.sh`——黑盒 CLI 关系校验、不进构建系统，理由见计划 Global Constraints 同条）。
+- **行数中性**：改既有注释时保持行数（`docs/guide` 对 `main.cpp` 有 **31 处出现 / 29 个不同的 (文件:行号) 对**，口径 `docs/guide/*.md`、`src/app/` 前缀与裸文件名两种写法都计入，命令 `grep -o 'main\.cpp:[0-9]\+' docs/guide/*.md | wc -l`（对数再 `| sort -u`）；`docs/notes/` 另有 **18 处**（`cf843a8` 上实测快照，口径含 `tests/main.cpp` 的同名命中、已计入；该数随 notes 追加而增长，只作参考、判据是命令本身：`grep -rho 'main\.cpp:[0-9][0-9,-]*' docs/notes/ | wc -l`）。旧值"34 条"不可复现、修复波首稿的"17 处"也被自身追加作废（微型补波改正）；`cmdline.cpp` 有若干 `file:line` 引用）。
 - **用例数口径 = 测试二进制打印的执行条数**（起点 505）。
 - **肉眼门前不得生成参考图**（纪律 ④）；Release 验证一律 `--clean-first`（纪律 ③）。
 
@@ -63,8 +63,11 @@ M7 交付了 overdraw 视图、真线框、分阶段计时 HUD。但它们的**�
 ### 4.1 `--timing` 在离屏怎么办（唯一的产品方级取舍，已定 W1）
 
 - **W1｜离屏打印到 stdout，不画像素（选定）**：`renderFrame` 的第 4 行绘制条件从
-  `if (g_showTiming)` 改成 `if (g_showTiming && !offscreen)`，离屏时在 `runOffscreen` 的帧循环里
-  把 `timingHudLine(stats)` 原样 `std::printf`。
+  `if (g_showTiming)` 改成 `if (g_showTiming && !offscreen)`；离屏在**渲染循环结束之后**打印一行
+  累计值（`main.cpp:385-391`：`std::printf("[timing] %s…", timingHudLine(benchStats))`，
+  `FrameStats::merge` 是 `+=`，故 N>1 时这行是累计而非均值，行内已注明"每帧均值见 `--bench`"）。
+  落地时曾把本句误写成"帧循环里逐帧打印"——那会打 N 行，违反"必须是一行"的自定硬要求；
+  **实现是对的，本句已按实现改正**，下个代理勿拿旧措辞去"修"现在正确的代码。
   - 好处：锚与确定性都保住；诊断信息仍然拿得到（`--timing` 的用途本来就是"看数字"，而数字在终端更好读）。
   - 代价：离屏 BMP 与窗口画面在"有没有第 4 行"上**故意不同**。这必须在 `--help` 与 README 里写明，
     否则将来有人把它当 bug 修掉。
@@ -109,7 +112,7 @@ ASCII、且 `OVERDRW` 是 7 字符的宽度预算）。非法值 ⇒ `p.fail(...
 ### 4.6 互斥与校验
 
 `--view/--wireframe/--backfaces/--timing` 与五个 golden/资产入口互斥；`--view` 值非法、
-`--view` 与 `--bench` 共存（bench 是离屏性能表，与视图正交 ⇒ **允许**，写进注释免得下个代理误加一道守卫）。
+`--view` 与 `--bench` 共存（bench 是离屏性能表，与视图正交 ⇒ **允许**，写进注释免得下个代理误加守卫）。
 
 ## 5. 验收
 
@@ -117,7 +120,14 @@ ASCII、且 `OVERDRW` 是 7 字符的宽度预算）。非法值 ⇒ `p.fail(...
 2. **锚不变**：不加任何新旗标时，离屏帧仍是 `4d988faaa4e2541e85ed5e6a2f7ee214`；三条 golden md5 不变。
 3. **确定性**：`--view overdraw --wireframe` 连跑两次，两次 BMP 的 md5 相同。
 4. **生效性**（不是"没崩"）：`--view overdraw --wireframe --offscreen` 与默认离屏帧**必须不同**；
-   `--view depth` 与 `--view gray` 互不相同；`--backfaces` 在无 `--obj` 时与默认不同、带 `--obj` 时**逐字节相同**（这条把 §4.4 的作用域变成可执行断言）。
+   `--view depth` 与 `--view gray` 互不相同；`--backfaces` 带 `--obj` 时**逐字节相同**
+   （这条把 §4.4 的作用域变成可执行断言）。
+   **§5.4 的实测更正（Task 3）**：原写"`--backfaces` 在无 `--obj` 时与默认不同"是**错的**——
+   COLOR 视图 `depthTest=true`，闭凸立方体的背面必然被正面挡住，关掉剔除**在 COLOR 下不可能产生
+   像素差**（M2 notes §4 早已自证同一件事）。生效性改用两个**看得见**的证据：`--view overdraw
+   --backfaces` 与 `--view overdraw` 的 md5 不同（overdraw 数覆盖片元、含被深度拒掉的 ⇒ 背面可见），
+   以及 `--bench` 的片元计数不同（实测 15014 → 22820）。选 overdraw 而非 COLOR 差当锚的理由：
+   开放网格的背面本来就可能可见，用 COLOR 差会让断言对夹具形状敏感。
 5. **`--timing` 不污染像素**：带 `--timing` 的离屏 BMP 与不带的**逐字节相同**，且 stdout 多出计时行。
 6. 解析层单测：每个旗标的合法值、非法值（含报错文案断言）、互斥冲突、默认值。
 

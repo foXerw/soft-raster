@@ -705,3 +705,86 @@ SR_TEST(cmdline_bench_and_frames_last_wins_in_both_orders) {
         SR_ASSERT(o.offscreen);
     }
 }
+
+// ---- M7.11.2：调试视图旗标（--view / --wireframe / --backfaces / --timing）的解析与互斥 ----
+
+SR_TEST(cmdline_debug_flag_defaults_are_off) {
+    Args a{{}};   bool ok = false; std::string err;
+    const auto o = parse(a, ok, err);
+    SR_ASSERT(ok); SR_ASSERT(err.empty());
+    SR_ASSERT_FALSE(o.viewGiven); SR_ASSERT_FALSE(o.wireframe);
+    SR_ASSERT_FALSE(o.backfaces); SR_ASSERT_FALSE(o.timing);
+}
+
+SR_TEST(cmdline_parses_the_four_debug_flags) {
+    Args a{{"--view", "overdraw", "--wireframe", "--backfaces", "--timing"}};
+    bool ok = false; std::string err;
+    const auto o = parse(a, ok, err);
+    SR_ASSERT(ok); SR_ASSERT(err.empty());
+    SR_ASSERT(o.viewGiven);
+    SR_ASSERT_EQ(static_cast<int>(o.view), static_cast<int>(app::ViewMode::Overdraw));
+    SR_ASSERT(o.wireframe); SR_ASSERT(o.backfaces); SR_ASSERT(o.timing);
+}
+
+SR_TEST(cmdline_distinguishes_explicit_default_view) {   // Review Focus 4
+    Args a{{"--view", "color"}};
+    bool ok = false; std::string err;
+    const auto o = parse(a, ok, err);
+    SR_ASSERT(ok); SR_ASSERT(err.empty());
+    SR_ASSERT(o.viewGiven);                              // 值等于默认 ≠ 没给过
+    SR_ASSERT_EQ(static_cast<int>(o.view), static_cast<int>(app::ViewMode::Color));
+}
+
+SR_TEST(cmdline_rejects_unknown_view) {                  // Review Focus 3
+    for (const char* bad : {"bogus", "OVERDRW", "wire", ""}) {
+        Args a{{"--view", bad}};
+        bool ok = false; std::string err;
+        parse(a, ok, err);
+        SR_ASSERT_FALSE(ok);
+        SR_ASSERT(err.find("color|depth|gray|normal|overdraw") != std::string::npos);  // 必须列可取值
+    }
+    Args missing{{"--view"}};                            // 缺值也要报错
+    bool ok = false; std::string err;
+    parse(missing, ok, err);
+    SR_ASSERT_FALSE(ok);
+}
+
+SR_TEST(cmdline_rejects_debug_flags_with_golden_entries) {   // Review Focus 1
+    // golden 路径走 renderGoldenScene*，根本不读 g_viewMode ⇒ 让这些旗标"生效"等于静默忽略。
+    struct Case { const char* flags[4]; };
+    const Case cases[] = {
+        {{"--view", "overdraw", "--golden-write", "x.bmp"}},
+        {{"--wireframe", "--golden-write-textured", "x.bmp"}},
+        {{"--timing", "--golden-write-lit", "x.bmp"}},
+        {{"--backfaces", "--emit-checker-tga", "x.tga"}},
+    };
+    for (const auto& c : cases) {
+        // flags[4] 只为最长的用例（--view <值> <入口> <路径> = 4 token）开；其余三条是
+        // 3 token，聚合初始化把第 4 槽补成 nullptr。绝不能把 nullptr 塞进 vector<string>
+        // （std::string(nullptr) 是 UB）⇒ 逐槽跳过空指针，断言语义与四条组合原样保留。
+        std::vector<std::string> toks;
+        for (const char* f : c.flags) if (f != nullptr) toks.push_back(f);
+        Args a{std::move(toks)};
+        bool ok = false; std::string err;
+        parse(a, ok, err);
+        SR_ASSERT_FALSE(ok);
+        SR_ASSERT(!err.empty());
+        // 报错必须点名真实原因（cmdline.cpp 互斥块："golden 路径走 renderGoldenScene*"），
+        // 否则文案退化成泛泛"参数冲突"仍然全绿（M7.11 T2 评审卫生，Review Focus 1 的下半场）。
+        SR_ASSERT(err.find("renderGoldenScene") != std::string::npos);
+    }
+    // 反面对照：旗标 + 普通离屏是**合法**的（否则上一段可能只是"什么都报错"）
+    Args fine{{"--view", "depth", "--offscreen", "--out", "x.bmp"}};
+    bool ok = false; std::string err;
+    parse(fine, ok, err);
+    SR_ASSERT(ok); SR_ASSERT(err.empty());
+}
+
+SR_TEST(cmdline_timing_coexists_with_bench) {
+    // 两者都是"要数字"的入口，口径不同（drawRange 分段 vs 整帧），不互斥。
+    Args a{{"--bench", "10", "--timing"}};
+    bool ok = false; std::string err;
+    const auto o = parse(a, ok, err);
+    SR_ASSERT(ok); SR_ASSERT(err.empty());
+    SR_ASSERT(o.timing); SR_ASSERT_EQ(o.bench, 10);
+}

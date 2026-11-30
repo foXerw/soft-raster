@@ -18,11 +18,12 @@
 - **反目标：与 golden 入口混用**。`--view/--wireframe/--backfaces/--timing` 与 `--golden-write*` / `--emit-checker-tga` **互斥**，冲突即报错——golden 路径走 `renderGoldenScene*` 函数，**根本不读 `g_viewMode`**，静默忽略比报错危险得多（Ruling 38 同因）。
 - **C4**：`<windows.h>` 只在 `src/app/`；`parseViewMode` 进 `view_mode.cpp`（该 TU 已被 tests 链接，M6.5 先例）。
 - **`parseViewMode` 与 `parseShadeMode` 必须不同形**：后者"非法值回默认"（`scene.cpp:163-168`），前者"非法值必须报错"——CLI 上静默回退意味着"回归跑的是 COLOR 而你以为在测 OVERDRW"。注释里写这条区别。
-- **两套名字不许合并**：输入名是 `color/depth/gray/normal/overdraw`（小写、全称），HUD 显示名是 `COLOR/DEPTH/GRAY/NORMAL/OVERDRW`（大写、`OVERDRW` 是 7 字符的位图字体宽度预算）。复用 `planView(...).name` 当输入接口会把显示契约变成 CLI 契约。
+- **两套名字不许合并**：输入名是 `color` / `depth` / `gray` / `normal` / `overdraw`（小写、全称；报错文案里连写的形式一律用竖线分隔 `color|depth|gray|normal|overdraw`，那串是**契约**、测试断言它），HUD 显示名是 `COLOR/DEPTH/GRAY/NORMAL/OVERDRW`（大写、`OVERDRW` 是 7 字符的位图字体宽度预算）。复用 `planView(...).name` 当输入接口会把显示契约变成 CLI 契约。
 - **零警告地板**：MSVC `/W4 /utf-8`、GNU `-Wall -Wextra -ffp-contract=off`。
-- **行数中性**：改既有注释时保持行数（`docs/guide` 对 `main.cpp` 有 34 条、对 `cmdline.cpp` 有若干 `file:line` 引用）。加代码不可避免地理赔不了 ⇒ 收尾任务统一重锚。
+- **行数中性**：改既有注释时保持行数（`docs/guide` 对 `main.cpp` 有 **31 处出现 / 29 个不同的 (文件:行号) 对**，口径 `docs/guide/*.md`、`src/app/` 前缀与裸文件名两种写法都计入，命令 `grep -o 'main\.cpp:[0-9]\+' docs/guide/*.md | wc -l`（对数再 `| sort -u`）；`docs/notes/` 另有 **18 处**（`cf843a8` 上实测快照，口径含 `tests/main.cpp` 的同名命中、已计入；该数随 notes 追加而增长，只作参考、判据是命令本身：`grep -rho 'main\.cpp:[0-9][0-9,-]*' docs/notes/ | wc -l`）。旧值"34 条"不可复现、修复波首稿的"17 处"也被自身追加作废（微型补波改正），计数教训见 notes 的 M7.11 待办小节；对 `cmdline.cpp` 有若干 `file:line` 引用）。加代码不可避免地理赔不了 ⇒ 收尾任务统一重锚。
 - **用例数口径 = 测试二进制打印的执行条数**（起点 **505**）。
 - **新文件**：本计划**不新建任何文件**，所以 `CMakeLists.txt` 不该出现在 diff 里。
+  - **终审修复波放宽（主控裁定 2026-11-30）**：唯一例外是 `scripts/verify-m711-debug-flags.sh`——旗标生效性证据原只活在 gitignored 报告里，不补这条可重跑的关系校验，M8 的后端一致性工作就没有任何 debug 视图守卫；脚本走黑盒 CLI 断言、不接入 CMake/CTest，`CMakeLists.txt` 仍不进 diff。
 - **验证纪律四条**：① 每个新测试配变异验证，**abort 不算证据**；② 构建失败时绝不读测试结果（规程 A 已内置）；③ Release 一律 `--clean-first`；④ 生成 golden 前必须产品方肉眼验收（本计划不生成）。
 - **一个文件同一时刻只有一个代理在写**；代理声称交付时先确认文件真在盘上。
 
@@ -177,15 +178,20 @@ SR_TEST(cmdline_rejects_unknown_view) {                  // Review Focus 3
 
 SR_TEST(cmdline_rejects_debug_flags_with_golden_entries) {   // Review Focus 1
     // golden 路径走 renderGoldenScene*，根本不读 g_viewMode ⇒ 让这些旗标"生效"等于静默忽略。
-    struct Case { const char* flags[4]; };
-    const Case cases[] = {
-        {{"--view", "overdraw", "--golden-write", "x.bmp"}},
-        {{"--wireframe", "--golden-write-textured", "x.bmp"}},
-        {{"--timing", "--golden-write-lit", "x.bmp"}},
-        {{"--backfaces", "--emit-checker-tga", "x.tga"}},
+    // 每组**直接列字面量**，别用固定长度的 const char* 数组装可变个数的 token：
+    // 数组留空的那格是 nullptr，进 std::string(nullptr) 是 UB —— 初稿这么写过，
+    // 症状是测试二进制**段错误**（不是断言红），差点被当成"用例挂了"。
+    //（终审修复波补一句：**逐槽显式跳过 nullptr 的**固定长度数组形状同样可接受——盘上
+    // shipped 版本正是 `const char* flags[4]` + `if (f != nullptr)` 守卫并经评审接受，
+    // 禁令针对的是"不带守卫地"把 nullptr 喂进 std::string；勿拿本注释去"修"那个正确测试。）
+    const std::vector<std::vector<const char*>> cases = {
+        {"--view", "overdraw", "--golden-write", "x.bmp"},
+        {"--wireframe", "--golden-write-textured", "x.bmp"},
+        {"--timing", "--golden-write-lit", "x.bmp"},
+        {"--backfaces", "--emit-checker-tga", "x.tga"},
     };
     for (const auto& c : cases) {
-        Args a{{c.flags[0], c.flags[1], c.flags[2], c.flags[3]}};
+        Args a{std::vector<std::string>(c.begin(), c.end())};
         bool ok = false; std::string err;
         parse(a, ok, err);
         SR_ASSERT_FALSE(ok);
@@ -231,6 +237,8 @@ SR_TEST(cmdline_timing_coexists_with_bench) {
 
 **这个任务没有单元测试层**（`main.cpp` 不在 `soft_raster_tests` 的源列表里，`CMakeLists.txt:93-149`），所以证据全部来自 CLI 的 md5 关系。**不许为了"有测试"去给 main.cpp 造接缝**——那是休眠接口那一族的另一种形态。
 
+**终审修复波放宽（主控裁定 2026-11-30）**："本里程碑不新增文件"为 `scripts/verify-m711-debug-flags.sh` 让路——替代方案是把 md5 关系的证据永远留在 gitignored 报告里，让 M8 的后端一致性工作没有任何可重跑的调试视图校验；脚本是黑盒 CLI 断言，**没有**给 `main.cpp` 造任何接缝，本条反目标原样有效。
+
 - [ ] **Step 1: 落地四个全局**（离屏与窗口**同一套**，spec §4.3）
 
 ```cpp
@@ -272,15 +280,21 @@ $S --view overdraw --out /tmp/o1.bmp     >/dev/null
 $S --view overdraw --out /tmp/o2.bmp     >/dev/null
 $S --wireframe   --out /tmp/w.bmp        >/dev/null
 $S --timing      --out /tmp/t.bmp        >/dev/null
-$S --backfaces   --out /tmp/b0.bmp       >/dev/null      # 无 --obj ⇒ 立方体 ⇒ 应有变化
+$S --backfaces   --out /tmp/b0.bmp       >/dev/null      # 无 --obj ⇒ 立方体；COLOR 下**必然与 a 相同**（背面被深度挡住，M2 notes §4），所以生效性证据在下面两行
+$S --view overdraw --out /tmp/ov0.bmp    >/dev/null      # overdraw 数的是覆盖片元（含被深度拒掉的）
+$S --view overdraw --backfaces --out /tmp/ov1.bmp >/dev/null
 $S --backfaces --obj assets/obj/twomats.obj --out /tmp/b1.bmp >/dev/null
 $S --obj assets/obj/twomats.obj --out /tmp/b2.bmp >/dev/null
-md5sum /tmp/a.bmp /tmp/d.bmp /tmp/g.bmp /tmp/o1.bmp /tmp/o2.bmp /tmp/w.bmp /tmp/t.bmp /tmp/b0.bmp /tmp/b1.bmp /tmp/b2.bmp
+md5sum /tmp/a.bmp /tmp/d.bmp /tmp/g.bmp /tmp/o1.bmp /tmp/o2.bmp /tmp/w.bmp /tmp/t.bmp /tmp/b0.bmp /tmp/ov0.bmp /tmp/ov1.bmp /tmp/b1.bmp /tmp/b2.bmp
+$S --bench 20 --backfaces 2>&1 | grep -E "\[bench\]"
+$S --bench 20 2>&1 | grep -E "\[bench\]"
 ```
 Expected，逐条判定并写进报告（**只贴 md5 不算判定**）：
 - `o1 == o2`（确定性）；`a` 与 `d`/`g`/`w` 两两不同（旗标真生效）；
 - **`t == a`**（W1：`--timing` 不产生像素差）；同时那次运行的 stdout 里必须有 `[timing]` 行——把整段输出贴进报告；
-- `b0 != a`（`--backfaces` 在立方体上真生效）；**`b1 == b2`**（带 `--obj` 时是 no-op，Review Focus 5 的钉）；
+- **`b0 == a` 是正确结果，不是 bug**（Task 3 实测证伪了原预期）：COLOR 视图 `depthTest=true`，闭凸立方体的背面必然被正面挡住 ⇒ 关掉剔除**看不见**。生效性改用两个**看得见**的证据：① `--view overdraw --backfaces` 与 `--view overdraw` 的 md5 **必须不同**（overdraw 数的是覆盖片元，被深度拒绝的也算 ⇒ 背面可见）；② `--bench` 打印的片元计数在带/不带 `--backfaces` 时不同（实测 15014 → 22820）。
+- **`b1 == b2`**（带 `--obj` 时 `--backfaces` 是 no-op，Review Focus 5 的钉）；
+- 为什么不用 COLOR 差当锚：**开放网格的背面本来就可能可见**，那条断言对夹具形状敏感；overdraw/片元计数对"覆盖了多少次"是单调的，闭网格、开放网格都成立。
 - 锚 `a == 4d988faa…`（Step 4 已测）。
 
 - [ ] **Step 6: 窗口冒烟** — `./build/Debug/soft-raster.exe --width 640 --height 360 --view overdraw --wireframe --timing --auto-close 30; echo rc=$?` ⇒ rc=0、无 `[错误]`。窗口里第 4 行**应当出现**（这是离屏不画、窗口画的分界）。
@@ -295,6 +309,8 @@ Expected，逐条判定并写进报告（**只贴 md5 不算判定**）：
 - Modify: `README.md`（运行块加四个旗标示例 + 计时口径三行；**不改** 里程碑表 `M7` 行的 ✅）
 - Modify: `docs/notes/M7-交互打磨与调试视图.md`（追加一节：M7.11 补的 CLI 入口与"W1 为什么让离屏不画计时行"）
 - Modify: `docs/superpowers/specs/2026-11-28-soft-raster-m7-interaction-design.md`（§9 追加一条 M7.11 已落地的指针，行数中性，别改已批准段落）
+- Modify: `tests/unit/test_view_mode.cpp`（Task 1 评审留下的三条测试卫生，同文件顺手改，**不新增用例**）：① `parseViewMode_is_case_insensitive` 里补一行 `SR_ASSERT(app::parseViewMode("OVERDRAW", v));`——注释举了两个混合/全大写示例，断言只钉了 `"OverDraw"` 一个；② `parseViewMode_rejects_unknown_and_leaves_out_untouched` 里 `""`/`"wireframe"`/`"tile"` 三次调用**各自**跟一条 `out` 不变断言（现在是三次调用共享一次检查，理论上"某条失败路径恰好写 out"的变异能存活）；③ `src/app/view_mode.cpp:42` 那行 `"overdraw"` 的 `{` 与前四行对齐（纯空白，不改语义）。
+- Modify: `tests/unit/test_cmdline.cpp`（Task 2 评审留下的规格缺口，一条断言）：`cmdline_rejects_debug_flags_with_golden_entries` 现在只断言 `!ok && !err.empty()`，**没断言错误文案点名真实原因**（`cmdline.cpp:351-353` 写的是"golden 路径走 renderGoldenScene*，不读这些调试开关 ⇒ 会被静默忽略"）。在该循环里补一条 `SR_ASSERT(err.find("renderGoldenScene") != std::string::npos);`——否则将来把文案退化成泛泛的"参数冲突"仍然全绿，而"报错要说清真实原因"是 Global Constraints 里的一条硬要求。**不改断言以外的任何东西。**
 - Test: 无新增测试
 
 - [ ] **Step 1: README** 运行块加两行可复制示例（照 M6 行的既有排版）：`--view overdraw --wireframe` 出图、`--timing` 打印 stdout；并加口径三行（`T` 段=drawRange / 第一行 `N MS`=整帧 / `--bench total`=drawRange），**指向 `src/render/stats.h:31-38`** 这个真源而不是重述数字。

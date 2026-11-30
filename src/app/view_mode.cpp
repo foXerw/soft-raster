@@ -26,4 +26,21 @@ ViewPlan planView(ViewMode mode, sr::FragmentShaderFn defaultFS) {
     return {defaultFS, sr::DebugViewSink::View::Color, "COLOR"};
 }
 
+// CLI 输入名 → ViewMode（契约与"两套名字不合并""与 parseShadeMode 不同形"的理由见
+// view_mode.h 声明上方注释）。未知值 return false 且不写 out——不回默认。
+bool parseViewMode(const std::string& text, ViewMode& out) {
+    // ASCII 小写化（只做 A-Z：位图字体/CLI 契约都是纯 ASCII，<cctype> 反而带 locale 面）：
+    // 大小写不敏感是 spec §4.2 的输入契约，"OverDraw"/"OVERDRAW" 都须命中 overdraw。
+    std::string lower = text;
+    for (char& ch : lower) {
+        if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+    }
+    if (lower == "color")    { out = ViewMode::Color;    return true; }
+    if (lower == "depth")    { out = ViewMode::Depth;    return true; }
+    if (lower == "gray")     { out = ViewMode::Gray;     return true; }
+    if (lower == "normal")   { out = ViewMode::Normal;   return true; }
+    if (lower == "overdraw") { out = ViewMode::Overdraw; return true; }
+    return false;   // 含 HUD 名 "OVERDRW"：显示名不是输入名；out 一字不动
+}
+
 }  // namespace app

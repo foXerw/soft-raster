@@ -152,7 +152,7 @@ written 少，可能没覆盖、可能被深度拒、可能被 FS 丢——**比
 `--golden-write*` 调同一个函数（`src/scene/golden_scene.h:46-48`）。320×180 抓回归非画质（`golden_scene.h:13-16`）；
 完全确定：无随机无时间项（:12），姿态常量生产与测试共用（:25-29）；HUD 也进 golden，一次覆盖字体表、像素写入、
 打包顺序（`golden_scene.cpp:94-97`）。写出是**四个显式 flag，
-没有默认场景**（`src/app/cmdline.cpp:109-131`，Ruling 38；互斥 :294-301；`--golden-write-obj` 必须配 `--obj`，:305-307）
+没有默认场景**（`src/app/cmdline.cpp:136-158`，Ruling 38；互斥 :321-328；`--golden-write-obj` 必须配 `--obj`，:332-334）
 ——默认值会让"忘指定场景"把 M4 的图画进 M3 的路径，症状是"重新生成之后一切正常"（`assets/golden/README.md:14-16`）。
 
 比对只有一份循环（`tests/golden/golden.cpp:41-86`）：两份副本会让容差/报告/缺图行为只被改到一处，没被改的那份

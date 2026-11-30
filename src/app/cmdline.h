@@ -2,6 +2,9 @@
 
 #include <string>
 
+#include "app/view_mode.h"   // M7.11：--view 的取值域（ViewMode + parseViewMode）。该头不含 Win32，
+                             // 本文件被 tests 直接链接的 C4 前提不受影响（见下方注释）。
+
 namespace app {
 
 // 命令行选项。这个文件**不允许**包含任何 Win32 头（C4 的例外处理见计划 Task 0.6 Step 1）：
@@ -26,6 +29,15 @@ struct AppOptions {
     float distance = 5.0f;   // 轨道相机的初值（离屏渲染要确定性，所以必须能从命令行给）
     bool gradient = false;   // 背景用 M0 的全屏渐变（默认纯色 clear，因为渐变要吃掉一半帧预算）
     bool noFit = false;
+    // ---- M7.11.2：调试视图旗标（spec §4.2/§4.6）。默认值即"未指定"，Task 3 消费 ----
+    // 为什么必须带 viewGiven 而不是"用值判存在"：显式 `--view color` 的值等于默认 Color，
+    // 若只比对 `view != Color` 就区分不出"给了 color"与"根本没给"——golden 入口的互斥守卫
+    // 会漏掉 `--view color --golden-write …`（Review Focus 4），Task 3 的"旗标真生效"断言也失效。
+    app::ViewMode view = app::ViewMode::Color;   // 只在 viewGiven 为真时有意义
+    bool viewGiven = false;                       // 显式 --view color 也必须为真
+    bool wireframe = false;                        // --wireframe（初值，运行期 W 键仍可改）
+    bool backfaces = false;                        // --backfaces；§4.4：仅对程序立方体有效
+    bool timing = false;                           // --timing；与 --bench 口径不同、**不互斥**（§4.6）
     std::string goldenWrite;   // 非空 = 渲染 golden 场景（M3，无纹理）并写到这个路径
     // M4 的参考图有**自己的入口**，而不是给 --golden-write 加一个"场景选择"：
     // 带默认值的场景选择意味着"忘了指定场景"会把 M4 的图画进 M3 的路径（或反之），
