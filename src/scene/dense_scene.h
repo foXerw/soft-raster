@@ -53,7 +53,9 @@ int makeDenseShells(int triangleBudget, std::vector<Mesh>& out);
 // 用 kDenseShells 层密集壳渲染一帧（spec §3.8 的验收场景；与 renderGoldenScene* 同一
 // 形状的**生产函数**：测试与 CLI 调的是这一个函数，参考画面不是第二份实现——Ruling 39 先例）。
 // 状态：transformVS + blinnPhongPerPixelFS + goldenCheckerTexture()/goldenSampler()（三线性+mip）
-// + goldenLitRig() + litDefaultMaterialShade()，背景 goldenBackground。相机：对**最外层**壳的
+// + goldenLitRig() + litDefaultMaterialShade()。本函数**只清深度、不铺颜色背景**（R-P24）：
+// 底色归调用方（app 路径 = renderFrame 的纯色 clear；直接调用者自备干净 color）。
+// 相机：对**最外层**壳的
 // 包围盒做 fitCamera（与 --obj 路径同源，P24 同一个 fov 常量），姿态取 goldenView 的约定
 // （yaw=pitch=0 ⇒ eye 精确落在 +Z 轴上）。**不读任何 app 全局**（core 层，C4）：视图/sink/
 // HUD/线框缓冲都由调用方在 target 上接好，本函数只管往 target 里画。

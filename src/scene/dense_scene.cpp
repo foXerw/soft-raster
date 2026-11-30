@@ -50,14 +50,22 @@ int makeDenseShells(int triangleBudget, std::vector<Mesh>& out) {
 
 void renderDenseScene(int triangleBudget, RenderTarget& target, FrameStats* stats,
                       RenderBackend& backend) {
-    // 与 renderGoldenScene* 同一形状：深度清零 + 背景 → 建 PipelineState → 提交。
-    // 每层一次 draw call、半径升序提交的理由见头文件（DC=8 与顺序锚）。
+    // 深度清零 → 建 PipelineState → 提交（每层一次 draw call、半径升序提交的理由见
+    // 头文件，DC=8 与顺序锚）。R-P24：**颜色背景不再由夹具自铺**。旧稿在这里调
+    // goldenBackground（fillLinearGradient，逐像素 floor/lerp/encodeSRGB/writePacked，
+    // `patterns.cpp:7-24`），它每帧**重写**调用方刚 clear 过的整张 color 缓冲——720p 下
+    // 实测 40.2–42.2 ms/帧的"非 draw 常数税"（notes §① 双背景偏移表），让一个渐变生成器
+    // 决定了 Backend B 的 drawRange 门槛。颜色底色归**调用方**：app 路径由 renderFrame
+    // 的纯色 clear 负责（main.cpp:155，每帧必需、不冗余——不清底色则上一帧像素会残留），
+    // 直接调本函数的测试需自备干净的 color 缓冲。深度 clear 保留在这里：它是本函数
+    // 契约的一部分（对任意调用方成立，app 路径由此幂等）；renderFrame 帧首另有一次
+    // depth.clear（main.cpp:144），app 路径上的这次重复本任务不动（纯色 memset 量级，
+    // 不在 R-P24 要杀的逐像素渐变税里）。
     target.depth.clear();
-    goldenBackground(target.color);
 
     std::vector<Mesh> shells;
     makeDenseShells(triangleBudget, shells);
-    if (shells.empty()) return;  // 预算 ≤0 ⇒ 只清背景，不发明场景（makeDenseShells 契约 (3)）
+    if (shells.empty()) return;  // 预算 ≤0 ⇒ 只清深度、不发明场景（makeDenseShells 契约 (3)）
 
     PipelineState st;
     st.target = &target;
@@ -79,7 +87,8 @@ void renderDenseScene(int triangleBudget, RenderTarget& target, FrameStats* stat
     // 屏**，720p 上半径 ≈188px）：8 层加权 Σ(1−0.02k)² ≈ 6.94 ⇒ 满预算 10⁵ 时
     // fragmentsCovered ≈ 7.7×10⁵ 片元 ⇒ 按 M6 实测 177 ns/片元，A 单线程 ≈ 136 ms ≈
     // **7.4 fps**（不是 2 fps）。结论方向不变（A 过不了 15 fps 门、B 在某个线程数上跨过
-    // 它，门仍成立），但预估只用于选型——验收数字一律以 Task 1.3 的 Release 实测为准。
+    // 它，门仍成立），但预估只用于选型——验收数字一律以 notes §① 的 Release 实测为准
+    //（R-P24 改背景前=Task 1.3 基线表，改后=R-P24 重测表；本行旧稿只指了前者）。
     // 标号分工（补波补上，防下一个人引错）：**R-P17** 管覆盖率与 fps 预估（本段）；
     // **R-P18** 管另一件事——overdraw 均匀性锚按占比写，不是"整片等于 8"（spec §10.1）。
     OrbitCamera base;
