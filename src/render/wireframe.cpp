@@ -10,15 +10,24 @@
 namespace sr {
 namespace {
 
-// 整条边是否躺在画布某一侧之外：左右同判（两端都严格 <0，或都严格 >width），上下同理
-// ⇒ 一共 4 个半平面，几何的"同一侧"判据；穿入画布的边必有一端在界内，不会被误剔。
-// 欠账要说清：负侧两端都落在 (−0.5, 0) 这条半像素带里时，strokeLine 的 lroundf 仍能
-// 把它们归到合法的第 0 列（或第 0 行）、本可着墨，却也一起被剔——判据按简报的严格
-// x<0，且 drawRange 根本走不到这条带（裁剪后顶点投影落在 [0,width] 内），缝隙只可能是
-// 理论上的。（正侧无此问题：严格 >width 取整后必然 ≥width，即非法列。）
-inline bool whollyOutside(float a, float b, int hi) {
-    const float limit = static_cast<float>(hi);
-    return (a < 0.0f && b < 0.0f) || (a > limit && b > limit);
+// 整条边是否躺在**视口矩形**某一侧之外：下界同判（两端都严格 <lo，或都严格 >hi）⇒ 4 个半平面，
+// 几何的"同一侧"判据；穿入矩形的边必有一端在界内，不会被误剔。
+//
+// 为什么是视口局部 (lo,hi) 而不是绝对 [0,width]（M7 交接账⑥.3）：屏幕坐标出自 Viewport::project、
+// 已含 vp.x/vp.y 偏移，而旧判据拿这些绝对坐标去比 0 与 width，一旦偏移非零就在两侧同时错位：
+// 落在 [0,vp.x) 的边（视口左缘之外，本该剔）因不小于绝对 0 被留下；屏幕坐标在 [vp.width, vp.x+vp.width)
+// 的边（视口内该画的右半）反被偏小的绝对上界 width 误剔。偏移越大、错位越宽。tile 后端将开始构造带偏移
+// 的视口，故在源头把判据挪进视口局部。今天所有调用点偏移恒为 0（fromColorTarget 只填 width/height），
+// lo=0/hi=width 下与旧判据**逐位同判定**，改动对现有全部画面零影响（这条等价性由离屏帧 md5 锚钉）。
+//
+// 边界方向不许动：严格 "<lo" / ">hi"，即恰好落在 lo 或 hi 那条边**不**剔（与旧代码 "严格 <0/ >width"
+// 同向）。"x==hi 不剔"是既有画面依赖的方向，别顺手改成 "<=/ >="——那会改变现有像素并让 md5 锚响。
+//
+// 欠账要说清：负侧两端都落在 (lo-0.5, lo) 这条半像素带里时，strokeLine 的 lroundf 仍可能把它们归到
+// 合法列、本可着墨，却也一起被剔——判据按严格 "<lo"，且光栅路径根本走不到这条带（裁剪后顶点投影落在
+// 视口矩形内），缝隙只可能是理论上的。（正侧无此问题：严格 >hi 取整后必然 ≥hi+1，即非法列。）
+inline bool whollyOutside(float a, float b, float lo, float hi) {
+    return (a < lo && b < lo) || (a > hi && b > hi);
 }
 
 }  // namespace
@@ -32,6 +41,11 @@ void collectPolygonEdges(const ClipVertex* clipped, int n, const Viewport& vp, W
     // 永远出自同一次投影，将来谁要"顺手"另算深度，必须先明着破坏这个不变式。
     ScreenVertex sv[kMaxClippedVerts];
     for (int k = 0; k < n; ++k) sv[k] = vp.project(clipped[k]);
+    // 视口矩形的四条界（投影后坐标已含 vp.x/vp.y）：一次算好，别在每个顶点对里重复。
+    const float loX = static_cast<float>(vp.x);
+    const float hiX = static_cast<float>(vp.x + vp.width);
+    const float loY = static_cast<float>(vp.y);
+    const float hiY = static_cast<float>(vp.y + vp.height);
     for (int k = 0; k < n; ++k) {
         const ScreenVertex& a = sv[k];
         // k+1 mod n：轮廓就是 (0,1)..(n-2,n-1),(n-1,0) 这 n 个相邻对。它刻意不是按扇形
@@ -41,8 +55,8 @@ void collectPolygonEdges(const ClipVertex* clipped, int n, const Viewport& vp, W
         // 夹具分得开。契约措辞以 wireframe.h 为准。
         const ScreenVertex& b = sv[(k + 1) % n];
         // 平凡剔除的理由见 wireframe.h：步进器不夹坐标，巨型线段要靠这里挡住。
-        if (whollyOutside(a.pos.x, b.pos.x, vp.width)) continue;
-        if (whollyOutside(a.pos.y, b.pos.y, vp.height)) continue;
+        if (whollyOutside(a.pos.x, b.pos.x, loX, hiX)) continue;
+        if (whollyOutside(a.pos.y, b.pos.y, loY, hiY)) continue;
         out.segs.push_back(WireSegment{a.pos.x, a.pos.y, a.depth, b.pos.x, b.pos.y, b.depth});
     }
 }

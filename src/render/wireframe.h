@@ -58,6 +58,13 @@ struct WireframeBuffer {
 // 只剔"整条都在一侧外"的，跨边界的必须保留——画布内的部分是看得见的。
 // n<3 直接返回（防御：clipPolygonToFrustum 只会给 0 或 ≥3）；n 超过 kMaxClippedVerts
 // 同样直接返回——按下标投影与配对要读固定容量数组，越界读会当场踩内存，宁可整条不收集。
+//
+// 视口偏移的适用范围要说清（否则本函数的"局部剔除"会给人一种假的安全感）：vp.x/vp.y 目前只在
+// Viewport::project 与这里的剔除判据里生效；光栅范围的 extent 夹取走的是绝对 target 宽高
+// （triangle_setup.cpp:37 把 color.width/height 传给 buildTriangleGeometryChecked，不认 vp 偏移），
+// 所以一个带偏移的视口仍会把像素画到视口矩形之外。M8 分箱**故意不给视口设偏移**（几何阶段永远用
+// 全帧视口，tile 的边界由 tile pass 的 scissor=extent∩tileRect 提供，见 spec D4/D5），故这条不对称
+// 在 M8 内无人踩到；将来真要支持"视口内渲染"，必须连 extent 夹取一起改，否则症状是像素漏到视口外。
 void collectPolygonEdges(const ClipVertex* clipped, int n, const Viewport& vp, WireframeBuffer& out);
 
 // 帧末统一描边（必须在 sink 之后、HUD 之前调用，见 §4.1 Q1 与计划 Review Focus 1：
