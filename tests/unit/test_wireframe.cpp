@@ -525,8 +525,12 @@ SR_TEST(collect_polygon_edges_drops_edges_wholly_outside_each_of_the_four_sides)
     sr::WireframeBuffer buf;
     sr::collectPolygonEdges(q, 8, vp, buf);
     // 四条裁剪边各只被一侧剔：AB(两端 y=3<6 ⇒ 仅上)、CD(两端 x=26>24 ⇒ 仅右)、
-    // EF(两端 y=21>18 ⇒ 仅下)、GH(两端 x=6<8 ⇒ 仅左)；四条对角 BC/DE/FG/HA 跨入可见矩形 ⇒ 留。
-    // 旧绝对判据 [0,16]×[0,12] 只剔 CD/EF、却把 BC/DE/FG 误当右侧剔掉 ⇒ 本条此刻红（size 3≠4）。
+    // EF(两端 y=21>18 ⇒ 仅下)、GH(两端 x=6<8 ⇒ 仅左)。留下的四条对角里，DE/FG/HA 各真跨入
+    // 可见矩形；但 BC (24,3)->(26,9) 全程 x≥24、y≤3，**并不跨入**——它留下是逐轴半平面判据的
+    // 保守结果（BC 在 x 上只有一端 >24、在 y 上只有一端 <6，两根轴都凑不齐"两端同侧外" ⇒ 无判据
+    // 命中，交给 strokeLine 的 writePacked 目标边界去丢）。"角外的对角边不剔"是刻意的保守性。
+    // 旧绝对判据 [0,16]×[0,12]：BC/DE 因两端 x>16 被**右侧**误剔、FG 因两端 y(21,15)>12 被**下侧**
+    // 误剔，同时 AB(3 不小于绝对 0)与 GH(6 不小于绝对 0)反而漏剔 ⇒ 本条此刻红（旧 size 3≠4）。
     SR_ASSERT_EQ(static_cast<long long>(buf.size()), 4);
     // 条数一旦不对就别再按索引取边：MSVC 的 vector::operator[] 越界会 abort 掉整个 --only 运行，
     // 把"红在哪条断言"的证据连同后面的用例一起吞掉。条数对才逐条钉内容。

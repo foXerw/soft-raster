@@ -25,7 +25,9 @@ namespace {
 //
 // 欠账要说清：负侧两端都落在 (lo-0.5, lo) 这条半像素带里时，strokeLine 的 lroundf 仍可能把它们归到
 // 合法列、本可着墨，却也一起被剔——判据按严格 "<lo"，且光栅路径根本走不到这条带（裁剪后顶点投影落在
-// 视口矩形内），缝隙只可能是理论上的。（正侧无此问题：严格 >hi 取整后必然 ≥hi+1，即非法列。）
+// 视口矩形内），缝隙只可能是理论上的。（正侧无此问题：严格 >hi 取整后 ≥hi，而 hi 已在视口矩形
+// [lo,hi) 之外——零偏移下 hi==width 即非法列；带偏移下那一格由 tile pass 的 scissor 挡，剔除
+// 不会丢掉任何视口内的像素。）
 inline bool whollyOutside(float a, float b, float lo, float hi) {
     return (a < lo && b < lo) || (a > hi && b > hi);
 }
@@ -39,7 +41,14 @@ void collectPolygonEdges(const ClipVertex* clipped, int n, const Viewport& vp, W
     // FMA 收缩（gcc 显式 -ffp-contract=off；MSVC 靠默认 /fp:precise、CMakeLists 未设），
     // 同一输入两次算**逐位相同**——这里的讲究不是防浮点漂移，而是开销与单源：坐标与深度
     // 永远出自同一次投影，将来谁要"顺手"另算深度，必须先明着破坏这个不变式。
-    ScreenVertex sv[kMaxClippedVerts];
+    //
+    // 多留一格哨兵（kMaxClippedVerts + 1，**不是**"以防万一"）：上面的上界守卫若被删/放宽，
+    // n = kMaxClippedVerts+1 的投影写会落在 sv[kMaxClippedVerts] 这一格。让它**已分配**，测试才能
+    // 拿到确定性断言红（多收边），而不是越界 UB——Debug 的 /RTC1 报"栈被腐蚀"后是否 abort 因环境
+    // 而异、Release 无 /RTC1 且 /GS 未必触发、ASan 则 stack-buffer-overflow 直接 abort，这些都是
+    // "崩溃不算证据"的退化路径。哨兵把上界变异做成**跨构建配置都干净的红**。守卫本身不许删、不许放宽
+    // （n>kMaxClippedVerts 是上游违约，见 wireframe.h 契约）；这一格只为让违约可被断言证伪而存在。
+    ScreenVertex sv[kMaxClippedVerts + 1];
     for (int k = 0; k < n; ++k) sv[k] = vp.project(clipped[k]);
     // 视口矩形的四条界（投影后坐标已含 vp.x/vp.y）：一次算好，别在每个顶点对里重复。
     const float loX = static_cast<float>(vp.x);
