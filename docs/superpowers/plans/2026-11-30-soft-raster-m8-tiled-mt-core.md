@@ -309,7 +309,9 @@ class ThreadPool {
 }
 ```
 - `parallelFor` 是模板（`Fn` 要能内联，C5）⇒ 实现放头文件，`.cpp` 只放非模板部分（构造/析构/`enqueueRange`）。
-- 块切分：`chunks = min(count, workerCount())`，第 k 块 = `[k*count/chunks, (k+1)*count/chunks)`（整数除法；**余数落在最后一块（调用者）**，块大小至多差 1——原稿写"余数自然分给前几块"是错的，`count=10/chunks=3 ⇒ 3,3,4`，Task 3.1 评审手算证伪，R-P27）。**静态切分**，不做窃取（spec §6）。
+- 块切分：`chunks = min(count, workerCount())`，第 k 块 = `[k*count/chunks, (k+1)*count/chunks)`。**静态切分**，不做窃取（spec §6）。
+  - **余数怎么分（R-P28：原稿"分给前几块"错，我 R-P27 的订正"落在最后一块"同样错——两个版本都是把 `r=1` 的特例当全称）**。正确表述：块大小恒为 `q` 或 `q+1`（`q = count/chunks`，**至多差 1**），**恰好 `r = count mod chunks` 个块各得 +1**，其分布是 `floor((k+1)r/chunks) − floor(kr/chunks)`，即**准均匀摊开**、末块必含其一。实测（`python` 算 `beginOf` 差分）：`10/3 ⇒ 3,3,4`（r=1，全在末块）、`11/3 ⇒ 3,4,4`（r=2，块 1 也得 1）、`1000/7 ⇒ 142,143×6`（r=6，六个块各得 1）、`100/7 ⇒ 14,14,14,15,14,14,15`（r=2）。⇒ 任何"余数全在末块/全在前几块"的说法都是假命题。
+  - 另一条不变式：`chunks = min(count, workers)` ⇒ `chunks ≤ count` ⇒ **每块至少 1 个索引**（不会出现空块；`count=2, workers=7` 走的是 `chunks=2`，不是 7）。
 
 - [ ] **Step 1: 写失败用例**（Review Focus 6）
 ```cpp
