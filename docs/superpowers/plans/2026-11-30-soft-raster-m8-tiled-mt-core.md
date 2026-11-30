@@ -577,6 +577,24 @@ SR_TEST(obj_golden_under_backend_b_is_byte_identical_to_a)
 
 ---
 
+## 计划（二）必须携带的账（gitignored ledger 之外的一份，防止工作区删除即失忆）
+
+M8.1 收尾时仍未关闭的条目。**全部归计划（二）**（理由：它们都落在 `src/app/*` 与 HUD/键位/视图这一族，而计划（二）本来就是"表露与验收"的波；在本计划里插一轮 app 补波会让文件集划定更碎）。计划（二）的任务表必须逐条认领，不许再次顺延。
+
+| # | 条目 | 级别 | 出处 |
+|---|---|---|---|
+| C1 | **R-P22**：`--dense` 下按 `V` 键仍能进 NORMAL（`main.cpp` 的 V 循环对 dense 无感知）⇒ 画面 lit、HUD 写 `VIEW NORMAL`。R-P21a 只堵了命令行那一半。修法：抽 `scene.cpp` 可单测的 `nextViewMode(ViewMode, bool denseActive)`，dense 下跳过 Normal + 真值表用例 | Important（标签撒谎族） | Task 1.4 复审 out-of-scope；M8.1 补波复审 |
+| C2 | `main.cpp:501`：dense 下按 `B` 打印"（只作用于程序立方体）"，而 dense 根本没画立方体 ⇒ 文案偏乐观（HUD 的 `BACK` 位已压住，终端这句未压） | Minor（同族） | M8.1 补波复审 |
+| C3 | `main.cpp:190` 注释"它自清深度、**自铺 golden 背景**"已失真（Task 1.4 删掉了自铺） | Minor（假注释） | Task 1.4 复审 Minor 1 |
+| C4 | notes §① 把 `depth.clear ×2` 概括进"每帧必需项"，与 `dense_scene.cpp` 注释（app 路径那次是重复、本任务不动）口径微抵 ⇒ 改一句"第二次是契约保留的幂等重复" | Minor | Task 1.4 复审 Minor 3 |
+| C5 | 像素闸的取证措辞可从"抽样 + 计数相等"升级为"全量 `D == S`，且旧帧底色计数 = 0"（复审员已独立证出集合级相等） | Minor | Task 1.4 复审 Minor 4 |
+| C6 | `%5` 魔数与第 6 视图（TILEBIN）绑定；`isfinite` 族；左右键各持 `SetCapture` | spec §4 #12/#13/#14 | M7 notes「M8 顺带」 |
+| C7 | 性能表（A/B × 线程数 × 场景）、观察者效应重测、肉眼门、`docs/guide` 与 README 的重锚 | spec §5.5–5.8 | 本计划范围外 |
+
+**已裁定不动作**：dense HUD 第二行含 `UNRECOGNIZED 0`（Task 1.4 复审列为"既有漂移"）——那是第二行的固定格式在打印一个真实的 0 计数（无导入模型 ⇒ 0 条未识别 MTL 指令），不是撒谎也不是漂移。裁定：不改，记此以免下一个人再去"修好"它。
+
+---
+
 ## 收尾（本计划范围内）
 
 - [ ] **全套两侧构建**：MSVC Debug + Release（`--clean-first`）+ g++（`build-gcc`），三处 `ctest --timeout 60` 全绿，零警告。
