@@ -6,6 +6,7 @@
 #include <cstring>
 #include <vector>
 
+#include "app/scene.h"   // SceneState.modelLabel / setDenseFixtureLabel（scene.cpp 无 Win32，可被 tests 链接）
 #include "harness.h"
 #include "math/vec.h"
 #include "render/render_backend.h"
@@ -134,7 +135,10 @@ SR_TEST(dense_shells_zero_or_negative_budget_yields_empty_not_a_crash) {
 //    结构不变，同心/升序/±5% 预算/法线属性四条全绿，只有本锚的字面量 rInner=0.86 与
 //    step=0.02 红（实测 2 处断言红）。
 //  * kDenseShells 8→16：per=500⇒slices=22（偶数 ⇒ 同心副锚仍绿）、总 7744 仍落
-//    [7600,8400]，四条全绿，只有本锚的字面量红（实测 3 处：常量 8、size 8、rInner 0.86）。
+//    [7600,8400]，dense_shells 套件内四条全绿，只有本锚的字面量红（实测 3 处：常量 8、
+//    size 8、rInner 0.86）。注意"四条全绿"的范围**只在 dense_shells 套件内**：全套件下
+//    dense_scene_covers 的占比锚在 →16 时同样红（r_min→0.70 ⇒ 占比→≈0.47 < 66%），
+//    那正是占比锚有牙的证据，不是本锚的功劳被分薄。
 // 旧证明曾写"kDenseShells 8→4 四条全绿"——**错**：8→4 时 per=2000⇒slices=45 恰为奇数，
 // 用例 1 的同心副锚（boundCenter，容差 1e-5）会红出 center.x≈1.1e-3（实测 4 处）。那是
 // 网格奇偶的巧合，不是锚的功劳；锚的正当性由上面两个**真隐形**变异承载（假注释比无注释危险）。
@@ -218,24 +222,32 @@ SR_TEST(dense_scene_covers_the_silhouette_about_shell_count_times) {
     // 全帧缓冲 ⇒ 总和必须严格相等。uint8 饱和在 255 档，本夹具上限 8 碰不到。
     SR_ASSERT_EQ(stats.fragmentsCovered, sum);
 
-    // **顺序锚**（变异①的真捕手）：内层先画 ⇒ 每个外层片元都比深度缓冲里的内层更近
-    // ⇒ 零深度拒绝、covered 全部走到 shading。把提交顺序反转（外层先画）后 7 层全被
-    // 深度拒掉，这两条当场红（fragmentsShaded 掉到 ≈1/8）。注意 brief 原话"反转后
-    // max==kDenseShells 红"在"覆盖即计"语义下不成立——反转动的是深度拒绝，不是覆盖，
-    // 所以顺序证据必须挂在这里（实测见 Task 1.2 报告）。
+    // **顺序锚**（变异①的真捕手，评审修复轮 1 判为"正确且完备"）：内层先画 ⇒ 每个外层
+    // 片元都比深度缓冲里的内层更近 ⇒ 零深度拒绝、covered 全部走到 shading。把提交顺序
+    // 反转（外层先画）后内壳全被深度拒掉，这两条当场红——实测 shaded 掉到 3032（恰等于
+    // 外层覆盖面积）、rejected=17740，且 covered − shaded == depthRejected 严格成立
+    //（3032 + 17740 = 20772；blinnPhongPerPixelFS 永不 discard，该恒等式由评审独立核实）。
+    // 两条已被证伪的旧预期都记录在此，防止下一个人再照抄：brief 原话"反转后
+    // max==kDenseShells 红"在"覆盖即计"语义（render_backend.cpp:86）下不成立——反动的
+    // 是深度拒绝不是覆盖；任务书另一句"反转后 trianglesRasterized 变小"同样不成立——
+    // rasterized 计在 Setup 接受之后，与深度/顺序无关。
     SR_ASSERT_EQ(stats.fragmentsDepthRejected, 0);
     SR_ASSERT_EQ(stats.fragmentsShaded, stats.fragmentsCovered);
 
-    // 占比锚（事实 1）：冠孔与壳间环带都在，"整片 8 档"字面不可达（R-P14），但**多数**
-    // 覆盖像素必须落 8 档。下界不是拍的：overdraw==8 的像素 ⊇ {最内层盘 ∩ |y| ≤ 0.86·r_min·R}
-    //（该区域内 8 层都覆盖、且都在每层可见冠孔的下缘之外——冠孔下缘在 0.86·r_i·R ≥ 0.86²·R，
-    //  r_min = 1 − 0.02·7 = 0.86，冠角 π/stacks = 22.5°，cos22.5° ≈ 0.924）。面积比
-    //  ≥ (0.86²π − 2·弓形) / π ≈ 0.69。实测 **71.9%**（2180/3032，160×120/budget1600，
-    //  MSVC Debug）；66% 是给像素化与两侧 libm 差异留了 ~6pp 余量的下界。
+    // 占比锚（事实 1；推导按 R-P17/R-P18 修复轮 1 改写——旧版把 28% 缺口归因于冠孔、
+    // 还把 r_min/r_max=0.86 当 cos(22.5°) 用，是假陈述，会误导下一个调参的人）：
+    // "整片 8 档"字面不可达（R-P14），但多数覆盖像素必须落 8 档。**主导项是壳间环带**：
+    // 8 层同心球的轮廓半径不同（屏幕半径 ∝ r_i），只有最内层盘（r_min = 1 − 0.02·7 = 0.86）
+    // 之内才被全部 8 层覆盖 ⇒ at8/covered ≈ 最内盘面积/最外盘面积 ≈ 0.86² ≈ 0.74（上界）。
+    // 实测 **71.9%**（2180/3032，160×120/budget1600，MSVC Debug；g++ 侧同断言绿）。
+    // 极冠孔的贡献 **< 0.5pp**，不是那 2pp 缺口的大头：eye@+Z 下北极投影贴在轮廓上缘、
+    // 孔区与轮廓外背景连通 ⇒ 不是盘中央的封闭洞（与 m6_lit_sphere 把极转进盘内的肉眼
+    // 差异同源）。下界 66%：0.74 再扣掉透视/边缘像素化/两侧 libm 差异后仍有 ~8pp 余量。
+    // 这条**有牙**（修复轮 1 取证）：kDenseShells 8→16 ⇒ r_min=0.70 ⇒ 占比→≈0.47 ⇒ 本断言红。
     SR_ASSERT(covered > 0);
     SR_ASSERT(static_cast<long long>(atShells) * 100 >= 66 * covered);
-    // 非均匀性也在场（冠孔与环带的存在证明）：全落 8 档意味着"孔不存在"的旧假陈述复活，
-    // 这条把它钉成可见；同时它给上一行的占比断言兜底（covered==atShells 时占比退化成 1）。
+    // 非均匀性也在场（壳间环带的存在证明，孔只是配角）：全落 8 档意味着"环带不存在"的
+    // 假陈述复活；这条同时给上一行的占比断言兜底（covered==atShells 时占比退化成 1）。
     SR_ASSERT(atShells < covered);
 }
 
@@ -259,4 +271,24 @@ SR_TEST(dense_scene_is_deterministic_across_two_runs) {
     SR_ASSERT_EQ(s2.drawCalls, s1.drawCalls);
     SR_ASSERT_EQ(s2.fragmentsCovered, s1.fragmentsCovered);
     SR_ASSERT_EQ(s2.fragmentsShaded, s1.fragmentsShaded);
+}
+
+// 修复轮 1 · 评审 Important #1：HUD 第二行的模型标签必须跟着画面走。dense 分支画的是
+// 8 层同心壳，标签若仍显示兜底的 CUBE 就是"标签撒谎"（M7 BACK 位、R-P19 同族规矩）。
+// 赋值收在**被 tests 链接的 scene.cpp** TU 里（main.cpp 不在链接范围），所以删掉赋值
+// 会被本用例断言级抓到——肉眼验收不再是这条规矩的唯一守门人。
+SR_TEST(dense_scene_hud_label_says_dense_not_cube) {
+    app::SceneState scene;
+    app::AppOptions opts;
+    SR_ASSERT(scene.modelLabel == "CUBE");            // 兜底基线（scene.h 字段默认值）
+    opts.denseTriangles = 4000;
+    app::setDenseFixtureLabel(scene, opts);
+    SR_ASSERT(scene.modelLabel == "DENSE");           // 夹具在画时标签必须说实话
+    // 门收在 helper 自己：denseTriangles==0 时**一个字段都不许碰**（立方体/OBJ 的标签
+    // 由各自路径管理，夹具 helper 不许越界改写——"没给旗标 ⇒ 一行代码都不该走到"的 HUD 侧对应物）。
+    app::SceneState objLike;
+    objLike.modelLabel = "thing.obj";
+    app::AppOptions off;
+    app::setDenseFixtureLabel(objLike, off);
+    SR_ASSERT(objLike.modelLabel == "thing.obj");
 }

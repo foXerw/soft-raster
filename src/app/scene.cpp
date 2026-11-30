@@ -266,6 +266,13 @@ void initSceneLighting(SceneState& scene, const AppOptions& o) {
     scene.baselineRig = scene.rig;
 }
 
+// 修复轮 1 · 评审 Important #1（声明处有完整理由）：--dense 在画 ⇒ 第二行标签 DENSE。
+// 门（denseTriangles>0 才动）收在这里而不是 main.cpp 的调用点，让两个方向都可单测：
+// 给了旗标必须改标签（防撒谎），没给旗标必须**不碰**标签（防越界改写 OBJ/CUBE 路径）。
+void setDenseFixtureLabel(SceneState& scene, const AppOptions& o) {
+    if (o.denseTriangles > 0) scene.modelLabel = "DENSE";
+}
+
 // P103 的门收进一处：只有成功载入才重应用光照。R 与拖放都走它（此前是 main.cpp 两处
 // 重复的 if），于是"失败载入不复位光/模式"从肉眼门变成可单测的不变式（P110）。
 void reloadObjScene(SceneState& scene, const AppOptions& o, const std::filesystem::path& objPath,

@@ -895,3 +895,68 @@ SR_TEST(cmdline_allows_dense_with_backend_and_view_flags) {
     SR_ASSERT(o.offscreen);
     SR_ASSERT(o.out == "d.bmp");
 }
+
+SR_TEST(cmdline_rejects_dense_with_fixture_overridden_flags) {
+    // R-P19（修复轮 1 评审，控制器裁定按互斥报错而不是"注明"）：夹具硬编码
+    // phong + 三线性 + lit rig + fit 相机 + 纯色背景 + 默认剔除，下面这批旗标传进去
+    // 会被**无声吞掉**——回归的人会以为自己在测 gouraud/自定义光下的并行性能，这比
+    // HUD 标签撒谎更危险。判例同 Ruling 38 / M7.11 Review Focus 1：静默忽略必须报错，
+    // 且文案点名是哪两个旗标冲突。
+    // **逐个**覆盖（不只测代表）：每个被拒旗标 + --dense ⇒ 红，且 err 点名 --dense 与它。
+    const std::vector<std::vector<std::string>> overridden = {
+        {"--shade", "gouraud"},
+        {"--key-color", "1", "0", "0"},
+        {"--key-dir", "0", "1", "0"},
+        {"--key-intensity", "0.5"},
+        {"--point-color", "0", "1", "0"},
+        {"--point-pos", "1", "2", "3"},
+        {"--point-intensity", "0.2"},
+        {"--ambient", "0.5"},
+        {"--ambient-color", "1", "1", "0"},
+        {"--attenuate"},
+        {"--attenuate-radius", "2"},
+        {"--backfaces"},
+        {"--no-fit"},
+        {"--gradient"},
+        {"--yaw", "0.2"},
+        {"--pitch", "0.1"},
+        {"--distance", "3"},
+    };
+    for (const auto& extra : overridden) {
+        std::vector<std::string> toks{"--dense", "4000"};
+        toks.insert(toks.end(), extra.begin(), extra.end());
+        Args a{std::move(toks)};
+        bool ok = false;
+        std::string err;
+        parse(a, ok, err);
+        SR_ASSERT_FALSE(ok);
+        if (err.find("--dense") == std::string::npos || err.find(extra[0]) == std::string::npos) {
+            std::printf("[dense-mutex] %s 的报错文案没点名冲突双方: %s\n", extra[0].c_str(), err.c_str());
+        }
+        SR_ASSERT(err.find("--dense") != std::string::npos);
+        SR_ASSERT(err.find(extra[0]) != std::string::npos);
+    }
+    // "给了 = 给了"，与值是否等于默认无关（M7.11 Review Focus 4 的 viewGiven 判例）：
+    // --shade phong --yaw 0 与默认值逐位相同，但意图被表达过，同样必须拒——否则判据
+    // 退化成"和默认比数值"，而 --yaw 0 正是"我要正视"的显式声明。
+    {
+        Args a{{"--dense", "4000", "--shade", "phong", "--yaw", "0"}};
+        bool ok = false;
+        std::string err;
+        parse(a, ok, err);
+        SR_ASSERT_FALSE(ok);
+        SR_ASSERT(err.find("--shade") != std::string::npos);
+    }
+    // 反面对照（M7.11 既有判据：拒绝清单必须有对应的合法清单，否则"什么都报错"也全绿）：
+    // --dense 与"夹具真的消费/不冲突"的旗标组合必须原样合法。
+    {
+        Args a{{"--dense", "4000", "--backend", "b", "--threads", "2", "--view", "overdraw",
+                "--offscreen", "--frames", "2", "--width", "320", "--height", "180",
+                "--out", "d.bmp", "--wireframe", "--timing"}};
+        bool ok = false;
+        std::string err;
+        parse(a, ok, err);
+        SR_ASSERT(ok);
+        SR_ASSERT(err.empty());
+    }
+}

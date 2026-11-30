@@ -70,9 +70,15 @@ void renderDenseScene(int triangleBudget, RenderTarget& target, FrameStats* stat
 
     // 相机：对最外层壳的包围盒做 fit，姿态 = goldenView 约定（eye 在 +Z）。
     // 为什么用 fit 而不是抄 golden 的 kGoldenCamZ=5.0：夹具的屏幕覆盖率是 fps 分母的
-    // 前提（spec §3.8 的 44% 预估按 fit 算），fit 让"贴着棋盘的球"对任意 target 尺寸
-    // 都成立；写死距离会让 160×120 的小 target 上球只占一角，overdraw 断言直接失真。
-    // aspect 取 target 的真实宽高比（golden 用 320×180 常量，这里 target 由调用方定）。
+    // 前提，fit 让"贴着棋盘的球"对任意 target 尺寸都成立；写死距离会让 160×120 的小
+    // target 上球只占一角，overdraw 断言直接失真。aspect 取 target 的真实宽高比。
+    // 覆盖率与 fps 的量级是**预估算**（R-P18：旧稿"每层铺满屏/44%/≈2fps"是错账——fit
+    // 按包围球走，球的 bounds 半径 = AABB 半对角线 r√3〔bbox.h:28〕，distance =
+    // r√3/sin(30°) = 3.464r〔fit.h:61〕⇒ 外层轮廓屏幕半径 ≈0.52 倍半高 ⇒ 面积 ≈**12%
+    // 屏**，720p 上半径 ≈188px）：8 层加权 Σ(1−0.02k)² ≈ 6.94 ⇒ 满预算 10⁵ 时
+    // fragmentsCovered ≈ 7.7×10⁵ 片元 ⇒ 按 M6 实测 177 ns/片元，A 单线程 ≈ 136 ms ≈
+    // **7.4 fps**（不是 2 fps）。结论方向不变（A 过不了 15 fps 门、B 在某个线程数上跨过
+    // 它，门仍成立），但预估只用于选型——验收数字一律以 Task 1.3 的 Release 实测为准。
     OrbitCamera base;
     base.yaw = 0.0f;
     base.pitch = 0.0f;   // eye = target + (0,0,distance) ⇒ 精确落在 +Z（goldenView 的约定）

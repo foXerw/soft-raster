@@ -156,6 +156,15 @@ void initSceneLighting(SceneState& scene, const AppOptions& o);
 void reloadObjScene(SceneState& scene, const AppOptions& o, const std::filesystem::path& objPath,
                     int width, int height);
 
+// 修复轮 1 · 评审 Important #1：`--dense` 在画时 HUD 第二行的模型标签必须是 "DENSE"。
+// modelLabel 的字段注释写着"跟着画面上的模型走"（scene.h 的 SceneState::modelLabel），
+// 而 dense 分支不改 scene.model（仍为 nullptr），照默认值显示 "CUBE" ⇒ 标签撒谎——
+// M7 的 BACK 位、R-P19 与它是同一条"标签不许撒谎/静默忽略比报错危险"规矩的三兄弟。
+// 赋值收在**被 tests 链接的本 TU**（main.cpp 不在 tests 链接范围），于是"删掉赋值"被
+// dense_scene_hud_label_says_dense_not_cube 断言级抓到，肉眼验收不再是这条规矩的唯一
+// 守门人。denseTriangles==0 时一个字段都不碰（立方体/OBJ 路径的标签归各自管）。
+void setDenseFixtureLabel(SceneState& scene, const AppOptions& o);
+
 // M7.6：分阶段耗时的 HUD 文本（"TIMING V … C … S … R … T … ms"）。纯字符串组装
 // （shadeHudLine 先例：main.cpp 只负责画），空 FrameStats 也是合法输入 —— HUD 在
 // stats 还没写时也得能画。五段口径见 scene.cpp 定义处注释（与 --bench 表一致）。

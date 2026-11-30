@@ -192,6 +192,9 @@ void renderFrame(sr::RenderTarget& target, float phase, const std::string& statu
         // renderFrame 按 --view 接进 target（第 175-185 行），所以 `--dense --view overdraw` 的
         // 计数与线框会照常作用在夹具帧上——这正是夹具的用途。既有 `scene.model == nullptr` 分支
         // 一字未动（brief 的硬约束：无 --dense 时一行代码都不该走到这里）。
+        // 修复轮 1 · Important #1：HUD 第二行的标签要跟着画面走（"DENSE" 而不是兜底的
+        // "CUBE"）。赋值本身在 scene.cpp（可被单测链接），理由与守门用例见那里与 scene.h。
+        app::setDenseFixtureLabel(scene, opts);
         sr::renderDenseScene(opts.denseTriangles, target, &stats, backend);
     } else if (scene.model == nullptr) {
         // 老路径（M2–M4）：立方体 + 程序棋盘。这一分支的像素必须逐字节不变 ——

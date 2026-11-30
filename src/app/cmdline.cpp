@@ -81,9 +81,24 @@ bool parseCmdline(int argc, char** argv, AppOptions& out, std::string& err) {
     out = AppOptions{};
     Parser p{argc, argv, err};
 
+    // R-P19（修复轮 1 评审）：--dense 夹具硬编码 phong + 三线性 + lit rig + fit 相机 +
+    // 纯色背景 + 默认剔除。下面这批旗标若与 --dense 同给，解析后会被夹具**无声吞掉**——
+    // 这里先只**登记"被显式给过"**（不看值是否等于默认，Review Focus 4 的 viewGiven 判例：
+    // `--shade phong`/`--yaw 0` 的意图同样被表达过），循环之后与 denseTriangles>0 一起判。
+    static const char* kDenseOverriddenFlags[] = {
+        "--shade", "--key-color", "--key-dir", "--key-intensity", "--point-color",
+        "--point-pos", "--point-intensity", "--ambient", "--ambient-color", "--attenuate",
+        "--attenuate-radius", "--backfaces", "--no-fit", "--gradient", "--yaw", "--pitch",
+        "--distance",
+    };
+    std::vector<std::string> denseOverridden;
+
     for (p.index = 1; p.index < argc; ++p.index) {
         const char* arg = argv[p.index];
         const std::string a(arg);
+        for (const char* f : kDenseOverriddenFlags) {
+            if (a == f) denseOverridden.push_back(a);
+        }
 
         if (a == "--help" || a == "-h") {
             out.help = true;
@@ -382,6 +397,26 @@ bool parseCmdline(int argc, char** argv, AppOptions& out, std::string& err) {
                       "（要跑密集夹具就别带 golden/资产入口；要刷基准图夹具就无效）");
     }
 
+    // R-P19（修复轮 1 评审）：--dense 与"会被夹具硬编码状态无声吞掉"的旗标互斥。
+    // 夹具钉死 phong + 三线性 + lit rig + fit 相机 + 纯色背景 + 默认剔除，所以 --shade、
+    // --no-fit、--gradient、--backfaces、--yaw/pitch/distance、以及整批 --key/--point/
+    // --ambient/--attenuate 光照旗标传进去都不生效。这些比"标签撒谎"更危险：回归的人会
+    // 以为在测 gouraud / 自定义光下的并行性能，而实际跑的是夹具默认。判例同 Ruling 38 /
+    // M7.11 Review Focus 1：静默忽略必须报错，文案点名是哪两个旗标冲突（kDenseOverriddenFlags）。
+    // 另一条路——让夹具真的接受姿态/光照旗标——故意不走（R-P19 裁定）：基准夹具的价值就是
+    // 状态固定、两侧可比；要姿态可调应当显式设计，不是把旋钮接到一个会忽略它的路径上。
+    if (out.denseTriangles > 0 && !denseOverridden.empty()) {
+        std::string names;
+        for (size_t i = 0; i < denseOverridden.size(); ++i) {
+            if (i != 0) names += " / ";
+            names += denseOverridden[i];
+        }
+        return p.fail("--dense 与 " + names + " 不能同时给："
+                      "--dense 夹具硬编码 phong/三线性/lit rig/fit 相机/纯色背景，"
+                      "上面这些旗标会被静默忽略，性能与画面归因会失真"
+                      "（要跑夹具就别带这些旋钮；要用它们就别带 --dense）");
+    }
+
     // 离屏模式没给 --out 时给一个默认名：这样 `--bench 60` 这类纯测量的调用
     // 不会因为没有输出文件而报错，也不会有人误以为"没写 --out 就会弹窗"。
     if (out.offscreen && out.out.empty()) out.out = "out.bmp";
@@ -400,10 +435,14 @@ std::string usageString() {
            "  --bench <N>        离屏跑 N 帧并打印分阶段耗时（隐含 --offscreen）\n"
            "  --backend <a|b>    a=标量逐像素，b=tile+多线程（M8 起生效）\n"
            "  --threads <N>      Backend B 的线程数，0=用满逻辑核\n"
-           "  --dense <N>        M8 验收夹具：N 个三角形的同心壳（0=关，默认）。与 --obj 与\n"
-           "                     golden/资产入口互斥；与 --backend/--threads/--view/--wireframe/"
-           "--timing\n"
-           "                     可组合（fps 对照与 OVERDRW 视图就是它的用途，spec §3.8）\n"
+           "  --dense <N>        M8 验收夹具：8 层同心壳的**总**三角形预算（不是每层；0=关，默认）。\n"
+           "                     预算经整数反解成 (stacks,slices)，实际提交数不保证等于 N——离屏以\n"
+           "                     [dense] 行打印**实测**提交数/帧（偏差是预算的锯齿函数，spec R-P15）。\n"
+           "                     与 --obj、golden/资产入口、以及会被夹具硬编码状态吞掉的旗标\n"
+           "                     （--shade/光照批/--yaw/--pitch/--distance/--no-fit/--gradient/--backfaces）\n"
+           "                     互斥并报错（R-P19：夹具硬编码 phong+三线性+lit rig+fit 相机+纯色背景）；\n"
+           "                     与 --backend/--threads/--view/--wireframe/--timing/--offscreen/--frames/\n"
+           "                     --width/--height/--out 可组合（fps 对照与 OVERDRW 视图就是它的用途）\n"
            "  --gradient         背景用全屏渐变（默认纯色；渐变每帧要吃 width*height 次编码）"
            "\n"
            "  --no-fit           载入模型后不自动调整相机\n"
