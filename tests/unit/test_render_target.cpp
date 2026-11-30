@@ -138,8 +138,9 @@ SR_TEST(overdraw_target_addresses_by_stride_not_width) {
     // 用 width 当跨度时 y>0 会落到上一行的第 4 列，而单测里 width==stride 看不出）。
     // 父缓冲给到 4 行（视图只声明 3 行）：第 4 行 mem[18..23] 在数组内，
     // 是"y 越界的 add 去掉了守卫会写到哪"的断言落点（见下方 fix round 1）。
-    // stride 的字面量只许出现在 kStride 一处：夹具尺寸、od.stride 赋值、界内命中断言与
-    // 尾部扫描全部由它派生，改 stride 只动一个数——否则就是"改了夹具、没改界"那类哑锚。
+    // stride 的字面量只许出现在 kStride 一处：夹具尺寸、od.stride 赋值、界内命中断言、
+    // 邻行断言、负 x 的 add 与尾部扫描全部由它派生，改 stride 只动一个数——否则就是
+    // "改了夹具、没改界/没改坐标"那类哑锚或 UB。
     constexpr int kStride = 6;
     constexpr size_t kHitIndex = 2 * kStride + 2;
     std::vector<uint8_t> mem(kStride * 4, 0);
@@ -158,8 +159,11 @@ SR_TEST(overdraw_target_addresses_by_stride_not_width) {
     // 求值都落在**已分配**的 mem 槽位上，越界写因此可断言、可失败，而不是 UB 崩溃：
     od.add(5, 0);    // x 越界：去守卫 → 写 mem[5]（row 0 的 padding，视图外的邻居地盘）
     od.add(0, 3);    // y 越界：去守卫 → 写 mem[18]（第 4 行 = 邻居 tile 首行）
-    od.add(-6, 1);   // 负 x（第一参数！）：去守卫 → `1*6+(-6)` 有符号先算或 `(size_t)y*6+x`
-                     // 无符号回绕都恰得 0 → 写 mem[0]，界内格子被负坐标啃到，断言抓得住
+    od.add(-kStride, 1);   // 负 x（第一参数！）：去守卫 → `1*kStride+(-kStride)` 有符号先算或
+                           // `(size_t)y*kStride+x` 无符号回绕，对任意 kStride≥1 构造性恰得 0 → 写 mem[0]。
+                           // 必须写成 stride 的倍数而不是字面 -6：kStride=7 时字面量漂到 mem[1]
+                           // （注释变假），kStride=5 时回绕成 2^64-1 落到已分配内存之外——本夹具的
+                           // 立身之本"越界落点必在界内槽位、可断言而非 UB"当场被破坏。
     // 界取 mem.size() 而不是字面量 24：夹具若哪天加长（stride 或行数变了），
     // 扫描必须跟着盖住新槽位，而不是静默跳过尾部——锚失去牙齿的方式恰恰是"改了夹具、没改界"。
     for (size_t i = 0; i < mem.size(); ++i) {
