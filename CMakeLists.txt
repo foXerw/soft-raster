@@ -4,7 +4,7 @@ project(soft_raster VERSION 0.0.1 LANGUAGES CXX)
 # ---------------------------------------------------------------------------
 # 全局约定（对应设计文档 §5 的 C1 / C1′ / C2 / C3）
 #   - C++20，不启用编译器扩展（-std 而非 -std=gnu++）
-#   - 构建期不联网：本文件不出现 find_package / FetchContent
+#   - 构建期不联网：本文件不出现 FetchContent；find_package(Threads) 只在本机查找线程库、不联网
 #   - MSVC 是主路径；g++ 侧用 -DSR_BUILD_APP=OFF 只构建核心库与测试
 # ---------------------------------------------------------------------------
 set(CMAKE_CXX_STANDARD 20)
@@ -17,6 +17,11 @@ option(SR_BUILD_TESTS "Build the unit/golden test targets" ON)
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Debug CACHE STRING "" FORCE)
 endif()
+
+# 线程支持（R-P8，M8 Task 0.3）：core 的原子计数器与测试的 std::thread 用例需要线程库。
+# find_package(Threads) 只在本机查找（上方约定"不联网"不被打破：它不下载任何东西）。
+# 挂 core 的 PUBLIC 上，app/tests 随 core 自动拿到，Task 3.1 建线程池时不必再碰链接配置。
+find_package(Threads REQUIRED)
 
 # 头文件根目录 = src/，因此源码内写成 #include "render/color.h" 这种形式。
 add_library(soft_raster_core STATIC
@@ -43,6 +48,7 @@ add_library(soft_raster_core STATIC
   src/render/wireframe.cpp   # M7.1：屏幕空间线步进器（新文件必须手工列，core 不用 GLOB）
 )
 target_include_directories(soft_raster_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(soft_raster_core PUBLIC Threads::Threads)
 
 # 项目版本与构建配置要能被代码读到：性能表与 golden 都必须能归因到具体构建。
 # SR_BUILD_CONFIG 用 $<CONFIG> 而不是靠 NDEBUG 猜 —— 多配置生成器下 NDEBUG 只在

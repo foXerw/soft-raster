@@ -1,6 +1,7 @@
 #pragma once
 // 纹理的数据侧：ImageRGBA8（行主序 RGBA8 字节）、Texture（mip 链）、LOD 选择，
 // 以及程序生成的测试贴图。**采样**在 sampler.h（它只 include 这里）。
+#include <atomic>
 #include <cstdint>
 #include <vector>
 
@@ -41,11 +42,66 @@ struct Texture {
     // 为什么是 debug-only 的 mutable 成员而不是 FrameStats 字段（收紧 6）：sample() 只收
     // Texture/SamplerState，拿不到 stats；往 FragmentUniforms 塞 stats 指针会把生命周期问题
     // 带进逐像素热路径。按 Texture 归属还能说出"是哪张贴图"越界。mutable 因为采样是 const 操作。
-    // M8 多线程前这是一个**已知的良性竞争**（非原子 ++，tile 间不共享 Texture 时其实无竞争；
-    // 共享时丢几个计数不影响正确性，只影响观测精度），注释写明，M8 聚合时再处理。
+    // 改前（≤M7，Backend A 单线程）这是一个普通成员，**不存在竞争**——旧注释里"已知良性竞争、
+    // tile 间不共享 Texture 时其实无竞争"是假陈述：M8 的 tile 线程恰恰共享同一张 Texture
+    // （goldenCheckerTexture() 是函数内 static const 单例），那种场景下非原子 ++ 就是数据竞争（UB）。
+    // 现在是 std::atomic<int64_t>，递增用 memory_order_relaxed（见 sampler.cpp toTexelF 注释）：
+    // 计数不参与任何渲染决定、不需要与任何数据建立 happens-before，所以不需要更强的序。
+    // 原子化后**不再是 UB**，但它的定位没变——仍只用于观测，不参与任何渲染决定（收紧 6 的
+    // "sample() 拿不到 stats"理由原样保留，见上面一段）。
     // Release 下整个成员不存在：不为一个恒 0 的观测器留 8 字节，也不留一条恒真断言（Ruling 48）。
-    mutable int64_t outOfRangeTexelSamples = 0;
+    mutable std::atomic<int64_t> outOfRangeTexelSamples{0};
 #endif
+
+    // 为什么要把这五个特殊成员写出来：std::atomic 成员会**静默删除** Texture 的拷贝与移动操作
+    // （Release 下计数器字段不存在所以从不暴露；Debug 下 sampler.cpp makeTexture 的 `return t;`
+    // 与 model.h 的 std::vector<Texture> 都要用移动构造，不补就是 C2280 编译错误）。
+    // "Texture 可否拷贝/移动"不应随 NDEBUG 翻转，所以显式补回，语义与原子化前的隐式版本逐字段
+    // 一致；计数器多做一步转移：拷贝 = 带值，移动 = 搬到新对象、源置 0，
+    // 避免同一张逻辑贴图留下两个各算各的计数。拷贝/移动都只发生在装配期，没有并发写方，
+    // 转移用 relaxed 即可（不需要与其他数据建立 happens-before）。
+    Texture() = default;
+    Texture(const Texture& o)
+        : width(o.width), height(o.height), levels(o.levels), srgb(o.srgb) {
+#ifndef NDEBUG
+        outOfRangeTexelSamples.store(o.outOfRangeTexelSamples.load(std::memory_order_relaxed),
+                                     std::memory_order_relaxed);
+#endif
+    }
+    Texture& operator=(const Texture& o) {
+        if (this != &o) {
+            width = o.width;
+            height = o.height;
+            levels = o.levels;
+            srgb = o.srgb;
+#ifndef NDEBUG
+            outOfRangeTexelSamples.store(o.outOfRangeTexelSamples.load(std::memory_order_relaxed),
+                                         std::memory_order_relaxed);
+#endif
+        }
+        return *this;
+    }
+    Texture(Texture&& o) noexcept
+        : width(o.width), height(o.height), levels(std::move(o.levels)), srgb(o.srgb) {
+#ifndef NDEBUG
+        outOfRangeTexelSamples.store(o.outOfRangeTexelSamples.exchange(0, std::memory_order_relaxed),
+                                     std::memory_order_relaxed);
+#endif
+    }
+    Texture& operator=(Texture&& o) noexcept {
+        if (this != &o) {
+            width = o.width;
+            height = o.height;
+            levels = std::move(o.levels);
+            srgb = o.srgb;
+#ifndef NDEBUG
+            outOfRangeTexelSamples.store(
+                o.outOfRangeTexelSamples.exchange(0, std::memory_order_relaxed),
+                std::memory_order_relaxed);
+#endif
+        }
+        return *this;
+    }
 
     int levelCount() const { return static_cast<int>(levels.size()); }
     const uint8_t* texel(int level, int x, int y) const;

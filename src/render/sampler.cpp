@@ -1,6 +1,7 @@
 #include "render/sampler.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 
 #include "render/color.h"
@@ -50,9 +51,12 @@ namespace {
 TexelF toTexelF(const Texture& t, const uint8_t* px) {
     if (px == nullptr) {
         // 空纹理/越界。仍然返回有定义的值，不放 NaN 出去；但 debug 下记一次（deferred #2），
-        // 让"静默全 0"变成可观测。竞争语义与为什么不用 FrameStats 见 texture.h 的成员注释。
+        // 让"静默全 0"变成可观测。为什么不用 FrameStats 见 texture.h 的成员注释。
 #ifndef NDEBUG
-        ++t.outOfRangeTexelSamples;
+        // relaxed 而不是 seq_cst：这个计数不参与任何渲染决定，也不需要与任何数据建立
+        // happens-before（没有"写完计数后别的线程必须因此看到什么"的配对），更强的内存序
+        // 买不到任何可观察的保证，只会在并行采样的逐纹素热路径上加全屏障。
+        t.outOfRangeTexelSamples.fetch_add(1, std::memory_order_relaxed);
 #endif
         return TexelF{};
     }

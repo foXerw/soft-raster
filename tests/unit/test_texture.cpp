@@ -1,6 +1,8 @@
 #include "render/texture.h"
 
 #include <cmath>
+#include <thread>
+#include <vector>
 
 #include "harness.h"
 #include "render/sampler.h"   // makeTexture / sampleNearestLevel（deferred #2 的越界采样）
@@ -205,6 +207,37 @@ SR_TEST(texture_counts_out_of_range_texel_samples_in_debug) {
     const sr::TexelF z = sr::sampleNearestLevel(t, 2, sr::WrapMode::ClampEdge,
                                                 sr::WrapMode::ClampEdge, 0.5f, 0.5f);
     SR_ASSERT_NEAR(z.r, 0.0f, 1e-6f);         // 越界仍返回有定义的全 0（不放 NaN）
-    SR_ASSERT(t.outOfRangeTexelSamples > 0);  // 变异：删掉 toTexelF 的 bump ⇒ 本条红
+    SR_ASSERT(t.outOfRangeTexelSamples.load() > 0);  // 变异：删掉 toTexelF 的 bump ⇒ 本条红
 #endif
 }
+
+// Release 下这条用例**整个不存在**：outOfRangeTexelSamples 字段在 NDEBUG 下就没有（Ruling 48），
+// 用 #ifndef NDEBUG 包住整个 SR_TEST 而不是留一条"Release 下恒真"的空壳断言。
+// 口径影响：Release 构建的条数比 Debug 少 1，属预期（报告里记两个数）。
+#ifndef NDEBUG
+SR_TEST(texture_concurrent_out_of_range_samples_keep_exact_count) {
+    // Task 0.3（M6 交接 #1）：M8 Backend B 会让多个 tile 线程共享同一张 Texture 采样
+    // （goldenCheckerTexture() 是函数内 static const 单例，地址进程内稳定）。计数器若非原子，
+    // 并发 bump 就是数据竞争（UB），"丢计数"只是它最 benign 的可见症状。本条把"必须是原子"钉住：
+    // 8 线程 × 1000 次对同一张贴图采不存在的级（链被 pop 剩 2 级，采 level 2）
+    // ⇒ 每次采样恰好过 toTexelF 的 nullptr 分支一次 ⇒ 最终计数必须**恰好** 8000。
+    sr::Texture t = sr::makeTexture(makeGrayImage(4, 4, grayConstant200), true);
+    t.levels.pop_back();   // 4x4 → 2x2，level 2 不存在 ⇒ texel() 恒 nullptr，一次采样一次 bump
+    constexpr int kThreads = 8;
+    constexpr int kIters = 1000;
+    std::vector<std::thread> workers;
+    workers.reserve(static_cast<size_t>(kThreads));
+    for (int i = 0; i < kThreads; ++i) {
+        workers.emplace_back([&t] {
+            for (int k = 0; k < kIters; ++k) {
+                sr::sampleNearestLevel(t, 2, sr::WrapMode::ClampEdge, sr::WrapMode::ClampEdge, 0.5f,
+                                       0.5f);
+            }
+        });
+    }
+    for (std::thread& w : workers) w.join();
+    // join() 给了可见性，relaxed 递增的累计效果在此刻全部可见；断言取 == 而不是"接近"：
+    // 丢计数（竞争的典型症状）必须在这里变成红色。裸 int64_t 变异的敏感度记录见任务报告。
+    SR_ASSERT_EQ(t.outOfRangeTexelSamples.load(), kThreads * kIters);
+}
+#endif
