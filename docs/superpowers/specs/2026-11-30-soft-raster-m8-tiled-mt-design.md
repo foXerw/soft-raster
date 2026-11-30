@@ -140,10 +140,14 @@ template <class Fn> inline int forEachCoveredPixel(const TriangleGeom& g, Fn&& p
 
 **为什么需要它**：M6 表①（`docs/notes/M6-光照与休眠接口.md` §⑤，Release/MSVC 实测）给出 phong 10.65 ms/帧 ÷ 60024 片元 ≈ **177 ns/片元**。1280×720 是 921600 像素，"一层铺满屏" ≈ 30–40 万着色片元 ⇒ 单线程 ≈ 55–70 ms ≈ **14–18 fps**。也就是说：一个天真的"高细分球铺满屏"夹具，Backend A 自己就能过 15 fps 门，那张 A/B 表只能证明"B 快一点"，证明不了 M8 的工作有价值。夹具必须让 A **明显过不去**。
 
-**形状**：`kDenseShells = 8` 层同心球壳，半径在一个窄带里（`r_i = rOuter · (1 - 0.02·i)`，i = 0..7 ⇒ 最内层是最外层的 86%），每层都铺满屏 ⇒ 每个屏幕像素被 8 个正面覆盖。
+**形状**：`kDenseShells = 8` 层同心球壳，半径在一个窄带里（`r_i = rOuter · (1 - 0.02·i)`，i = 0..7 ⇒ 最内层是最外层的 86%）。
+
+- **R-P18（Task 1.2 评审证伪了原稿的"铺满屏"与"99.x% 均匀"，控制器复核后采纳）**：原稿写"每层都铺满屏 ⇒ 每个屏幕像素被 8 个正面覆盖"、以及下面那条锚写作"覆盖像素中 ≥99.x% 恰好等于 8"——**两句都错**。同心壳的轮廓**半径不同**（投影面积 ≈ `(r_i/d)²`），所以只有**最内层盘**内的像素才被 8 层同时覆盖；壳之间的环带覆盖数从 8 递减到 1。按 `Σ(r_i/r_max)²` 加权，`at8 / covered ≈ (0.86)² ≈ 0.74`，实测 **71.9%**（`budget=1600`、`160×120`；差值来自透视与轮廓取整）。⇒ 正确的锚形式是"**占比 ≥ 阈值**"（阈值取 66%，低于真值 0.72 约 6pp 而保守有牙：`kDenseShells→16` 时占比降到 ≈0.47 ⇒ 红），**不是**"整片等于 8"。
+- 极冠孔（下一条）对这个占比的贡献 **< 0.5 个百分点**，不是主导项——原稿把 28% 的缺口归因于孔，是错的。
 
 - **提交顺序 = 半径升序（内层先画）**。深度测试是 `<=`，内层先画 ⇒ 外层的每个片元都通过深度测试 ⇒ 8 层**都着色**（shading-dominated，与 §7.3/M6 §⑤ 的结论同区间）。反过来（外层先画）会让 7 层全被深度拒掉，`fragmentsShaded` ≈ 1×，夹具就退化成"覆盖多但着色少"，测的不是 §10.1 要的东西。
-- **overdraw ≈ 8× 是机器可验证的**，不是口头承诺：`fragmentsCovered ≈ 8 × 铺满屏的像素数`。**但必须按占比写，不许写"整片落 8 档"**（R-P14，Task 1.1 评审 + 控制器在 `assets/golden/m6_lit_sphere.bmp` 上实测）：`makeUVSphere` 的顶/底扇形三角形两条边重合 ⇒ 极冠（`phi ∈ [0, π/stacks)`）**只由退化三角形覆盖**，即每层球壳北极有一个孔；8 层用同一套 tessellation ⇒ 孔的位置相同 ⇒ **孔内像素的 overdraw 是 0（露背景），不是 7**。所以 overdraw 均匀性断言的正确形式是"覆盖像素中 ≥99.x% 恰好等于 `kDenseShells`"，容差按预算算（孔的面积 ∝ `sin²(π/stacks)`，`stacks=57` 时线性尺度 ~0.055R）。
+- **overdraw 层级是机器可验证的**（形式见上一条 R-P18：占比阈值，不是"整片等于 8"）：`fragmentsCovered ≈ kDenseShells × 外层轮廓面积`（外层轮廓 ≈ 屏的 12%，R-P17）。
+  - **极冠孔是真实存在的次要项**（R-P14，Task 1.1 评审 + 控制器在 `assets/golden/m6_lit_sphere.bmp` 上实测）：`makeUVSphere` 顶/底扇形的三角形两条边重合 ⇒ 极冠（`phi ∈ [0, π/stacks)`）没有有效三角形覆盖；8 层共用同一套 tessellation ⇒ 孔位重合 ⇒ **孔内像素 overdraw = 0（露背景）**。它对"at8 占比"的影响 **< 0.5pp**（主导项是壳间环带，R-P18），且在 `eye@+Z` 的姿态下北极投影在**轮廓上缘**、与外部背景连通 ⇒ 不是盘中央的封闭洞，OVERDRW 视图里表现为轮廓顶一小条黑。
   - 这条同时是 `makeUVSphere` 的**既有缺陷**记录：正确对角线应是顶 `{a,c,d}`、底 `{a,b,c}`。修它会改变已提交的 M6 lit golden 的像素 ⇒ 需产品方肉眼验收后才能重生成（纪律 ④），**不在 M8 范围**，M8 的断言按上面的容差形式绕开它。
 - 三角形预算 → 每层 tessellation：`--dense <N>` 给**总**预算，每层 ≈ N/8；`makeUVSphere` 的三角形数是 `2·stacks·slices − 2·slices`，反解出 `(stacks, slices)` 后**实测数写进 notes**（不承诺精确等于 N）。
   - **R-P15（修正"±5% 是全局契约"这句假陈述）**：偏差是预算的锯齿函数（`lround` 半 tie 所致），不单调收敛。实测（控制器复算，与实施者全量扫描一致）：验收段 `[47500,105000]` 内 ≤1.3%（50000→50560 +1.1%、100000→100352 +0.35%）；常用小预算 1600→1568 −2.0%、4000→3872 −3.2%、40000→39760 −0.6%；**但 1680→1792 = +6.67%**（`per=210 → slices=14 → stacks=round(7.5)+1=9`）。所以"在 ±5% 内"只对该预算成立，**断言与 notes 一律写实测数**；±5% 仅是 Task 1.1 那条用例在 `budget=8000`（+2.4%）上的局部容差。
@@ -153,7 +157,11 @@ template <class Fn> inline int forEachCoveredPixel(const TriangleGeom& g, Fn&& p
 
 **代码位置**：`src/scene/dense_scene.{h,cpp}`（core，不含 Win32），`makeDenseShells(int triangleBudget, std::vector<Mesh>& out)` + `renderDenseScene(RenderTarget&, FrameStats*, RenderBackend&)`——**测试与 CLI 调同一个生产函数**（`golden_scene.cpp` 的先例：参考图必须由同一个函数生成）。材质/光照/采样沿用 `goldenCheckerTexture()` + `goldenLitRig()` + `goldenSampler()` 的三线性（§10.1 要求 Blinn-Phong + 三线性）。相机用 `fitCameraTo`（对外层壳的包围盒）⇒ 确定性与 `--obj` 路径同源。
 
-**量级预估（估算，Task 1 实测后以实测为准）**：fit 到高度 ⇒ 球的轮廓是内切于 720 的圆，面积 π·360² ≈ 407k 像素（屏 921600 的 44%）；8 层 ⇒ `fragmentsCovered` ≈ 2.7–2.9M，`fragmentsShaded` 同量级（内层先画 ⇒ 都过深度测试）。按 177 ns/片元 ⇒ A 单线程 ≈ 480–510 ms ≈ **2 fps**，B@8 ≈ 60 ms ≈ 16 fps，B@24 ≈ 21 ms ≈ 47 fps（假设线性加速，实际会低）。**这个预估的价值在于它预言了"表里会看到 15 fps 门在某个线程数上被跨过"**——如果实测是 A 就过了、或者 B@all 也过不了，说明夹具或实现有问题，先查再改门。
+**量级预估（估算，Task 1.3 实测后以实测为准）**：8 层同心壳、`fragmentsCovered ≈ 8 × 轮廓面积`（内层先画 ⇒ 都过深度测试，`shaded ≈ covered`）。按 177 ns/片元换算 fps。
+
+- **R-P17（Task 1.2 评审证伪了原预估的几何，控制器自己复核两处公式后采纳）**：原稿写"fit 到高度 ⇒ 轮廓内切于 720 ⇒ π·360² ≈ 407k 像素（44%）⇒ A ≈ 2 fps"。错在**fit 不是按球的半径、而是按包围盒的半对角线**：`BBox::radius() = length(max − center())`（`src/math/bbox.h:28`）对球是 `r√3`，`fitCamera` 的 `distance = r/sin(halfFov)`（`src/scene/fit.h:61`，60° fov 下 `halfFov = min(fovX,fovY)/2 = 30°`）⇒ **`d = 3.464r`**，轮廓角半径 `asin(1/3.464) = 16.8°` ⇒ 投影半径 ≈ `tan(16.8°)/tan(30°) × 360 ≈ 188 px` ⇒ 外层轮廓面积 ≈ 111k 像素 = **屏的 12%，不是 44%**。8 层按 `Σ(1−0.02k)² ≈ 6.94` 加权 ⇒ `fragmentsCovered ≈ 7.7×10⁵` ⇒ **A 单线程 ≈ 136 ms ≈ 7.4 fps**（原预估 2 fps 偏了 3.7 倍）。
+  - **结论不变但余量小得多**：7.4 fps 仍 < 15 fps 门 ⇒ 夹具仍然合格；`B@8` 预估 ≈ 17 ms ≈ 59 fps。**Task 1.3 的实测必须重新确认 A 过不了门**——若实测 A 落在 15 fps 附近（±3% 抖动就可能跨过去），按 §5.6 加壳数/预算，而不是改门。
+  - 这条同时是"预估语句的代价"教材：预估写在 spec 里就必须标注它是预估，且下游不许把它当事实继承（Task 1.2 的一条新注释就照抄了"44%"，已随修复轮改正）。
 
 **CLI**：`--dense <triangles>`（0 = 关，默认 0）。与 `--obj` 互斥（两个模型来源不能同时生效，静默忽略比报错危险）；与 `--golden-write*` 互斥（golden 有自己的场景）；与 `--view/--wireframe/--timing/--backend/--threads` **可组合**（那才是它的用途）。
 
