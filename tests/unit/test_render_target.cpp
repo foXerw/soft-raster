@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <limits>
 #include <vector>
 
@@ -79,6 +80,123 @@ SR_TEST(top_down_row_zero_is_the_top_edge) {
     SR_ASSERT_EQ(t.pixels[0], 0xFF000000u);                       // 内存起点即第 0 行
     SR_ASSERT_EQ(t.pixels[t.pitch / 4], 0xFF0000FFu);              // 加一个 pitch 是下一行
     SR_ASSERT_EQ(t.readPacked(0, 0), 0xFF000000u);
+}
+
+SR_TEST(color_view_round_trips_into_the_parent_buffer) {
+    // M8.2：tile 并行安全建立在"每个 tile 拿到全局缓冲的子矩形 view"之上（设计文档 §7.2），
+    // 所以 view 的寻址正确性就是 M8 的正确性本身。夹具里每一个数都故意互不相等——
+    // x0(7) != y0(3)、w(5) != h(4)、pitch/4(22) != width(20) != height(12)——
+    // "把 x0/y0 对调、把 pitch 当 width"这类实现都会在某个断言上给出**不同落点**；
+    // 存在对称性的夹具是恒绿的假测试（复审 I1 的教训）。
+    constexpr int kW = 20, kH = 12, kPitchBytes = kW * 4 + 8;  // pitch/4 = 22 元素 != width
+    std::vector<uint8_t> mem(static_cast<size_t>(kPitchBytes) * kH, 0);
+    sr::ColorTarget t{reinterpret_cast<uint32_t*>(mem.data()), kW, kH, kPitchBytes};
+    t.clear(0xFF000000u);
+
+    auto v = t.view(7, 3, 5, 4);
+    SR_ASSERT_EQ(v.width, 5);
+    SR_ASSERT_EQ(v.height, 4);
+    SR_ASSERT_EQ(v.pitch, kPitchBytes);                  // 关键：pitch 继承父缓冲，不是 width*4
+    // 基址精确值：偏移 = y0*(pitch/4) + x0（**pitch 单位是字节**，先化成元素再乘 y0）。
+    SR_ASSERT(v.pixels == t.pixels + 3 * (kPitchBytes / 4) + 7);
+
+    v.writePacked(1, 1, 0xFF22AA55u);               // 局部 (1,1) → 父 (8,4)
+    SR_ASSERT_EQ(t.readPacked(8, 4), 0xFF22AA55u);  // 经 view 写，父缓冲读到 ⇒ 同一块内存
+    t.writePacked(8, 4, 0xFF7700CCu);               // 反向：父缓冲写，view 读到
+    SR_ASSERT_EQ(v.readPacked(1, 1), 0xFF7700CCu);
+    // view 外一格都不许变（两个轴向各钉一个邻居 + view 自己的未写角点）。
+    SR_ASSERT_EQ(t.readPacked(8, 5), 0xFF000000u);
+    SR_ASSERT_EQ(t.readPacked(9, 4), 0xFF000000u);
+    SR_ASSERT_EQ(t.readPacked(7, 3), 0xFF000000u);
+}
+
+SR_TEST(color_view_inherits_pitch_not_width) {
+    // 本条专职钉复审 I1 那一族 bug：view 里 y>0 的行是否落在父缓冲的正确行上。
+    // 夹具 pitch/4(19) != width(16)，写点选在局部 (0,2)——跨度一错，第 2 行最先错位；
+    // width==pitch/4 的夹具看不出这件事（DepthTarget 复审 I1 的原话理由）。
+    constexpr int kW = 16, kH = 10, kPitchBytes = kW * 4 + 12;  // 76 字节 = 19 元素
+    constexpr int kElt = kPitchBytes / 4;
+    std::vector<uint8_t> mem(static_cast<size_t>(kPitchBytes) * kH, 0);  // 初始 0 ⇒ padding 区天然是 0
+    sr::ColorTarget t{reinterpret_cast<uint32_t*>(mem.data()), kW, kH, kPitchBytes};
+    t.clear(0xFF000000u);
+
+    auto v = t.view(3, 4, 8, 5);
+    v.writePacked(0, 2, 0xFFC0FFEEu);               // 局部 (0,2) → 父 (3,6)
+    SR_ASSERT_EQ(t.readPacked(3, 6), 0xFFC0FFEEu);
+    // 全内存扫描：整块里只许这一个 uint32 是魔数，且必须在父的 (3,6) 槽位上；
+    // 错位实现（span 用 width、pitch 按字节乘、基址用 x0*(pitch/4)+y0）把魔数放去别的槽位，
+    // 或踩进本不该动的像素/padding——都在这条扫描里变成断言级红，而不是"没人看"。
+    const uint32_t* u = reinterpret_cast<const uint32_t*>(mem.data());
+    size_t hits = 0;
+    for (size_t i = 0; i < mem.size() / 4; ++i) {
+        const bool inImage = (i % static_cast<size_t>(kElt)) < static_cast<size_t>(kW);
+        if (u[i] == 0xFFC0FFEEu) {
+            ++hits;
+            SR_ASSERT_EQ(i, static_cast<size_t>(6 * kElt + 3));
+        } else {
+            SR_ASSERT_EQ(u[i], inImage ? 0xFF000000u : 0u);
+        }
+    }
+    SR_ASSERT_EQ(hits, 1);
+}
+
+SR_TEST(color_view_clamps_out_of_range_requests) {
+    // 夹具：父 40x40、pitch 176 字节（44 元素 != 40）。语义照抄 DepthTarget::view：
+    // Debug assert + Release 夹取（复审 I2：只有 assert 等于没做，NDEBUG 下越界 view 会
+    // 算出越界基址 + 未检查宽高 ⇒ 静默写坏邻居内存）。
+    constexpr int kW = 40, kH = 40, kPitchBytes = kW * 4 + 16;
+    std::vector<uint8_t> mem(static_cast<size_t>(kPitchBytes) * kH, 0);
+    sr::ColorTarget t{reinterpret_cast<uint32_t*>(mem.data()), kW, kH, kPitchBytes};
+    t.clear(0xFF000000u);
+#ifdef NDEBUG
+    // 越界请求在 Debug 下会先被 assert 拦下——那是崩溃，不是断言级证据（Task 0.1 先例），
+    // 所以"夹取"这一半语义只能在 Release 里取证：assert 消失后，夹取是唯一的边界防线。
+    auto v = t.view(30, 30, 100, 100);              // 请求远超父边界
+    SR_ASSERT_EQ(v.width, 10);                      // 夹到 width - x0
+    SR_ASSERT_EQ(v.height, 10);                     // 夹到 height - y0
+    SR_ASSERT_EQ(v.pitch, kPitchBytes);
+    v.writePacked(9, 9, 0xFFBEEF00u);               // 夹后的局部 (9,9) → 父右下角 (39,39)
+    SR_ASSERT_EQ(t.readPacked(39, 39), 0xFFBEEF00u);
+    SR_ASSERT_EQ(t.readPacked(39, 38), 0xFF000000u);  // 没多写一列
+    SR_ASSERT_EQ(t.readPacked(38, 39), 0xFF000000u);  // 没多写一行
+    auto n = t.view(-5, -5, 100, 100);              // 负原点：夹回 (0,0)，尺寸夹到整幅
+    SR_ASSERT_EQ(n.width, kW);
+    SR_ASSERT_EQ(n.height, kH);
+    SR_ASSERT(n.pixels == t.pixels);
+    n.writePacked(0, 0, 0xFF00F00Du);
+    SR_ASSERT_EQ(t.readPacked(0, 0), 0xFF00F00Du);
+#else
+    // Debug 分支钉"恰好铺满"是合法请求：边缘 tile 的 x0+w == width，assert 必须用 <= 而不是 <；
+    // 若 assert 写成 <，10x10 tile 铺 40x40 的最后一个 tile 会在 Debug 当场 abort——
+    // M8 的 tile 网格第一个踩的就是这条。
+    auto e = t.view(30, 30, 10, 10);
+    SR_ASSERT_EQ(e.width, 10);
+    SR_ASSERT_EQ(e.height, 10);
+    e.writePacked(9, 9, 0xFFBEEF00u);               // 与 Release 分支同一个落点：父 (39,39)
+    SR_ASSERT_EQ(t.readPacked(39, 39), 0xFFBEEF00u);
+    SR_ASSERT_EQ(t.readPacked(39, 38), 0xFF000000u);
+    std::printf("[skip] 越界 view 的夹取在 Debug 下被 assert 先行拦截，证据在 Release 取（Task 0.1 先例）\n");
+#endif
+}
+
+SR_TEST(color_view_clear_only_touches_its_own_pixels) {
+    // 夹具：pitch/4(20) != width(18)；view = 父 18x14 上的 (5,2)+6x3 ⇒ view 同行的右侧还有
+    // 7 列父像素、每行尾部还有 2 个 padding 元素。"按整行 memset 到 pitch/4"或
+    // "clear 的跨度写错成 width"都会在这里红（OverdrawTarget::clear 注释的同一条纪律）。
+    constexpr int kW = 18, kH = 14, kPitchBytes = kW * 4 + 8;  // 80 字节 = 20 元素
+    constexpr int kElt = kPitchBytes / 4;
+    std::vector<uint8_t> mem(static_cast<size_t>(kPitchBytes) * kH, 0x11);  // 0x11 填充 ⇒ 每元素 0x11111111
+    sr::ColorTarget t{reinterpret_cast<uint32_t*>(mem.data()), kW, kH, kPitchBytes};
+
+    auto v = t.view(5, 2, 6, 3);
+    v.clear(0x00000000u);
+    const uint32_t* u = reinterpret_cast<const uint32_t*>(mem.data());
+    for (size_t i = 0; i < mem.size() / 4; ++i) {
+        const size_t gx = i % static_cast<size_t>(kElt);
+        const size_t gy = i / static_cast<size_t>(kElt);
+        const bool inside = gx >= 5 && gx < 11 && gy >= 2 && gy < 5;
+        SR_ASSERT_EQ(u[i], inside ? 0x00000000u : 0x11111111u);
+    }
 }
 
 SR_TEST(depth_target_clear_default_is_far) {
@@ -192,4 +310,59 @@ SR_TEST(overdraw_target_clear_zeroes_the_view_rect_only) {
     SR_ASSERT_EQ(mem[4], 7);                 // padding 不许被清：越出 width 去 memset 整行的实现
     SR_ASSERT_EQ(mem[5], 7);                 // 会让"计数"写到邻居 tile 的地盘上（M8 的 tile 前因）
     SR_ASSERT_EQ(mem[10], 7);
+}
+
+SR_TEST(overdraw_view_round_trips_into_the_parent_buffer) {
+    // 夹具（复审 I1 口径）：stride(15) != width(12) != height(9)，view 起点 x0(4) != y0(2)、
+    // 尺寸 w(6) != h(5)。OverdrawTarget::stride 单位是**元素**（不像 ColorTarget::pitch 是字节），
+    // 偏移 = y0*stride + x0 —— 两者混用是本次最容易写错的一处，落点全不等才能把它钉死。
+    constexpr int kW = 12, kH = 9, kStride = 15;
+    std::vector<uint8_t> mem(static_cast<size_t>(kStride) * kH, 0);
+    sr::OverdrawTarget od{mem.data(), kW, kH};   // 构造器 stride==width，测试要的恰是它 != width
+    od.stride = kStride;
+
+    auto v = od.view(4, 2, 6, 5);
+    SR_ASSERT_EQ(v.width, 6);
+    SR_ASSERT_EQ(v.height, 5);
+    SR_ASSERT_EQ(v.stride, kStride);             // 关键：跨度继承父缓冲
+    SR_ASSERT(v.values == mem.data() + 2 * kStride + 4);  // 基址 = y0*stride + x0（元素）
+    v.add(1, 3);                                 // 局部 (1,3) → 父 (5,5) → 元素 5*15+5
+    SR_ASSERT_EQ(od.read(5, 5), 1);              // view 加，父读到 ⇒ 同一块内存
+    SR_ASSERT_EQ(v.read(1, 3), 1);
+    od.add(5, 5);                                // 反向：父加，view 读到同一计数
+    SR_ASSERT_EQ(v.read(1, 3), 2);
+    // 全缓冲扫描：整块只许 (5,5) 一个非零槽位，值必须是 2（两条加都落在同一元素）。
+    size_t hits = 0;
+    for (size_t i = 0; i < mem.size(); ++i) {
+        if (mem[i] != 0) {
+            ++hits;
+            SR_ASSERT_EQ(i, static_cast<size_t>(5 * kStride + 5));
+            SR_ASSERT_EQ(mem[i], 2);
+        }
+    }
+    SR_ASSERT_EQ(hits, 1);
+}
+
+SR_TEST(overdraw_view_with_null_values_stays_null) {
+    // "开关就是指针"（OverdrawTarget 的头注）：values == nullptr 表示本帧不计数。
+    // null 目标的宽高天然是 0，任何 w>0 的请求都会把照抄来的 assert 假响——所以 null 必须
+    // **先于**断言被拦下，返回空 view：不 assert、不崩，add/read/clear 全是 no-op。
+    sr::OverdrawTarget od;                       // 默认形状 = 开关关闭
+    auto v = od.view(0, 0, 4, 4);
+    SR_ASSERT(v.values == nullptr);
+    SR_ASSERT_EQ(v.width, 0);
+    SR_ASSERT_EQ(v.height, 0);
+    v.add(1, 1);
+    SR_ASSERT_EQ(v.read(1, 1), 0);
+    SR_ASSERT_FALSE(v.contains(1, 1));
+    v.clear();                                   // 空 view 的 clear 也须无动作（OverdrawTarget::clear 的 null 早退）
+
+    // 第二形状：开关关闭但几何已铺好（后端按整帧尺寸建对象、只是没接缓冲）。
+    sr::OverdrawTarget sized;
+    sized.values = nullptr; sized.width = 6; sized.height = 4; sized.stride = 6;
+    auto v2 = sized.view(1, 1, 2, 2);
+    SR_ASSERT(v2.values == nullptr);
+    v2.add(0, 0);
+    SR_ASSERT_EQ(v2.read(0, 0), 0);
+    v2.clear();
 }

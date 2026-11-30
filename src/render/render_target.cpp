@@ -40,6 +40,28 @@ bool ColorTarget::contains(int x, int y) const {
     return inRange(x, width) && inRange(y, height);
 }
 
+ColorTarget ColorTarget::view(int x0, int y0, int w, int h) const {
+    // 语义照抄 DepthTarget::view（本文件）：Debug 下越界直接断言（tile 网格的除法一旦算错，
+    // 静默处理几乎不可能定位），Release 下还要夹取（复审 I2：只有 assert 等于没做——
+    // NDEBUG 下 assert 消失，越界 view = 越界基址 + 未检查宽高 ⇒ 静默写坏邻居内存）。
+    assert(x0 >= 0 && y0 >= 0 && w > 0 && h > 0 && x0 + w <= width && y0 + h <= height);
+    int cx0 = x0 < 0 ? 0 : x0;
+    int cy0 = y0 < 0 ? 0 : y0;
+    int cw = w, ch = h;
+    if (cx0 + cw > width) cw = width - cx0;
+    if (cy0 + ch > height) ch = height - cy0;
+    if (cw < 0) cw = 0;
+    if (ch < 0) ch = 0;
+    ColorTarget v;
+    // pitch 单位是字节 ⇒ 行跨度必须化成元素（pitch/4）再乘 y0。复审 I1 的那一族错误：
+    // 把字节跨度直接当元素数、或拿 width 顶替跨度，症状都是"view 第 2 行落到父的错误行"。
+    v.pixels = pixels + static_cast<size_t>(cy0) * (static_cast<size_t>(pitch) / 4u) + static_cast<size_t>(cx0);
+    v.width = cw;
+    v.height = ch;
+    v.pitch = pitch;            // 关键：跨度继承父缓冲 ⇒ 子矩形寻址正确是 tile 无锁的前提
+    return v;
+}
+
 void DepthTarget::clear(float v) {
     for (int y = 0; y < height; ++y) {
         std::fill_n(values + static_cast<size_t>(y) * static_cast<size_t>(stride),
@@ -91,6 +113,31 @@ void OverdrawTarget::clear() {
         std::fill_n(values + static_cast<size_t>(y) * static_cast<size_t>(stride),
                     static_cast<size_t>(width), uint8_t{0});
     }
+}
+
+OverdrawTarget OverdrawTarget::view(int x0, int y0, int w, int h) const {
+    // 开关就是指针：values == nullptr ⇒ 本帧不计数，view 也必须整体空转——返回空 view，
+    // **先于**断言拦下：null 目标的宽高是 0，任何 w>0 的请求都会把下面的 assert 假响，
+    // 而后端在关闭态同样会无条件走到这里（tile 循环节不出"开关"这个事实）。
+    if (values == nullptr) return OverdrawTarget{};
+    // 以下语义照抄 DepthTarget::view / ColorTarget::view：Debug assert + Release 夹取
+    //（复审 I2：只有 assert 等于没做）。
+    assert(x0 >= 0 && y0 >= 0 && w > 0 && h > 0 && x0 + w <= width && y0 + h <= height);
+    int cx0 = x0 < 0 ? 0 : x0;
+    int cy0 = y0 < 0 ? 0 : y0;
+    int cw = w, ch = h;
+    if (cx0 + cw > width) cw = width - cx0;
+    if (cy0 + ch > height) ch = height - cy0;
+    if (cw < 0) cw = 0;
+    if (ch < 0) ch = 0;
+    OverdrawTarget v;
+    // stride 单位是**元素**（不像 ColorTarget::pitch 是字节，不需要除以 4）。
+    // 复审 I1 的那一族错误：拿 width 顶替 stride ⇒ view 里 y>0 的读写落到错误的父像素。
+    v.values = values + static_cast<size_t>(cy0) * static_cast<size_t>(stride) + static_cast<size_t>(cx0);
+    v.width = cw;
+    v.height = ch;
+    v.stride = stride;          // 关键：跨度继承父缓冲 ⇒ 子矩形寻址正确是 tile 无锁的前提
+    return v;
 }
 
 }  // namespace sr

@@ -23,6 +23,15 @@ struct ColorTarget {
     void writePacked(int x, int y, uint32_t packed);  // 越界：静默丢弃
     uint32_t readPacked(int x, int y) const;         // 越界：返回 0（有定义，不读垃圾）
     bool contains(int x, int y) const;
+
+    // 子矩形 view（M8.2）：偏移指针 + 局部坐标 + **pitch 继承父缓冲**（spec D6）。
+    // 跨度继承 ⇒ 子矩形寻址正确是 tile 无锁的前提：设计文档 §7.2 把并行安全建立在
+    // "每个 tile 拿到互不重叠的子矩形"之上，而不是"记得加锁"之上。
+    // 语义照抄 DepthTarget::view（见本文件 DepthTarget 与 render_target.cpp）：
+    // Debug assert + Release 夹取（复审 I2：只有 assert 等于没做）。
+    // 注意 pitch 单位是**字节** ⇒ 偏移 = y0*(pitch/4) + x0（复审 I1 那一族：错一个单位，
+    // view 的第 2 行就落到父缓冲的错误行上）。
+    ColorTarget view(int x0, int y0, int w, int h) const;
 };
 
 // 一块深度缓冲的非拥有视图，支持**子矩形 view**。
@@ -67,6 +76,14 @@ struct OverdrawTarget {
     // 一个非内联的 out-of-line 调用在"关闭"时也要付 call 开销，那就不再是
     // "只多一个恒假分支"（反目标 #4）。clear() 走 .cpp（每帧一次，不在热路径）。
     void clear();                                   // values == nullptr ⇒ 无动作
+    // 子矩形 view（M8.2）：偏移指针 + 局部坐标 + **stride 继承父缓冲**（spec D6）。
+    // 跨度继承 ⇒ 子矩形寻址正确是 tile 无锁的前提（复审 I1：stride 与 width 混用时，
+    // view 里 y>0 的读写落到错误的父像素）。与 DepthTarget::view 同语义：Debug assert +
+    // Release 夹取（复审 I2）。stride 单位是**元素**（不像 ColorTarget::pitch 是字节），
+    // 偏移 = y0*stride + x0。values == nullptr（"本帧不计数"的开关）⇒ 返回空 view，
+    // 不 assert 不崩：null 目标的宽高是 0，任何请求都会把断言假响。声明在头、定义在 .cpp：
+    // 每 tile 一次，不在逐像素热路径上（与 clear 同一档）。
+    OverdrawTarget view(int x0, int y0, int w, int h) const;
     bool contains(int x, int y) const { return values != nullptr && x >= 0 && x < width && y >= 0 && y < height; }
     void add(int x, int y) {                        // 越界/nullptr：静默丢弃（同 ColorTarget::writePacked）
         if (!contains(x, y)) return;
