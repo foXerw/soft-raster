@@ -19,7 +19,7 @@
   - 默认离屏帧必须仍是 `4d988faaa4e2541e85ed5e6a2f7ee214`：
     `./build/Debug/soft-raster.exe --offscreen --frames 1 --width 640 --height 360 --out sr_tmp_bmp/anchor.bmp && md5sum sr_tmp_bmp/anchor.bmp`
   - **不新增、不重生成任何参考图**（纪律 ④／spec 反目标 A6）。
-- **用例数口径 = 测试二进制打印的执行条数**，基线 **514**（2026-11-30 实测 `./build/Debug/soft_raster_tests.exe | tail -1`）。grep 恒多 8 条，别用它。
+- **用例数口径 = 测试二进制打印的执行条数**，基线 **514**（2026-11-30 实测 `./build/Debug/soft_raster_tests.exe | tail -1`）。grep 恒多 8 条，别用它。各任务 Step 里的"→ N"是**累计快照**（判据永远是命令本身），预检改正后的链：`0.1 → 514`、`0.2 → 518`、`0.3 → 519`、`1.1 → 523`、`1.2 → 529`、`2.1 → 535`、`3.1 → 541`、`4.1 → 544`、`4.2 → 550`、`4.3 → 551`、`4.4 → 551`、`5.1 → 555`（R-P1：原稿 0.3 与 1.1 的起点互相矛盾，已按任务顺序重算）。
 - **C4**：`<windows.h>` 只许出现在 `src/app/`。本计划新建的 `dense_scene`、`thread_pool`、`tile_bin`、`backend_b` 全进 `soft_raster_core`，因此必须不含 Win32（否则 tests 链接不上）。
 - **C5**：虚调用每个 draw call 一次；逐像素内层不许间接派发（`forEachCoveredPixelIn` 必须是模板 + `inline`）。
 - **零警告地板**：MSVC `/W4 /utf-8`；GNU `-Wall -Wextra -ffp-contract=off`。新文件必须手工列进 `CMakeLists.txt`（core 与 tests 都不用 GLOB；漏列 tests 的症状是**该 TU 静默贡献 0 条用例**，不报错）。
@@ -53,6 +53,7 @@
 | `src/render/thread_pool.h` / `.cpp` | 自建固定大小池：`parallelFor` + 一次屏障；`n==1` 内联执行 | core |
 | `src/render/tile_bin.h` / `.cpp` | `PreparedTriangle` arena + 每 tile 的 slot 列表 + per-tile 计数快照 | core |
 | `src/render/backend_b.h` / `.cpp` | `BackendB::drawRange`：几何阶段 + tile pass；持有池与 bin | core |
+| `src/render/geometry_pass.h` | A/B 共用的几何阶段模板（VS→裁剪→扇形→投影→Setup→计数/计时）。**唯一一份**（R-P2，M5 `lex.h` 判例） | core |
 | `tests/unit/test_dense_scene.cpp` | 夹具的形状断言（Task 1.1） | tests |
 | `tests/unit/test_thread_pool.cpp` | 池的完成性/一次性/内联/析构（Task 3.1） | tests |
 | `tests/unit/test_tile_bin.cpp` | 分箱的范围、顺序、复用（Task 4.2） | tests |
@@ -64,7 +65,7 @@
 |---|---|---|
 | `src/render/render_target.h` / `.cpp` | `ColorTarget::view`、`OverdrawTarget::view` | 2.1 |
 | `src/render/triangle_geom.h` | `forEachCoveredPixelIn(g, scissor, fn)`；`forEachCoveredPixel` 变内联包装 | 4.1 |
-| `src/render/render_backend.h` | `BackendB` 声明（或 `backend_b.h` 独立，二选一，见 Task 4.3） | 4.3 |
+| `src/render/render_backend.h` / `.cpp` | 注释指向 `backend_b.h`；**A 的 drawRange 改调共享 `geometryPass`**（像素循环体不变） | 4.3 |
 | `src/render/stats.h` | 新字段 `msRasterCpu` + `merge` 里加一行 | 4.3 |
 | `src/render/texture.h` / `sampler.cpp` | `outOfRangeTexelSamples` → `std::atomic<int64_t>`（仅 `!NDEBUG`） | 0.3 |
 | `src/render/wireframe.cpp` | `whollyOutside` 改用视口局部坐标（含 `Viewport::x/y` 偏移） | 0.2 |
@@ -139,13 +140,14 @@ SR_TEST(collect_polygon_edges_rejects_polygons_above_kMaxClippedVerts) { ... }  
 - Modify: `src/render/texture.h:47`（`mutable int64_t outOfRangeTexelSamples = 0;`）
 - Modify: `src/render/sampler.cpp:55`（`++t.outOfRangeTexelSamples;`）
 - Test: `tests/unit/test_texture.cpp:208`（`SR_ASSERT(t.outOfRangeTexelSamples > 0)`）
+- Modify: `CMakeLists.txt`（**R-P8**：`find_package(Threads REQUIRED)` + `target_link_libraries(soft_raster_core PUBLIC Threads::Threads)` 在本任务落地——本任务的 Step 6 用 `std::thread`，两侧构建当场验证；同时改正 `:7` 的注释："不出现 FetchContent；`find_package(Threads)` 只在本机查找线程库、不联网"。Task 3.1 因此只改源文件列表）
 
 - [ ] **Step 1: 改类型** — `mutable std::atomic<int64_t> outOfRangeTexelSamples{0};`，**保留 `#ifndef NDEBUG` 守卫**（Release 热路径一个字节都不许多）。`sampler.cpp` 的 `++` 改成 `fetch_add(1, std::memory_order_relaxed)`（计数器的值不参与任何渲染决定，relaxed 足够；注释写明为什么不是 seq_cst）。
 - [ ] **Step 2: 修读点** — `atomic<int64_t>` 不能直接进 `SR_ASSERT(... > 0)` 吗？可以（隐式 `load()`），但 `test_texture.cpp` 里若有别的读法（比如取地址、赋值给引用）会编译失败。先 `grep -rn "outOfRangeTexelSamples" src tests` 把所有读点列出来再改。
 - [ ] **Step 3: 编译两侧** — MSVC Debug + `cmake --build build-gcc`（g++ 侧 `atomic<int64_t>` 在 ucrt64 上无锁，不需要 `-latomic`；若链接报错，加 `Threads::Threads` 并把原因写进注释）。
-- [ ] **Step 4: 跑** — `ctest --test-dir build -C Debug --timeout 60`；Expected: 514 条全绿，**条数不变**。
+- [ ] **Step 4: 跑** — `ctest --test-dir build -C Debug --timeout 60`；Expected: 全绿，**条数不变**（此时应为 518）。
 - [ ] **Step 5: 变异验证** — 把 `sampler.cpp` 的 `fetch_add` 删掉 ⇒ `test_texture.cpp:208` 红。
-- [ ] **Step 6: 加一条"并行采样下计数不丢"的锚**（为 Task 3.1 之后的真实并行做准备，但本任务先用 `std::thread` 直接写）：8 个线程各对同一张 `Texture` 做 1000 次越界采样，最后断言计数 `== 8000`。**这条用例只在 `!NDEBUG` 下编译**（计数器本身如此），用 `#ifndef NDEBUG` 包住整个 `SR_TEST`，并在注释写明"Release 下这条不存在，因为字段不存在"。Expected: 条数 514 → **515**（Debug）。
+- [ ] **Step 6: 加一条"并行采样下计数不丢"的锚**（为 Task 3.1 之后的真实并行做准备，但本任务先用 `std::thread` 直接写）：8 个线程各对同一张 `Texture` 做 1000 次越界采样，最后断言计数 `== 8000`。**这条用例只在 `!NDEBUG` 下编译**（计数器本身如此），用 `#ifndef NDEBUG` 包住整个 `SR_TEST`，并在注释写明"Release 下这条不存在，因为字段不存在"。Expected: 条数 518 → **519**（Debug；Release 构建下少一条，属预期，报告里记两个数）。
 - [ ] **Step 7: Commit** — `fix(render)+test(M8.0): outOfRangeTexelSamples 改 atomic relaxed——并行采样的前置条件（M6 交接 #1）`
 
 ---
@@ -179,7 +181,7 @@ SR_TEST(dense_shells_zero_or_negative_budget_yields_empty_not_a_crash)     // bu
 ```
 - [ ] **Step 2: 跑确认失败**（编译失败按规程 A 处理：先确认失败形状是"符号不存在"，不是别的）。
 - [ ] **Step 3: 实现** — 每层预算 `per = max(6, budget / kDenseShells)`；由 `2·slices·(stacks−1) ≈ per` 反解：取 `slices = max(3, round(sqrt(per)))`、`stacks = max(2, round(per / (2·slices)) + 1)`；`r_i = 1.0f · (1 − kDenseShellRadiusStep·(kDenseShells−1−i))`（**i 越大半径越大**，这样 `out[0]` 是最内层）。注释写明反解公式与"不承诺精确"的理由。
-- [ ] **Step 4: 跑通过 + CMake 列全** — Expected: 4 条 PASS，条数 → **519**。**必须确认新 TU 真的被编进去了**：`./build/Debug/soft_raster_tests.exe --only dense_shells` 打印 4 条（漏列 CMake 的症状是 0 条且不报错）。
+- [ ] **Step 4: 跑通过 + CMake 列全** — Expected: 4 条 PASS，条数 519 → **523**。**必须确认新 TU 真的被编进去了**：`./build/Debug/soft_raster_tests.exe --only dense_shells` 打印 4 条（漏列 CMake 的症状是 0 条且不报错）。
 - [ ] **Step 5: 变异验证** — ① 把半径公式的 `(kDenseShells−1−i)` 改成 `i`（顺序反转）⇒ 第一条的"严格递增"红；② 把 `out.clear()` 删掉 ⇒ 第二次调用时 `out.size() == kDenseShells` 的断言红（用例里要**连调两次**才能抓到这条，写进用例）。
 - [ ] **Step 6: Commit** — `feat(scene)+test(M8.1): makeDenseShells——8 层同心球壳的验收夹具几何（半径升序=绘制顺序）`
 
@@ -217,7 +219,7 @@ SR_TEST(cmdline_allows_dense_with_backend_and_view_flags)        // 反面对照
   `SR_ASSERT_EQ` 只吃整型 ⇒ `memcmp == 0` 写成 `SR_ASSERT(std::memcmp(a.data(), b.data(), n) == 0)`。
 - [ ] **Step 2: 跑确认失败** — Expected: 编译失败（`renderDenseScene` 不存在）／解析用例红。
 - [ ] **Step 3: 实现** — 渲染函数 + CLI + main.cpp 的分支。**`--dense` 与 `--obj` 同时给必须报错**，报错文案点名两个旗标（"参数冲突"这种泛文案等于没写，M7.11 Task 4 的先例）。
-- [ ] **Step 4: 跑通过** — Expected: 新增 6 条，条数 → **525**；`ctest --test-dir build -C Debug --timeout 60` 全绿。
+- [ ] **Step 4: 跑通过** — Expected: 新增 6 条，条数 523 → **529**；`ctest --test-dir build -C Debug --timeout 60` 全绿。
 - [ ] **Step 5: 离屏锚 + 一次真跑** —
   - 默认帧 md5 仍是 `4d988faaa4e2541e85ed5e6a2f7ee214`（`--dense` 不给时一行代码都不该走到）。
   - `./build/Debug/soft-raster.exe --offscreen --frames 1 --width 320 --height 180 --dense 4000 --out sr_tmp_bmp/dense.bmp` 成功写图，终端打印的三角形数 ≈ 4000。
@@ -271,7 +273,7 @@ SR_TEST(overdraw_view_with_null_values_stays_null)          // 空 view：add/re
   每条的夹具用**非连续跨度**（`pitch != width*4`、`stride != width`），这是 `render_target.cpp:38-40` 复审 I1 的原话理由：`width == stride` 的夹具看不出跨度写错。
 - [ ] **Step 2: 跑确认失败** — Expected: 编译失败（`view` 不是成员）。
 - [ ] **Step 3: 实现** — 两个 `view`。`ColorTarget` 的偏移是 `y0 * (pitch/4) + x0`（**pitch 单位是字节**，`render_target.h:20`），`OverdrawTarget` 的是 `y0 * stride + x0`（元素）。注释里各写一行"跨度继承父缓冲"。
-- [ ] **Step 4: 跑通过 + 全套** — Expected: 新增 6 条，条数 → **531**；`ctest --test-dir build -C Debug --timeout 60` 全绿；默认离屏帧 md5 不变。
+- [ ] **Step 4: 跑通过 + 全套** — Expected: 新增 6 条，条数 529 → **535**；`ctest --test-dir build -C Debug --timeout 60` 全绿；默认离屏帧 md5 不变。
 - [ ] **Step 5: 变异验证** — ① `ColorTarget::view` 的偏移用 `y0 * width + x0` 而不是 `pitch/4` ⇒ `color_view_inherits_pitch_not_width` 红；② 删掉 Release 的夹取（只留 assert）⇒ `color_view_clamps_out_of_range_requests` 在 Debug 下会 abort——**abort 不算证据**，所以这条变异要在 **Release** 构建下跑（`cmake --build build --config Release`），断言级红才算；③ `OverdrawTarget::view` 忘记继承 stride ⇒ round-trip 那条红。
 - [ ] **Step 6: Commit** — `feat(render)+test(M8.2): ColorTarget/OverdrawTarget 的子矩形 view——tile 并行安全的寻址地基`
 
@@ -282,7 +284,7 @@ SR_TEST(overdraw_view_with_null_values_stays_null)          // 空 view：add/re
 **Files:**
 - New: `src/render/thread_pool.h` / `.cpp`
 - New: `tests/unit/test_thread_pool.cpp`
-- Modify: `CMakeLists.txt`（`find_package(Threads REQUIRED)` + `target_link_libraries(soft_raster_core PUBLIC Threads::Threads)`；core 源列表加 `thread_pool.cpp`；tests 源列表加 `test_thread_pool.cpp`；**改正 `:7` 的注释**：从"本文件不出现 find_package / FetchContent"改成"不出现 FetchContent；`find_package(Threads)` 只在本机查找线程库、不联网"——注释撒谎比没注释危险）
+- Modify: `CMakeLists.txt`（**只改两处源文件列表**：core 源列表加 `thread_pool.cpp`、tests 源列表加 `test_thread_pool.cpp`。`find_package(Threads)` 已在 Task 0.3 落地（R-P8），本任务不再碰链接配置）
 
 **Interfaces:**
 ```cpp
@@ -311,13 +313,13 @@ SR_TEST(parallel_for_returns_only_after_all_work_is_done)  // fn 里 sleep 1ms�
 SR_TEST(parallel_for_with_count_zero_or_negative_is_a_noop)
 SR_TEST(parallel_for_with_one_worker_runs_inline)          // threads=1：断言 fn 在**调用者线程**上跑（记 std::this_thread::get_id 比较）
 SR_TEST(parallel_for_zero_threads_means_hardware_concurrency)  // ThreadPool(0).workerCount() >= 1
-SR_TEST(pool_destructor_joins_workers)                     // 作用域内建池、跑一次、出作用域；本条的"证据"是测试进程能正常退出（写在注释里），断言部分用一个 flag 确认 fn 跑过
+SR_TEST(pool_destructor_waits_for_queued_work)             // R-P5：作用域内 parallelFor，fn 里 sleep 后置一个作用域外的 flag；**出作用域后**断言 flag 已置 ⇒ "detach 或不等待"会让它偶发未置。原稿那条"只确认 fn 跑过"的写法几乎不断言，已废
 SR_TEST(nested_parallel_for_is_not_supported_and_documented) // 池内再调 parallelFor 会死锁 ⇒ **不写这条用例**，改成在头文件注释里写明"不支持嵌套"，并在此处记录裁定（休眠用例比没有用例危险）
 ```
   最后一条按注释处理，**不要**写成会死锁的测试（会把整个 ctest 挂成 Timeout）。执行条数按实际新增 6 条算。
 - [ ] **Step 2: 跑确认失败** — Expected: 编译失败。
 - [ ] **Step 3: 实现** — `std::vector<std::thread>` + `std::mutex` + `std::condition_variable` + 任务队列（`std::deque<std::function<void()>>`）+ `unsigned pending` 计数 + `std::condition_variable doneCv`。`parallelFor` 入队 chunks−1 个（第 chunk 个自己跑），然后 `doneCv.wait` 到 `pending == 0`。**异常安全**：`fn` 抛异常会怎样？本项目不抛（`-fno-exceptions` 未开，但代码里没有 throw）；用 `try/catch(...)` 包住 fn 并在 catch 里 `std::terminate()`？——裁定：**不 catch**，让异常穿透（worker 线程里的未捕获异常本来就会 terminate），但在头文件注释写明"fn 不许抛"。
-- [ ] **Step 4: 跑通过 + 全套（带 timeout）** — `ctest --test-dir build -C Debug --timeout 60`；Expected: 新增 6 条，条数 → **537**，**且整个二进制正常退出**（挂住 ⇒ 析构没 join）。g++ 侧同样跑一遍（`cmake --build build-gcc && ctest --test-dir build-gcc --timeout 60`），确认 `Threads::Threads` 在 MSYS2 下也找得到。
+- [ ] **Step 4: 跑通过 + 全套（带 timeout）** — `ctest --test-dir build -C Debug --timeout 60`；Expected: 新增 6 条，条数 535 → **541**，**且整个二进制正常退出**（挂住 ⇒ 析构没 join）。g++ 侧同样跑一遍（`cmake --build build-gcc && ctest --test-dir build-gcc --timeout 60`），确认 `Threads::Threads` 在 MSYS2 下也找得到。
 - [ ] **Step 5: 变异验证** — ① `parallelFor` 只入队不等待（删掉 `doneCv.wait`）⇒ `parallel_for_returns_only_after_all_work_is_done` 红（**这条变异可能表现为偶发红**，跑 5 次记录次数；偶发也是证据，但要写明）；② 块切分写成 `count / chunks` 固定长度而不处理余数 ⇒ `completes_every_index_exactly_once` 红（尾部索引没人跑）；③ `threads=1` 时仍入队（走 worker）⇒ `runs_inline` 的线程 id 断言红；④ 析构不 join（detach）⇒ 进程退出时可能崩，**崩不算证据**，所以这条变异用"析构里 `if (false) join` + 在 fn 里对 `stopFlag` 断言"的形状，或者干脆记录为"由 Step 4 的正常退出守护"。
 - [ ] **Step 6: Commit** — `feat(render)+test(M8.3): 自建固定大小线程池——parallelFor 一次屏障、n==1 内联、析构 join`
 
@@ -350,7 +352,7 @@ SR_TEST(empty_scissor_visits_nothing)                                    // 完�
   第二条是 Review Focus 3 的最小模型：tile pass 的正确性完全依赖"各 tile 的 scissor 之并 == extent 且互不重叠"。
 - [ ] **Step 2: 跑确认失败** — Expected: 编译失败。
 - [ ] **Step 3: 实现** — 循环界取 `max(g.extent.x0, scissor.x0)` … `min(g.extent.y1, scissor.y1)`；若 `x0 > x1 || y0 > y1` 直接 `return 0`。**不改覆盖判定、不改 paint 的坐标语义（仍是全帧 x,y）**。
-- [ ] **Step 4: 跑通过 + 全套 + 离屏锚** — Expected: 新增 3 条，条数 → **540**；`ctest` 全绿；默认离屏帧 md5 仍是 `4d988faaa4e2541e85ed5e6a2f7ee214`（A 的调用点行为不变的直接证据）；三条 golden md5 不变（跑 `ctest` 就覆盖了）。
+- [ ] **Step 4: 跑通过 + 全套 + 离屏锚** — Expected: 新增 3 条，条数 541 → **544**；`ctest` 全绿；默认离屏帧 md5 仍是 `4d988faaa4e2541e85ed5e6a2f7ee214`（A 的调用点行为不变的直接证据）；三条 golden md5 不变（跑 `ctest` 就覆盖了）。
 - [ ] **Step 5: 变异验证** — ① scissor 交集写成"只用 scissor 不夹 extent" ⇒ 第一条红（越界坐标进 paint）；② `paint(x + scissor.x0, ...)`（多减一次原点）⇒ 第二条的集合之并断言红；③ 空交集时不 return 而是让循环自然结束 ⇒ 第三条仍绿（**这条变异抓不到**，如实记录"③ 无杀伤力，判据靠 ①②"）。
 - [ ] **Step 6: Commit** — `feat(render)+test(M8.4): forEachCoveredPixelIn——scissor 只改循环界不改覆盖判定，A 的行为逐位不变`
 
@@ -383,7 +385,10 @@ class TileBin {
     const std::vector<uint32_t>& tile(int idx) const;   // 该 tile 的 slot 列表（**追加顺序 = 提交顺序**）
     const PreparedTriangle& triangle(uint32_t slot) const;
     int entryCount() const;                      // 所有 tile 的条目总数（TILEBIN 视图与 bench 用）
-    const std::vector<uint32_t>& tileEntryCounts() const;   // per-tile 条目数快照（计划二的 TILEBIN 视图消费；本任务只保证它被填对）
+    const std::vector<uint32_t>& tileEntryCounts() const;   // per-tile 条目数快照
+    //   R-P4：**计划二**的 TILEBIN 视图是它的生产消费者；在此之前它有两个消费者——
+    //   本任务的用例（断言与 bins_ 逐项一致）与 Task 4.4 的 `--bench` 行（打印总数）。
+    //   注释必须点名"当前生产消费者是 --bench 的总数、per-tile 数组待计划二"，别让它看起来像休眠接口。
   private:
     std::vector<PreparedTriangle> arena_;
     std::vector<std::vector<uint32_t>> bins_;
@@ -407,7 +412,7 @@ SR_TEST(tile_bin_rejects_an_invalid_grid_without_writing)              // begin(
   夹具用手工填的 `TriangleSetup`（`extent` + 其余字段留默认）——`push` 只读 `extent`，用例注释里写明这个契约。
 - [ ] **Step 2: 跑确认失败** — Expected: 编译失败。
 - [ ] **Step 3: 实现** — 注意 `begin` 里 `bins_.assign(tileCount, {})` 会释放 capacity ⇒ 改成"resize 一次 + 逐个 clear()"（`clear()` 保留每个小 vector 的 capacity，这是跨 draw call 复用的全部意义；注释写明）。
-- [ ] **Step 4: 跑通过 + 全套** — Expected: 新增 6 条，条数 → **546**。
+- [ ] **Step 4: 跑通过 + 全套** — Expected: 新增 6 条，条数 544 → **550**。
 - [ ] **Step 5: 变异验证** — ① `push` 里 tile 矩形遍历用 `rangeOf` 的结果但**排序后插入**（比如按 slot 从大到小）⇒ 顺序那条红；② `begin` 用 `assign` ⇒ capacity 那条红（**先确认 `assign` 真的减 capacity**：MSVC 的 `vector::assign(n, T{})` 在 n 小于 capacity 时不减；若不减，这条变异无杀伤力，如实记录并改成断言"clear 后 tile(i).empty()"）；③ 越界夹取删掉 ⇒ `clamps_a_huge_extent` 红或崩（崩不算证据，夹具要保证夹取缺失时是写越界到 `bins_` 之外 ⇒ 用 `huge extent` 但 grid 很小的夹具，让缺失夹取变成 `bins_[idx]` 越界，Debug 下 iterator debugging 会 abort——**那就改成断言 `entryCount() == tileCount()`，abort 之外的路径靠这条抓**）。
 - [ ] **Step 6: Commit** — `feat(render)+test(M8.4): TileBin——几何产物 arena + 每 tile 的提交顺序列表`
 
@@ -416,8 +421,9 @@ SR_TEST(tile_bin_rejects_an_invalid_grid_without_writing)              // begin(
 ## Task 4.3: `BackendB::drawRange`（单线程形态先行）
 
 **Files:**
-- New: `src/render/backend_b.h` / `.cpp`
-- Modify: `src/render/render_backend.h`（把 `BackendA` 的注释里"M8/M9 的所有优化都必须与它逐像素一致"这句指向 `backend_b.h`；**不改 BackendA 的任何代码**）
+- New: `src/render/backend_b.h` / `.cpp`、`src/render/geometry_pass.h`（R-P2 的共享几何阶段）
+- Modify: `src/render/render_backend.cpp`（**A 的 drawRange 改成调 `geometryPass` + 原像素循环搬进回调**；这是本计划唯一一次动 A 的代码路径，判据 = 四条锚不变）
+- Modify: `src/render/render_backend.h`（`BackendA` 的注释里"M8/M9 的所有优化都必须与它逐像素一致"这句指向 `backend_b.h`）
 - Modify: `src/render/stats.h`（加 `double msRasterCpu = 0;` + `merge` 里加一行 + 注释写明"Σ 各线程 raster 墙钟，N 线程下 ≈ N×msRaster"）
 - Modify: `CMakeLists.txt`
 - Test: `tests/unit/test_backend_parity.cpp`（**本任务先建这个文件，只写 A vs B@1 的一条**；Task 5.1 扩成矩阵）
@@ -451,19 +457,29 @@ SR_TEST(backend_b_at_one_thread_matches_a_byte_for_byte) {
 ```
   深度"逐位相等"用 `std::memcmp`（float 的 `==` 对 NaN 与 −0.0 有坑，而深度缓冲里不会有 NaN；用 memcmp 更严格且能抓 −0.0）。
 - [ ] **Step 2: 跑确认失败** — Expected: 编译失败（`BackendB` 不存在）。
-- [ ] **Step 3: 实现几何阶段** — 把 `BackendA::drawRange`（`render_backend.cpp:25-164`）的 VS/裁剪/扇形/投影/Setup 部分**照搬**（不是抽象成公共函数：抽象会让 A 的代码路径变化，逐字节锚就得重新证明；两份代码的漂移风险由 parity 测试守——这条裁定写进注释）。差异只有三处：
-  1. `setupTriangle(sv, target.color, state.cull, grid, setup, res)` 传**有效** grid（`TileGrid::forTarget(target.color.width, target.color.height)`）。
-  2. accepted ⇒ `bin_.push(setup)`，**不在这里跑像素循环**。
-  3. 线框 `collectPolygonEdges` 仍在这里（单线程，spec D7）。
-  计时：V/C/S 三段照 A 的 lap 方式累加。
+- [ ] **Step 3: 抽出共享几何阶段（R-P2，本任务最大的一块）** — **不许照搬** `BackendA::drawRange` 的 VS/裁剪/扇形/投影/Setup 段落：本仓库 M5 的 `lex.h` 判例写明"逐字重复的逻辑块必须唯一一份，副本会各自悄悄漂移"，两份副本会被评审按缺陷提。做法是新建 header-only 模板：
+
+```cpp
+// src/render/geometry_pass.h
+// 一次 draw call 的几何阶段：VS → 六面裁剪 → 线框收集 → 扇形重三角化 → 投影 → Setup。
+// 每个**被接受**的三角形调一次 onAccepted(setup, state)；拒绝原因的计数与 V/C/S 三段 lap
+// 全在这里（唯一一份），msRaster 的 lap 留给调用者的回调（A 跑像素、B 进 bin）。
+// grid 由调用者给：A 传 TileGrid{}（tileRange 停在空 Rect），B 传 forTarget(...)。
+template <class OnAccepted>
+void geometryPass(const Mesh& mesh, const PipelineState& state, size_t begin, size_t end,
+                  const TileGrid& grid, Timer& stage, OnAccepted&& onAccepted);
+```
+  `BackendA::drawRange` 改成"早退检查 + `geometryPass(..., [&](const TriangleSetup& s, const PipelineState& st){ 原有像素循环; msRaster lap; })`"，**像素循环体一个字符都不改**（原 `rasterOne` lambda 的 body 搬进回调）。`BackendB::drawRange` 传有效 grid，回调体只有 `bin_.push(s)`。
+  - 回归证明（必须在同一任务内跑，不接受"逻辑上等价"）：默认离屏帧 md5 `4d988faaa4e2541e85ed5e6a2f7ee214` + 三条 golden md5 全部不变 + 551 条全绿 + g++ 侧全绿。M5.7 收紧 5 的先例就是这条：**提出去的证明是旧参考图仍然匹配**。
+  - `geometryPass` 是模板 ⇒ 放头文件；`render_backend.cpp` 里 A 的调用点因此需要 `#include "render/geometry_pass.h"`。
 - [ ] **Step 4: 实现 tile pass** — `pool_->parallelFor(bin_.tileCount(), [&](int t){ ... })`：
   - 由 `t` 算 `tileX = (t % tilesX) * kTileSizePx`、`tileY = (t / tilesX) * kTileSizePx`，`tw = min(kTileSizePx, width - tileX)`、`th` 同理。
   - 三个 view：`target.color.view(tileX, tileY, tw, th)`、`target.depth.view(...)`、`target.overdraw.values ? target.overdraw.view(...) : OverdrawTarget{}`。
   - **`Viewport` 与 `PipelineState` 的 target 指针不许换成 view**：`state` 里的 `target` 仍指全帧（几何阶段已经用完），tile pass 直接用局部 view 变量。
   - 逐 slot：`const PreparedTriangle& p = bin_.triangle(slot);` scissor = `Rect{tileX, tileY, tileX+tw-1, tileY+th-1}` 与 `p.setup.extent` 的交集（`forEachCoveredPixelIn` 内部会夹，直接传 tile 矩形即可）；像素 lambda 与 A 的同体，**唯一差异**是开头两行 `const int lx = x - tileX, ly = y - tileY;`，之后 `depth.read(lx,ly)` / `color.writePacked(lx,ly,…)` / `overdraw.add(lx,ly)`，而 `interpolateAt(setup, x + 0.5f, y + 0.5f, …)` 用**全帧** x,y（Review Focus 1）。
-  - 每 tile 一份**栈上** `FrameStats local;`，lambda 结束后 `merged[workerSlot] += local`（用 `std::vector<FrameStats> perThread(chunks)` 按 chunk 索引写，避免共享 ⇒ 无锁；chunk 索引怎么拿到？——裁定：`parallelFor` 的 fn 参数是 tile 索引，不是 chunk 索引，所以改用**每 tile 一份 FrameStats 存进 `std::vector<FrameStats> perTile(tileCount)`**，join 后主线程顺序 merge。920 个 FrameStats ≈ 920×~150B = 138 KB，可接受；注释写明为什么不是原子、不是 per-chunk）。
+  - **R-P6**：per-tile 统计 = 预分配的 `std::vector<FrameStats> perTile(bin_.tileCount())`，每格**只由它自己的 tile 任务写**（tile 互不重叠 ⇒ 无锁、无原子，spec D8 的房风）；`parallelFor` 返回后主线程按 tile 索引顺序 `merge` 成一份（顺序固定 ⇒ `msRasterCpu` 的求和顺序恒定，跨线程数逐位相同）。920 个 FrameStats ≈ 138 KB，可接受；注释写明"为什么不是原子（`stats.h:6-8`）、为什么不是 per-chunk（`parallelFor` 给的是 tile 索引）"。
   - 计时：`msRaster` = tile pass 墙钟（join 前后各一次读，**主线程**）；`msRasterCpu` = Σ `perTile[t].msRaster`（每个 tile 的 lambda 内部自己 lap 一次）。
-- [ ] **Step 5: 跑通过 + 全套 + 三个锚** — Expected: 新增 1 条，条数 → **547**；`ctest` 全绿；默认离屏帧 md5、三条 golden md5 全不变（**A 的代码一行没动**，这三条锚在本任务是"没手滑"的守卫）。
+- [ ] **Step 5: 跑通过 + 全套 + 三个锚** — Expected: 新增 1 条，条数 550 → **551**；`ctest` 全绿；默认离屏帧 md5 与三条 golden md5 全不变——注意 R-P2 之后这三条锚的**含义变了**：A 的像素循环没动，但它的几何阶段被搬进了 `geometry_pass.h`，所以这三条锚现在是"抽取没有改变行为"的证据，不是"没人碰过 A"的证据。报告里要写清这一点。
 - [ ] **Step 6: 变异验证**（每条都要断言级红，记录实际首差像素坐标）
   - ① 把 `interpolateAt` 的坐标改成 `lx + 0.5f, ly + 0.5f`（tile 局部）⇒ parity 红（Review Focus 1）。
   - ② 把 tile 遍历改成 `for (int i = tile.size()-1; i >= 0; --i)`（反转 bin 顺序）⇒ 在**有 overdraw 的夹具**上红；若立方体夹具抓不到，加一个"两个共面四边形后画者赢"的夹具（`coplanar_triangles_last_writer_wins` 的同族），并在报告里写明"① 号夹具抓不到顺序，必须靠共面夹具"（Review Focus 2）。
@@ -477,7 +493,7 @@ SR_TEST(backend_b_at_one_thread_matches_a_byte_for_byte) {
 
 **Files:**
 - Modify: `src/render/backend_b.cpp`（`setThreads` 真的重建池；`requested_` 从 1 变成 CLI 给的值）
-- Modify: `src/app/main.cpp`（`static sr::BackendA backend;`（`:158`）改成"A/B 两个 static + 一个引用选择"；删掉 `:417` 的 `[提示] --backend b 要到 M8 才存在` 那行；`--bench` 的输出加 `rasterCpu` 列）
+- Modify: `src/app/main.cpp`（`static sr::BackendA backend;`（`:158`）改成"A/B 两个 static + 一个引用选择"；删掉 `:417` 的 `[提示] --backend b 要到 M8 才存在` 那行；`--bench` 的输出加 `rasterCpu` 列；**R-P4**：再加 `bin entries N / tiles M` 两列，让 `TileBin::entryCount()` 从落地那天起就有生产消费者——B 下 N>0，A 下打印 `a/b: n/a`（不许给 A 编一个 0，那会把"没有分箱"和"分箱全空"混成同一个数字）
 - Test: `tests/unit/test_backend_parity.cpp`（扩成 B@1/B@2/B@all）
 
 - [ ] **Step 1: 扩用例** — 把 Task 4.3 的那条参数化成"对 `{1, 2, hardware_concurrency}` 各跑一遍"，夹具加上 `twomats.obj`（三组多材质 ⇒ DC=3 ⇒ 三次分箱 + 三次屏障）与密集夹具的小预算（`makeDenseShells(1600)` ⇒ overdraw 8，抓顺序问题最灵）。**分辨率必须含 160×90**（tile 网格 5×3，边界 tile 只有 0×0… 实际是 160=5×32 整除、90=2×32+26 ⇒ 最后一行 tile 高度 26，**不满**，正是边界锚）。
@@ -526,7 +542,7 @@ SR_TEST(obj_golden_under_backend_b_is_byte_identical_to_a)
 ```
   **不写盘、不比参考图**：比的是"同一函数、两个后端"的输出。参考图的 md5 由既有 golden 测试守（它们走 `nullptr` 默认参 ⇒ 仍是 A）。
 - [ ] **Step 3: 实现尾参** — 四个函数各改两处（签名 + 内部 `BackendA backend;` → `RenderBackend* be = backend ? backend : &fallbackA();`，`fallbackA()` 是文件内 `static BackendA` 的函数内 static 包装）。**既有调用点一行不改**。
-- [ ] **Step 4: 跑通过 + 全套 + 锚** — Expected: 新增 4 条（矩阵 1 + golden 3），条数按实际记录；`ctest` 全绿；三条 golden md5 **必须不变**（`--golden-write-textured` 写盘后 md5sum 对一遍，这是"默认参没改变既有路径"的直接证据）；默认离屏帧 md5 不变。
+- [ ] **Step 4: 跑通过 + 全套 + 锚** — Expected: 新增 4 条（矩阵 1 + golden 3），条数 551 → **555**；`ctest` 全绿；三条 golden md5 **必须不变**（`--golden-write-textured` 写盘后 md5sum 对一遍，这是"默认参没改变既有路径"的直接证据）；默认离屏帧 md5 不变。
 - [ ] **Step 5: g++ 侧** — `cmake --build build-gcc && ctest --test-dir build-gcc --timeout 60` 全绿（parity 与 golden-under-B 都要跑；golden 与**参考图**的比对仍按 C1′ 在 g++ 侧 `[skip]`，但 A-vs-B 的进程内比较不该 skip——若既有 skip 逻辑把它一起跳了，改成只跳参考图那半，并记录这个发现）。
 - [ ] **Step 6: 变异验证**（在 Task 4.3 的四条之外补两条）
   - ⑤ 把 `BackendB` 的 tile 高度算成 `kTileSizePx` 而不夹 `height - tileY`（最后一行 tile 越界）⇒ 160×90 的 parity 红（90 = 2×32 + 26，第三行 tile 只有 26 像素高）。
