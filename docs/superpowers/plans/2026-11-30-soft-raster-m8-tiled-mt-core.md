@@ -598,6 +598,8 @@ M8.1 收尾时仍未关闭的条目。**全部归计划（二）**（理由：�
 ## 收尾（本计划范围内）
 
 - [ ] **全套两侧构建**：MSVC Debug + Release（`--clean-first`）+ g++（`build-gcc`），三处 `ctest --timeout 60` 全绿，零警告。
+  - **M4 防呆（Task 2.1 复审要求）**：Release 那一趟必须**检查输出里没有 `color_view_clamps` 的 `[skip]`** ——该用例的夹取取证分支是 `#ifdef NDEBUG` 的 Release-only 语义锚，若将来有人把 `#ifdef` 方向写反，Release 会变成静默 `[skip]` 而 `ctest` 照样 100% 绿。判据命令：`./build/Release/soft_raster_tests.exe --only color_view_clamps | grep -c "\[skip\]"` ⇒ 必须为 0。
+  - 同时核对 `--only` 子集在 Release 下真的执行了断言（报告里那条锚的"跑了什么"要能从输出读出）。
 - [ ] **锚总检**：默认离屏帧 md5 + 三条 golden md5 + `--backend b` 与 `--backend a` 的离屏 md5 相同。
 - [ ] **用例数**：记录终值（起点 514），口径 = 二进制打印条数。
 - [ ] **`docs/notes/M8-tile分箱与多线程.md`**：Task 1.3 的基线节已写；本计划结束时补"② 分箱与 tile pass 的形状（含 D4 的否决方案）"、"③ A/B 一致性的六个变异验证（逐条记实际输出）"两节。
