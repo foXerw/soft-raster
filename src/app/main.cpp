@@ -610,9 +610,12 @@ int runWindow(const app::AppOptions& o) {
                           g_useMip ? "ON" : "OFF", filterName(g_filter),
                           g_wireframe ? "  WIRE" : "",
                           // BACK 只承诺 fallback 立方体（设计 §8 Q2：drawModel 自建 PipelineState、
-                          // 用默认 cull，不读 g_showBackfaces）⇒ 带 --obj 时亮 BACK 就是标签撒谎，
-                          // 所以 model 非空时这个位根本不显示。
-                          (scene.model == nullptr && g_showBackfaces) ? "  BACK" : "",
+                          // 用默认 cull，不读 g_showBackfaces）⇒ 带 --obj 时亮 BACK 就是标签撒谎；
+                          // R-P21b（M8.1 补波）：--dense 夹具同样硬编 backfaceCull=true，按 B 画面
+                          // 不动 ⇒ dense 在跑时这个位也必须压住。判定收进 app::backfaceHudBit
+                          // （scene.cpp，可单测；理由见 scene.h 声明处）。
+                          app::backfaceHudBit(scene.model != nullptr, o.denseTriangles > 0,
+                                              g_showBackfaces) ? "  BACK" : "",
                           g_showTiming ? "  TIME" : "",
                           paused ? (dragging && panning ? "  PAUSED DRAG+PAN"
                                         : dragging ? "  PAUSED DRAG"

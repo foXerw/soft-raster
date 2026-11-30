@@ -930,3 +930,22 @@ SR_TEST(timing_hud_line_labels_every_field_so_a_swap_is_visible) {
     SR_ASSERT(app::timingHudLine(sr::FrameStats{}) ==
               std::string("TIMING V 0.000  C 0.000  S 0.000  R 0.000  T 0.000 ms"));   // 空帧也是合法输入
 }
+
+// R-P21b（M8.1 补波）：HUD 第一行 BACK 位的真值表——"按 B 画面真的动"才许亮。
+// 用例放 test_scene.cpp 而不是 test_dense_scene.cpp 的理由：函数体在 scene.cpp
+// （shadeHudLine/timingHudLine 先例：可单测的 app 组装层就收在这个 TU），dense 只是
+// 这个位的三个输入之一；main.cpp 不被 tests 链接，这个纯函数是那条窗口规矩在断言层
+// 唯一的抓手——删掉 dense 排除，本用例必须红（变异见 wave-m81 报告）。
+SR_TEST(backface_hud_bit_honors_only_the_fallback_cube) {
+    // 唯一真：程序立方体 + B 开（M7.9 既有语义，逐位不变）。
+    SR_ASSERT(app::backfaceHudBit(false, false, true));
+    // --obj：drawModel 用默认 cull、不读 g_showBackfaces（设计 §8 Q2 判例）。
+    SR_ASSERT_FALSE(app::backfaceHudBit(true, false, true));
+    // --dense：夹具硬编 backfaceCull=true（dense_scene.cpp）⇒ 按 B 画面不动，
+    // R-P21b 的新增排除——这条就是"删掉 dense 排除"变异的捕夹。
+    SR_ASSERT_FALSE(app::backfaceHudBit(false, true, true));
+    // B 关时全假；两个排除同时在场也全假。
+    SR_ASSERT_FALSE(app::backfaceHudBit(false, false, false));
+    SR_ASSERT_FALSE(app::backfaceHudBit(false, true, false));
+    SR_ASSERT_FALSE(app::backfaceHudBit(true, true, true));
+}

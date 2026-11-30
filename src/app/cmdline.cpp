@@ -1,5 +1,6 @@
 #include "app/cmdline.h"
 
+#include <algorithm>  // find（dense 互斥登记表去重）
 #include <charconv>
 #include <cmath>     // isfinite（D10：方向/坐标分量的有限性检查）
 #include <cstdlib>   // strtof
@@ -97,7 +98,13 @@ bool parseCmdline(int argc, char** argv, AppOptions& out, std::string& err) {
         const char* arg = argv[p.index];
         const std::string a(arg);
         for (const char* f : kDenseOverriddenFlags) {
-            if (a == f) denseOverridden.push_back(a);
+            // 补波去重：同一旗标给多次（`--yaw 0.2 --yaw 0.4`）只登记一次——报错文案
+            // 是名字清单，重复列同一个名字不加信息，反而让人怀疑解析器出了故障。
+            if (a == f &&
+                std::find(denseOverridden.begin(), denseOverridden.end(), a) ==
+                    denseOverridden.end()) {
+                denseOverridden.push_back(a);
+            }
         }
 
         if (a == "--help" || a == "-h") {
@@ -417,6 +424,25 @@ bool parseCmdline(int argc, char** argv, AppOptions& out, std::string& err) {
                       "（要跑夹具就别带这些旋钮；要用它们就别带 --dense）");
     }
 
+    // R-P21a（M8.1 补波，评审）：--dense 下**只有 --view normal 是假的**，必须单独按**值**拒，
+    // 而不是进上面那张按**名字**登记的表——kDenseOverriddenFlags 会连 color/depth/gray/overdraw
+    // 一起杀掉，而那四档经帧末 sink / overdraw 缓冲（renderFrame 在夹具分支之前就把
+    // target.overdraw 按 plan.sink 接好，帧末 g_sink 同一路径 present）真实作用在夹具帧上，
+    // 是夹具的正当用途（spec 明写"overdraw 是看不见的——这正是 OVERDRW 视图存在的理由"）。
+    // normal 特殊在机制：NORMAL 是**FS 覆写**
+    // （view_mode.cpp planView：Normal ⇒ {debugNormalFS, sink=Color}），而夹具硬编
+    // blinnPhongPerPixelFS（dense_scene.cpp 的 st.fragmentShader）根本不走 app 的帧计划 ⇒
+    // 画面仍是 lit 球、HUD 第二行却写 VIEW NORMAL——静默吞，同 R-P19 家族，按同形处理：
+    // 报错、文案点名 --dense 与 --view normal。判"给了且为 Normal"：viewGiven 判存在
+    // （Review Focus 4 判例），大小写由 parseViewMode 归一，--view NORMAL 同样被拒。
+    if (out.denseTriangles > 0 && out.viewGiven && out.view == app::ViewMode::Normal) {
+        return p.fail("--dense 与 --view normal 不能同时给："
+                      "NORMAL 视图靠 FS 覆写实现，而 --dense 夹具硬编码 blinnPhongPerPixelFS、"
+                      "不读视图计划 ⇒ 画面仍是 lit 球、标签却说 NORMAL（静默失效比报错危险）。"
+                      "其余 color/depth/gray/overdraw 走 sink/overdraw 缓冲真实生效，可与 --dense 组合"
+                      "（要用 normal 就别带 --dense）");
+    }
+
     // 离屏模式没给 --out 时给一个默认名：这样 `--bench 60` 这类纯测量的调用
     // 不会因为没有输出文件而报错，也不会有人误以为"没写 --out 就会弹窗"。
     if (out.offscreen && out.out.empty()) out.out = "out.bmp";
@@ -435,14 +461,21 @@ std::string usageString() {
            "  --bench <N>        离屏跑 N 帧并打印分阶段耗时（隐含 --offscreen）\n"
            "  --backend <a|b>    a=标量逐像素，b=tile+多线程（M8 起生效）\n"
            "  --threads <N>      Backend B 的线程数，0=用满逻辑核\n"
-           "  --dense <N>        M8 验收夹具：8 层同心壳的**总**三角形预算（不是每层；0=关，默认）。\n"
+           "  --dense <N>        M8 验收夹具：kDenseShells 层同心壳的**总**三角形预算（不是每层；\n"
+           "                     0=关，默认）。层数**不写死在本帮助里**——它是构建期可调旋钮，\n"
+           "                     真源是 src/scene/dense_scene.h 的 sr::kDenseShells（写死数字会让\n"
+           "                     usage 成为调参规程三处之外的第 4 个同步点，动旋钮后先变成假话；\n"
+           "                     M8.1 补波改正）。\n"
            "                     预算经整数反解成 (stacks,slices)，实际提交数不保证等于 N——离屏以\n"
            "                     [dense] 行打印**实测**提交数/帧（偏差是预算的锯齿函数，spec R-P15）。\n"
-           "                     与 --obj、golden/资产入口、以及会被夹具硬编码状态吞掉的旗标\n"
-           "                     （--shade/光照批/--yaw/--pitch/--distance/--no-fit/--gradient/--backfaces）\n"
-           "                     互斥并报错（R-P19：夹具硬编码 phong+三线性+lit rig+fit 相机+纯色背景）；\n"
-           "                     与 --backend/--threads/--view/--wireframe/--timing/--offscreen/--frames/\n"
-           "                     --width/--height/--out 可组合（fps 对照与 OVERDRW 视图就是它的用途）\n"
+           "                     与 --obj、golden/资产入口、--view normal、以及会被夹具硬编码状态\n"
+           "                     吞掉的旗标（--shade/光照批/--yaw/--pitch/--distance/--no-fit/\n"
+           "                     --gradient/--backfaces）互斥并报错（R-P19/R-P21a：夹具硬编码\n"
+           "                     phong+三线性+lit rig+fit 相机+纯色背景；normal 靠 FS 覆写实现、\n"
+           "                     夹具不读视图计划，给了也是假的）；\n"
+           "                     与 --backend/--threads/--view（normal 除外）/--wireframe/--timing/\n"
+           "                     --offscreen/--frames/--width/--height/--out 可组合\n"
+           "                     （fps 对照与 OVERDRW 视图就是它的用途）\n"
            "  --gradient         背景用全屏渐变（默认纯色；渐变每帧要吃 width*height 次编码）"
            "\n"
            "  --no-fit           载入模型后不自动调整相机\n"

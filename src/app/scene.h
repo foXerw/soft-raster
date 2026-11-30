@@ -165,6 +165,14 @@ void reloadObjScene(SceneState& scene, const AppOptions& o, const std::filesyste
 // 守门人。denseTriangles==0 时一个字段都不碰（立方体/OBJ 路径的标签归各自管）。
 void setDenseFixtureLabel(SceneState& scene, const AppOptions& o);
 
+// R-P21b（M8.1 补波，评审）：HUD 第一行的 BACK 位 = "B 键真的改了画面"。只有程序立方体
+// 兑现这个承诺：drawModel 自建 PipelineState 用默认 cull、不读 g_showBackfaces（设计 §8 Q2，
+// 带 --obj 不亮的既有判例）；--dense 夹具同样硬编 backfaceCull=true（dense_scene.cpp）⇒
+// 按 B 画面不动，此时亮 BACK 就是标签撒谎。判定抽成纯函数收进**本 TU**（shadeHudLine /
+// timingHudLine / prepareFrameUniforms 的先例：main.cpp 不在 tests 链接范围，抽出来
+// "删掉 dense 排除"才可被单测抓红，而不是只靠窗口肉眼门）。main.cpp 只调它拼字符串。
+bool backfaceHudBit(bool modelLoaded, bool denseActive, bool showBackfaces);
+
 // M7.6：分阶段耗时的 HUD 文本（"TIMING V … C … S … R … T … ms"）。纯字符串组装
 // （shadeHudLine 先例：main.cpp 只负责画），空 FrameStats 也是合法输入 —— HUD 在
 // stats 还没写时也得能画。五段口径见 scene.cpp 定义处注释（与 --bench 表一致）。

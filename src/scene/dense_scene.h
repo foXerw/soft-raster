@@ -12,10 +12,13 @@ namespace sr {
 // （10.65 ms ÷ 60024 片元），据此推算 1280×720 单层铺满（约 30–40 万片元）单线程
 // 就要 55–70 ms ≈ 14–18 fps——Backend A 自己就能跨过 15 fps 门，A/B 对照表将证明不了
 // 任何事。kDenseShells 层同心壳把片元数 ×8（每层都通过深度测试被着色），A 掉到
-// 门以下，"15 fps 门在某个线程数上被跨过"这件事才在表里可见。**数字修正（R-P18，
-// 修复轮 1）**：本行旧稿写"A 掉到 ≈2 fps"，那是按"每层铺满屏"算的错账——fit 按包围
-// 球（bounds 半径 = r√3）走 ⇒ 外层轮廓只占屏 ≈12%，满预算预估 A ≈ 7.4 fps；推导与
-// "以 Task 1.3 实测为准"的口径见 dense_scene.cpp 的 renderDenseScene 注释。
+// 门以下，"15 fps 门在某个线程数上被跨过"这件事才在表里可见。**数字修正（R-P17，
+// 修复轮 1 落地；原稿把标号错引成 R-P18，M8.1 补波改正）**：本行旧稿写"A 掉到 ≈2 fps"，
+// 那是按"每层铺满屏"算的错账——fit 按包围球（bounds 半径 = r√3）走 ⇒ 外层轮廓只占屏
+// ≈12%，满预算预估 A ≈ 7.4 fps；推导与"以 Task 1.3 实测为准"的口径见 dense_scene.cpp
+// 的 renderDenseScene 注释。两条标号各管一头：**R-P17** = 覆盖率与 fps 预估的改正（本处）；
+// **R-P18** = overdraw 均匀性锚必须按占比写、不是"整片等于 8"（spec §10.1，测试侧见
+// test_dense_scene.cpp 占比锚）。
 inline constexpr int kDenseShells = 8;  // 壳层数 = 目标 overdraw。可调旋钮：动它必须同时改
                                         // 测试的字面量锚与 sink.h 的 kOverdrawRampTop（见 plan
                                         // 调参规程），否则色阶与几何会悄悄错位

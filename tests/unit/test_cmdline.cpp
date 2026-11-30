@@ -947,6 +947,18 @@ SR_TEST(cmdline_rejects_dense_with_fixture_overridden_flags) {
         SR_ASSERT_FALSE(ok);
         SR_ASSERT(err.find("--shade") != std::string::npos);
     }
+    // M8.1 补波（去重）：同一旗标给多次，文案里该名字只列**一次**——报错是名字清单，
+    // "--yaw / --yaw" 不加信息，反而让人怀疑解析器故障。删掉登记循环里的 find 去重，
+    // 本断言红（变异见 wave-m81 报告）。
+    {
+        Args a{{"--dense", "4000", "--yaw", "0.2", "--yaw", "0.4"}};
+        bool ok = false;
+        std::string err;
+        parse(a, ok, err);
+        SR_ASSERT_FALSE(ok);
+        SR_ASSERT(err.find("--yaw") != std::string::npos);
+        SR_ASSERT(err.find("--yaw / --yaw") == std::string::npos);
+    }
     // 反面对照（M7.11 既有判据：拒绝清单必须有对应的合法清单，否则"什么都报错"也全绿）：
     // --dense 与"夹具真的消费/不冲突"的旗标组合必须原样合法。
     {
@@ -956,6 +968,58 @@ SR_TEST(cmdline_rejects_dense_with_fixture_overridden_flags) {
         bool ok = false;
         std::string err;
         parse(a, ok, err);
+        SR_ASSERT(ok);
+        SR_ASSERT(err.empty());
+    }
+}
+
+SR_TEST(cmdline_rejects_dense_with_view_normal) {
+    // R-P21a（M8.1 补波，评审）：--view 五档里**只有 normal** 在 --dense 下是静默失效的，
+    // 按 R-P19 同形处理（互斥报错、点名双方）。机制差异说清楚：color/depth/gray/overdraw
+    // 经帧末 sink / overdraw 缓冲真实作用在夹具帧上（renderFrame 在夹具分支**之前**就按
+    // plan.sink 接好 target.overdraw），而 NORMAL 靠 **FS 覆写**实现（view_mode.cpp
+    // planView：Normal ⇒ {debugNormalFS, sink=Color 恒等}），夹具硬编 blinnPhongPerPixelFS
+    // （dense_scene.cpp）不读帧计划 ⇒ 画面是 lit 球、HUD 第二行却写 VIEW NORMAL。
+    // 正因为其余四档合法，--view 不能进 kDenseOverriddenFlags（那张表按**名字**登记会
+    // 连四档一起杀掉）——这条守卫按**值**判，与旗标顺序无关。
+    bool ok = false;
+    std::string err;
+    Args a{{"--dense", "4000", "--view", "normal"}};
+    parse(a, ok, err);
+    SR_ASSERT_FALSE(ok);
+    SR_ASSERT(err.find("--dense") != std::string::npos);
+    SR_ASSERT(err.find("--view normal") != std::string::npos);
+    // 大小写不敏感是 parseViewMode 的输入契约（spec §4.2）⇒ 互斥判的是解析**后**的值；
+    // --view 在前、--dense 在后同样拒（守卫在循环之后，与参数顺序无关）。
+    Args b{{"--view", "NORMAL", "--dense", "4000"}};
+    parse(b, ok, err);
+    SR_ASSERT_FALSE(ok);
+    SR_ASSERT(err.find("--dense") != std::string::npos);
+    SR_ASSERT(err.find("--view normal") != std::string::npos);
+    // 反面对照 1：**其余四档逐个**仍合法（不只测一个代表——没有这段，上一段可能只是
+    // "任何 --view 都报错"）。
+    for (const char* v : {"color", "depth", "gray", "overdraw"}) {
+        std::vector<std::string> toks{"--dense", "4000", "--view", v};
+        Args c{std::move(toks)};
+        bool ok2 = false;
+        std::string err2;
+        parse(c, ok2, err2);
+        if (!ok2) std::printf("[dense-view] --view %s 被误拒: %s\n", v, err2.c_str());
+        SR_ASSERT(ok2);
+        SR_ASSERT(err2.empty());
+    }
+    // 反面对照 2：门在 dense 侧——不带 --dense 时 normal 完全合法；显式 --dense 0
+    // （= 关，与默认逐位同义）也不许触发这条守卫，否则默认离屏锚多一个行为变化点。
+    {
+        Args d{{"--view", "normal"}};
+        const auto od = parse(d, ok, err);
+        SR_ASSERT(ok);
+        SR_ASSERT(err.empty());
+        SR_ASSERT_EQ(static_cast<int>(od.view), static_cast<int>(app::ViewMode::Normal));
+    }
+    {
+        Args e{{"--dense", "0", "--view", "normal"}};
+        parse(e, ok, err);
         SR_ASSERT(ok);
         SR_ASSERT(err.empty());
     }

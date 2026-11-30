@@ -137,8 +137,8 @@ SR_TEST(dense_shells_zero_or_negative_budget_yields_empty_not_a_crash) {
 //  * kDenseShells 8→16：per=500⇒slices=22（偶数 ⇒ 同心副锚仍绿）、总 7744 仍落
 //    [7600,8400]，dense_shells 套件内四条全绿，只有本锚的字面量红（实测 3 处：常量 8、
 //    size 8、rInner 0.86）。注意"四条全绿"的范围**只在 dense_shells 套件内**：全套件下
-//    dense_scene_covers 的占比锚在 →16 时同样红（r_min→0.70 ⇒ 占比→≈0.47 < 66%），
-//    那正是占比锚有牙的证据，不是本锚的功劳被分薄。
+//    dense_scene_covers 的占比锚在 →16 时同样红（r_min→0.70 ⇒ 补波真取证实测占比 47.1%
+//    < 66%，见下面占比锚注释与 wave-m81 报告），那正是占比锚有牙的证据，不是本锚的功劳被分薄。
 // 旧证明曾写"kDenseShells 8→4 四条全绿"——**错**：8→4 时 per=2000⇒slices=45 恰为奇数，
 // 用例 1 的同心副锚（boundCenter，容差 1e-5）会红出 center.x≈1.1e-3（实测 4 处）。那是
 // 网格奇偶的巧合，不是锚的功劳；锚的正当性由上面两个**真隐形**变异承载（假注释比无注释危险）。
@@ -243,7 +243,11 @@ SR_TEST(dense_scene_covers_the_silhouette_about_shell_count_times) {
     // 极冠孔的贡献 **< 0.5pp**，不是那 2pp 缺口的大头：eye@+Z 下北极投影贴在轮廓上缘、
     // 孔区与轮廓外背景连通 ⇒ 不是盘中央的封闭洞（与 m6_lit_sphere 把极转进盘内的肉眼
     // 差异同源）。下界 66%：0.74 再扣掉透视/边缘像素化/两侧 libm 差异后仍有 ~8pp 余量。
-    // 这条**有牙**（修复轮 1 取证）：kDenseShells 8→16 ⇒ r_min=0.70 ⇒ 占比→≈0.47 ⇒ 本断言红。
+    // 这条**有牙**（M8.1 补波真取证，R-P20 纪律：标"取证"必须当场跑过本过滤器）：把
+    // kDenseShells 临时改 16 后跑 `--only dense_scene_covers`，本断言红——实测
+    // covered=2920、at8=1376 ⇒ 占比 47.1% < 66%（r_min=1−0.02·15=0.70 ⇒ 环带上界
+    // 0.70²=0.49，透视/边缘取整再吃掉一点）。命令、完整红法与还原确认见 wave-m81 报告。
+    // 修复轮 1 只跑了 dense_shells、没跑本用例就写"取证"，那正是 R-P20 记的账。
     SR_ASSERT(covered > 0);
     SR_ASSERT(static_cast<long long>(atShells) * 100 >= 66 * covered);
     // 非均匀性也在场（壳间环带的存在证明，孔只是配角）：全落 8 档意味着"环带不存在"的

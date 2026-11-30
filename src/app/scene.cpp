@@ -273,6 +273,15 @@ void setDenseFixtureLabel(SceneState& scene, const AppOptions& o) {
     if (o.denseTriangles > 0) scene.modelLabel = "DENSE";
 }
 
+// R-P21b（声明处有完整理由）：BACK 位只承诺"按 B 画面真的动"。三个入口里只有程序立方体
+// 动——--obj 时 drawModel 用默认 cull（设计 §8 Q2 判例），--dense 时夹具硬编
+// backfaceCull=true（dense_scene.cpp:69），两者都必须压住这个位，否则标签撒谎。
+// 真值表（test_scene.cpp::backface_hud_bit_honors_only_the_fallback_cube 逐行钉住）：
+// 只有 modelLoaded==false && denseActive==false && showBackfaces==true 才亮。
+bool backfaceHudBit(bool modelLoaded, bool denseActive, bool showBackfaces) {
+    return !modelLoaded && !denseActive && showBackfaces;
+}
+
 // P103 的门收进一处：只有成功载入才重应用光照。R 与拖放都走它（此前是 main.cpp 两处
 // 重复的 if），于是"失败载入不复位光/模式"从肉眼门变成可单测的不变式（P110）。
 void reloadObjScene(SceneState& scene, const AppOptions& o, const std::filesystem::path& objPath,
