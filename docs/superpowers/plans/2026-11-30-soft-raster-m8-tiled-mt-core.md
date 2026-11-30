@@ -309,7 +309,7 @@ class ThreadPool {
 }
 ```
 - `parallelFor` 是模板（`Fn` 要能内联，C5）⇒ 实现放头文件，`.cpp` 只放非模板部分（构造/析构/`enqueueRange`）。
-- 块切分：`chunks = min(count, workerCount())`，第 k 块 = `[k*count/chunks, (k+1)*count/chunks)`（整数除法，余数自然分给前几块）。**静态切分**，不做窃取（spec §6）。
+- 块切分：`chunks = min(count, workerCount())`，第 k 块 = `[k*count/chunks, (k+1)*count/chunks)`（整数除法；**余数落在最后一块（调用者）**，块大小至多差 1——原稿写"余数自然分给前几块"是错的，`count=10/chunks=3 ⇒ 3,3,4`，Task 3.1 评审手算证伪，R-P27）。**静态切分**，不做窃取（spec §6）。
 
 - [ ] **Step 1: 写失败用例**（Review Focus 6）
 ```cpp
