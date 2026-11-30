@@ -45,10 +45,14 @@ SR_TEST(parallel_for_completes_every_index_exactly_once) {
     SR_ASSERT_EQ(many, 0);
 }
 
-// ② 屏障：把"慢活儿"放在**投给 worker 的那一块**（低索引），调用者只跑最后一块（高索引，不睡）。
-//    若 parallelFor 没有屏障（只入队不等待）：调用者那块秒完即返回，慢块还在 worker 上睡 ⇒
-//    done < kCount ⇒ 红，且因为慢块 200ms、其余块 ~0ms，读 done 时慢块必未完成 ⇒ 这是确定性红，
-//    不靠运气。有屏障则 doneCv 等到 pending==0 才返回 ⇒ done == kCount ⇒ 绿。
+// ② 屏障：慢活儿（index 0）放在**投给 worker 的第 0 块**，调用者只跑最后一块（index 7，不睡）；
+//    断言必须在 **parallelFor 返回后、析构之前**（池仍在作用域内）读 done——这样红来自
+//    "200ms sleep 还没醒"，与析构/stop_ 无关：
+//      变异①（无屏障）：调用者走完 7 次入队 + 跑 index 7 只用 µs，返回瞬间 index 0 的 200ms
+//        窗口远未结束 ⇒ done ≤ 7 < kCount，**逻辑确定红**（不依赖 worker 是否已 pop、不依赖 stop_）。
+//      真实现：doneCv 等到 pending==0 才返回 ⇒ index 0 已睡完 ⇒ done == kCount ⇒ 绿。
+//    （修复轮 I1：原先断言在作用域外，红其实来自析构 stop_ 丢弃未取走的任务，是"经验 robust"非
+//    "逻辑确定"；移位后机制与断言位置一致。）
 SR_TEST(parallel_for_returns_only_after_all_work_is_done) {
     constexpr int kCount = 8;   // == workerCount() ⇒ 每块恰 1 个索引；调用者跑最后一块(index 7)
     std::atomic<int> done{0};
@@ -56,14 +60,16 @@ SR_TEST(parallel_for_returns_only_after_all_work_is_done) {
         sr::ThreadPool pool(8);
         pool.parallelFor(kCount, [&](int i) {
             if (i == 0) {
-                // index 0 属于第 0 块，被投给 worker（调用者只跑最后一块），所以这份 sleep
-                // 一定发生在"调用者已返回、若无屏障就会立刻读 done"的窗口里。
+                // index 0 属第 0 块，被投给 worker（调用者只跑最后一块）。200ms 是关键：
+                // 它保证"parallelFor 返回的那一刻"index 0 必定还没跑完，与调用者用多久无关。
                 std::this_thread::sleep_for(std::chrono::milliseconds(200));
             }
             done.fetch_add(1, std::memory_order_relaxed);
         });
+        // 断言紧贴 parallelFor 返回、且在析构之前：读到的 done 反映"屏障是否兑现"，
+        // 而不是"析构有没有替我们 join 收尾"。
+        SR_ASSERT_EQ(done.load(std::memory_order_acquire), kCount);
     }
-    SR_ASSERT_EQ(done.load(std::memory_order_acquire), kCount);
 }
 
 // ③ count<=0 是 no-op；且 no-op 不破坏池状态（之后投正数仍能正常跑完），防止"提前返回/漏复位 pending"。

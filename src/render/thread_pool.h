@@ -33,7 +33,9 @@ namespace sr {
 //
 // 静态切分、不做工作窃取（spec §6 明确记为已知边界）：
 //   把 [0, count) 切成 chunks = min(count, workerCount()) 块，第 k 块 =
-//   [k*count/chunks, (k+1)*count/chunks)（整数除法，余数自然分给前几块，块大小至多差 1）。
+//   [k*count/chunks, (k+1)*count/chunks)（整数除法 floor）。因 beginOf(k)=⌊k*count/chunks⌋ 且
+//   beginOf(chunks)=count 恒成立，余数全部落在**最后一块（调用者那块）**——例 count=10/chunks=3
+//   ⇒ 块大小 3,3,4（不是 4,3,3）；块大小至多差 1。
 //   对"每 tile 工作量大致相等"的光栅化，静态切分已经够用；窃取只在负载严重不均时才有收益，
 //   那属于以后可优化的范畴，这里刻意不做以保持可读、可证伪。
 //
@@ -48,6 +50,13 @@ namespace sr {
 //   裁定：不在头/测试里给"支持嵌套"留任何口子，也不写一条会死锁的用例（会死锁的用例会把
 //   整个 ctest 拖成 Timeout，比没有用例更危险）。Task 4.3 的用法是"每个 tile 一个 parallelFor
 //   任务、任务内不再 parallelFor"，天然不触发嵌套。
+//
+// 不支持两个线程并发调用同一个池的 parallelFor：pending_ 是全池共享计数，且 doneCv_ 用的是
+//   notify_one()。若两个调用者线程各自 parallelFor 后都 doneCv_.wait(pending_==0)，最后一个任务
+//   完成时只 notify 一个 waiter，另一个会在 pending_ 已为 0 时永久阻塞（丢唤醒）。
+//   **本池假定单调用者**（BackendB 独占一个实例、由渲染线程串行发起每个 tile pass），这正是
+//   M8.3 的用法。要支持并发调用者需改成"每调用一个 done 计数 + doneCv_.notify_all()"，属后续
+//   scope，此处明确划红线，避免 Task 4.3 误把 parallelFor 从多个 worker 里并发调用。
 //
 // fn 不许抛异常：worker 线程里未捕获异常本就会 std::terminate，本项目生产代码没有 throw
 //   路径，故裁定不额外 try/catch 包住 fn（包了也只是把 terminate 换个位置，反而掩盖问题）。
@@ -96,7 +105,9 @@ public:
                 }
             });
         }
-        // 最后一块：[beginOf(chunks-1), count)。上界直接取 count，兜住整数除法可能落在 count 之前的余数。
+        // 最后一块：[beginOf(chunks-1), count)。上界取 count 是因为 beginOf(chunks)=
+        // ⌊chunks*count/chunks⌋=count 恒成立（等价于 end-of-last，省一次乘法）；余数正是并进
+        // 这块让末块比其余块多 0~chunk余数 个索引，不单独处理。
         const int lastBegin = beginOf(chunks - 1);
         for (int i = lastBegin; i < count; ++i) {
             fn(i);
