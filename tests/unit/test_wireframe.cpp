@@ -526,9 +526,11 @@ SR_TEST(collect_polygon_edges_drops_edges_wholly_outside_each_of_the_four_sides)
     sr::collectPolygonEdges(q, 8, vp, buf);
     // 四条裁剪边各只被一侧剔：AB(两端 y=3<6 ⇒ 仅上)、CD(两端 x=26>24 ⇒ 仅右)、
     // EF(两端 y=21>18 ⇒ 仅下)、GH(两端 x=6<8 ⇒ 仅左)。留下的四条对角里，DE/FG/HA 各真跨入
-    // 可见矩形；但 BC (24,3)->(26,9) 全程 x≥24、y≤3，**并不跨入**——它留下是逐轴半平面判据的
-    // 保守结果（BC 在 x 上只有一端 >24、在 y 上只有一端 <6，两根轴都凑不齐"两端同侧外" ⇒ 无判据
-    // 命中，交给 strokeLine 的 writePacked 目标边界去丢）。"角外的对角边不剔"是刻意的保守性。
+    // 可见矩形；但 BC (24,3)->(26,9) **从不跨入**：它的 x 全程 ∈[24,26] 都 ≥ hiX=24（矩形只到 x<24），
+    // 哪怕 C 端 y=9 已落进 [6,18]，那一刻 x=26 仍在带外 ⇒ 线上没有同时满足 x∈[8,24] 且 y∈[6,18] 的点。
+    // 它被留是逐轴半平面判据的**保守结果**：x 上只有 C 端 26>24、B 端 24 严格 >24 不成立，凑不齐"两端
+    // 都 >hi"；y 上 B 端 3<6 但 C 端 9 不 <6，也凑不齐"两端都 <lo" ⇒ 两侧判据都不命中，交给 strokeLine
+    // 的 writePacked 目标边界去丢。"角外的对角边不剔"是刻意的保守性，不是遗漏。
     // 旧绝对判据 [0,16]×[0,12]：BC/DE 因两端 x>16 被**右侧**误剔、FG 因两端 y(21,15)>12 被**下侧**
     // 误剔，同时 AB(3 不小于绝对 0)与 GH(6 不小于绝对 0)反而漏剔 ⇒ 本条此刻红（旧 size 3≠4）。
     SR_ASSERT_EQ(static_cast<long long>(buf.size()), 4);
@@ -541,6 +543,50 @@ SR_TEST(collect_polygon_edges_drops_edges_wholly_outside_each_of_the_four_sides)
     expectSeg(buf.segs[1], 26, 15, 0.5, 20, 21, 0.5);  // DE
     expectSeg(buf.segs[2], 12, 21, 0.5, 6, 15, 0.5);   // FG
     expectSeg(buf.segs[3], 6, 9, 0.5, 12, 3, 0.5);     // HA
+}
+
+SR_TEST(collect_polygon_edges_keeps_edges_touching_the_viewport_bounds_exactly) {
+    // R-P13：既有两套用例都没喂 n == kMaxClippedVerts 的合法多边形，也没有 `<lo` 严格方向的独立
+    // 锚——四侧用例的 BC 只压了 hiX（"恰好 = hi 不剔"），lo 侧没有对应锚。两类变异因此杀不掉：
+    // ① 上界守卫从 `n > kMax` 收紧成 `n >= kMax`（过度防御、悄悄少收一个合法十边形）；
+    // ② `<lo` 放宽成 `<=lo`（恰在边界上的边被误剔）。本用例给这两类各一条独立断言。
+    //
+    // 视口 vp.x=8,y=6,width=16,height=12 ⇒ 可见矩形 [8,24]×[6,18]（同四侧用例视口）。凸十边形顶点
+    // 全部落在矩形**内或边界上**（无顶点 <8 或 >24、无顶点 <6 或 >18），四条边**贴着**矩形的四条边
+    // （两端点同 = 边界值）：顶 P1-P2 两端 y==6=loY、右 P4-P5 两端 x==24=hiX、底 P6-P7 两端
+    // y==18=hiY、左 P9-P10 两端 x==8=loX。当前判据严格 `<lo` / `>hi` ⇒ 这 4 条贴边边**都不**被剔、
+    // 全部 10 条边都留下。（严格方向被任一"顺手修正"就掉边：`n >= kMax` 会整条拒绝、`<=lo` 会误剔
+    // 顶+左两条 flat 边。）
+    // 屏幕→clip 换算：ndcX=(sx-16)/8、ndcY=(12-sy)/6；取 sx∈{8,9,...,24} 与 sy∈{6,7,...,18} 的整数格
+    // ⇒ 屏幕坐标可精确到 1e-5 内断言（数字跑过一遍核对，非猜）。
+    const sr::ClipVertex q[10] = {
+        {{-0.500f,  1.000f,     0.0f, 1.0f}, {}},   // P1  屏幕(12, 6)  顶 flat 起点
+        {{ 0.500f,  1.000f,     0.0f, 1.0f}, {}},   // P2  屏幕(20, 6)  顶 flat 终点（两端 y==6=loY）
+        {{ 0.875f,  0.8333333f, 0.0f, 1.0f}, {}},   // P3  屏幕(23, 7)  角切
+        {{ 1.000f,  0.500f,     0.0f, 1.0f}, {}},   // P4  屏幕(24, 9)  右 flat 起点
+        {{ 1.000f, -0.500f,     0.0f, 1.0f}, {}},   // P5  屏幕(24,15)  右 flat 终点（两端 x==24=hiX）
+        {{ 0.500f, -1.000f,     0.0f, 1.0f}, {}},   // P6  屏幕(20,18)  底 flat 起点
+        {{-0.500f, -1.000f,     0.0f, 1.0f}, {}},   // P7  屏幕(12,18)  底 flat 终点（两端 y==18=hiY）
+        {{-0.875f,-0.8333333f,  0.0f, 1.0f}, {}},   // P8  屏幕( 9,17)  角切
+        {{-1.000f, -0.500f,     0.0f, 1.0f}, {}},   // P9  屏幕( 8,15)  左 flat 起点
+        {{-1.000f,  0.500f,     0.0f, 1.0f}, {}},   // P10 屏幕( 8, 9)  左 flat 终点（两端 x==8=loX）
+    };
+    sr::Viewport vp;
+    vp.x = 8; vp.y = 6; vp.width = 16; vp.height = 12;
+    sr::WireframeBuffer buf;
+    sr::collectPolygonEdges(q, sr::kMaxClippedVerts, vp, buf);   // 显式 n == kMax：钉上界严格 ">"
+    // 十条边全留：任何一条被剔 ⇒ 边界方向被"顺手修正"过；n==kMax 被整条拒 ⇒ 上界守卫被收紧成 ">="。
+    SR_ASSERT_EQ(static_cast<long long>(buf.size()), 10);
+    if (buf.size() != 10) return;   // 条数不对就不再索引，同本文件另两处护栏的注释
+    // 逐条钉住四条贴边边（按循环序 k=0..9，第 k 条边连接 q[k] 与 q[(k+1)%n]）：
+    //   segs[0] = P1-P2（顶 flat，两端 y==6=loY）—— `<lo` 严格性在 y 上的独立锚；
+    //   segs[3] = P4-P5（右 flat，两端 x==24=hiX）—— 与四侧用例 BC 各按不同视口独立钉 hi 侧；
+    //   segs[5] = P6-P7（底 flat，两端 y==18=hiY）；
+    //   segs[8] = P9-P10（左 flat，两端 x==8=loX）—— `<lo` 严格性在 x 上的独立锚（与顶侧各一根轴）。
+    expectSeg(buf.segs[0], 12, 6, 0.5, 20, 6, 0.5);      // 顶 flat
+    expectSeg(buf.segs[3], 24, 9, 0.5, 24, 15, 0.5);     // 右 flat
+    expectSeg(buf.segs[5], 20, 18, 0.5, 12, 18, 0.5);    // 底 flat
+    expectSeg(buf.segs[8], 8, 15, 0.5, 8, 9, 0.5);       // 左 flat
 }
 
 SR_TEST(collect_polygon_edges_honours_the_viewport_origin_offset) {
@@ -583,10 +629,12 @@ SR_TEST(collect_polygon_edges_rejects_polygons_with_fewer_than_three_vertices) {
 }
 
 SR_TEST(collect_polygon_edges_rejects_polygons_above_kMaxClippedVerts) {
-    // 上界防御（wireframe.h:60）：n 超过 kMaxClippedVerts 时，函数体内按下标写的定容数组
-    // sv[kMaxClippedVerts] 会被越界写——宁可整条不收集。夹具备满 kMaxClippedVerts+1 个**有效**
-    // 顶点，使"守卫被删"的后果是尝试多收边而不是读垃圾；但 sv 的越界写在 /RTC1 下会当场报栈溢出
-    // （不是断言红），报告里如实记录这条变异的可检出性（见 task-0.2-report.md Step 5）。
+    // 上界防御（wireframe.h:60）：n 超过 kMaxClippedVerts 时函数体按下标写的定容数组会越界——
+    // 宁可整条不收集。夹具备满 kMaxClippedVerts+1 个**有效**顶点（读侧不越界）。实现侧 sv 特意留
+    // 了一格哨兵（kMaxClippedVerts + 1），所以"守卫被删"时 n=11 的投影写落在**已分配内存**里 ⇒
+    // 后果确定是"多收 kMax+1 条边"，Debug 与 Release 两配置都拿到**确定性断言红**（size==0 变 11），
+    // 不再是越界 UB / RTC 报栈腐蚀（见 task-0.2-report.md「修复轮 1」变异②）。哨兵只为让违约可被
+    // 断言证伪而存在——守卫本身不许删、不许放宽（n>kMaxClippedVerts 是上游违约）。
     constexpr int k = sr::kMaxClippedVerts + 1;   // 11
     sr::ClipVertex q[k];
     for (int i = 0; i < k; ++i) q[i] = sr::ClipVertex{{0.0f, 0.0f, 0.0f, 1.0f}, {}};

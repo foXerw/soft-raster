@@ -25,9 +25,9 @@ namespace {
 //
 // 欠账要说清：负侧两端都落在 (lo-0.5, lo) 这条半像素带里时，strokeLine 的 lroundf 仍可能把它们归到
 // 合法列、本可着墨，却也一起被剔——判据按严格 "<lo"，且光栅路径根本走不到这条带（裁剪后顶点投影落在
-// 视口矩形内），缝隙只可能是理论上的。（正侧无此问题：严格 >hi 取整后 ≥hi，而 hi 已在视口矩形
-// [lo,hi) 之外——零偏移下 hi==width 即非法列；带偏移下那一格由 tile pass 的 scissor 挡，剔除
-// 不会丢掉任何视口内的像素。）
+// 视口矩形内），缝隙只可能是理论上的。（正侧无此问题：严格 >hi 的端点取整后 ≥hi，而 hi 本身就落在
+// 视口矩形 [lo,hi) 之外 ⇒ 剔掉两端都 >hi 的边不会丢掉任何视口内的像素——这条纯几何成立，与零偏移下
+// hi==width 即非法列是同一回事。）
 inline bool whollyOutside(float a, float b, float lo, float hi) {
     return (a < lo && b < lo) || (a > hi && b > hi);
 }
