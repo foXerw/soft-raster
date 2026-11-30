@@ -21,7 +21,7 @@ int makeDenseShells(int triangleBudget, std::vector<Mesh>& out) {
     //   slices = round(√per)  ⇒  stacks = round(per/(2·slices)) + 1 ≈ √per/2 + 1。
     // 经线粒度只给赤道一半的理由：UV 球的环向极点渐密，极点附近本就不需要等份的
     // stacks，砍半省下的三角形几乎不影响可见精度。两处 round() 正是"不承诺精确等于
-    // 预算"的来源——大预算下总偏差被夹在个位数百分点内，验收带取 ±5%。
+    // 预算"的来源——实测偏差区间见头文件承诺 (1)（验收段 ≤1.3%，小预算可达 +6.7%）。
     const int slices =
         std::max(3, static_cast<int>(std::lround(std::sqrt(static_cast<double>(per)))));
     const int stacks = std::max(

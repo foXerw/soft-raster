@@ -12,8 +12,10 @@
 
 namespace {
 
-// 第 i 层的标称半径。与 dense_scene.cpp 的生成公式同一表达式：
-// 这是接口契约（kDenseShellRadiusStep 是公开常量），不是实现细节，允许在测试侧复写。
+// 第 i 层的标称半径。与 dense_scene.cpp 的生成公式同一表达式。
+// 复写公式可以，但要清楚它的副作用：本 helper 随常量同步变化，所以这里只约束
+// **相对关系**、锚不住**绝对值**——评审 I-1 的算术：step 0.02→0.01 时四条用例
+// 全绿。绝对值由 dense_shells_spec_identity_values_are_anchored 用数字字面量单独钉。
 float shellRadius(int i) {
     return 1.0f - sr::kDenseShellRadiusStep * static_cast<float>(sr::kDenseShells - 1 - i);
 }
@@ -33,9 +35,13 @@ SR_TEST(dense_shells_are_concentric_and_radius_ascending) {
     sr::makeDenseShells(8000, out);
     SR_ASSERT_EQ(out.size(), sr::kDenseShells);
     for (int i = 0; i < sr::kDenseShells; ++i) {
-        // 同心。容差不取 0 是因为球面顶点网格本身不对称（θ 环上 max|cos| 与 min|cos|
-        // 的浮点值可以差 ~1e-7·r），bbox 中心因此不会精确落回原点；1e-5 覆盖两侧
-        // libm 的 sinf/cosf 差异，同时仍能抓住"壳心偏移"的真实 bug（那至少是 1e-2 量级）。
+        // 同心（**副锚**，容差 1e-5）。中心偏移的量级取决于 slices 奇偶（实测）：
+        // 偶数 slices（本预算 8000 给 32）⇒ θ 网格同时命中 cos=±1 的对称点，中心 ≈0；
+        // 奇数 slices（50000 那档给 79）⇒ 网格命不中 −x 极值，center.x 偏移
+        // ≈ r(1−cos(π/slices))/2 ≈ 3.9e-4，比本容差大 40 倍（slices=31 时 2.6e-3）。
+        // 所以同心性的**主锚**是下面的逐顶点球面断言（对任意奇偶都成立）；
+        // 这条只在 slices 为偶数的预算下有效，后续照抄"bbox 中心+1e-5"到别的预算会假红。
+        // 1e-5 是偶数网格下两侧 libm sinf/cosf 舍入差（<1e-6）的余量。
         expectVec3Near(out[i].boundCenter(), 0, 0, 0, 1e-5f);
         // 逐顶点落在标称球面上。这条同时钉住半径的**数值**与**顺序**——
         // 把半径序列反转的变异会让 out[0] 的顶点长度变成 1.0 而非 0.86，此处即红；
@@ -57,6 +63,10 @@ SR_TEST(dense_shells_triangle_count_is_within_five_percent_of_the_budget) {
     // 整环塌到一点），所以每层顶/底扇形各有 slices 个三角形有两条边重合，
     // triangle_geom.h 会以 area2≈0 判 Degenerate 拒掉——它们计入提交数但永远产生不了像素。
     // "每个提交的三角形都有像素"式的断言在这里永远是假的；光栅口径由 Task 1.2 单独统计。
+    // 而且这些退化不是"白提交"而是**几何孔**：顶/底极冠各 slices 个三角形塌掉后，
+    // 冠带（phi∈[0,π/stacks) 与镜像）没有任何有效三角形覆盖；8 层共用同一套 tessellation，
+    // 冠孔逐层重合 ⇒ 交集屏幕区 overdraw=0（露背景），不是 kDenseShells−1。
+    // 机理与实测证据见 dense_scene.h 承诺(2)；overdraw 均匀性断言必须按占比写。
     std::vector<sr::Mesh> out;
     const int n = sr::makeDenseShells(8000, out);
     SR_ASSERT_EQ(out.size(), sr::kDenseShells);
@@ -112,4 +122,32 @@ SR_TEST(dense_shells_zero_or_negative_budget_yields_empty_not_a_crash) {
     SR_ASSERT(out.empty());
     SR_ASSERT_EQ(sr::makeDenseShells(-5, out), 0);
     SR_ASSERT(out.empty());
+}
+
+// 数值字面量锚（修复轮 1，评审 I-1）。其余用例引用常量、或复写常量参与的表达式，
+// 所以它们约束的是"相对结构"：常量本身变了，断言会跟着一起挪，值就脱锚了。
+// 评审给的算术证明：kDenseShells 8→4 时 per=2000⇒slices=45/stacks=23，总 7920
+// 仍落进用例 2 的 [7600,8400] 带，四条全绿——overdraw 锚的层数被腰斩而无人报警。
+// 本用例因此只写**字面量**：层数、步长、最内/最外层的实际几何半径。
+// kDenseShells 在 plan 里是可调旋钮（A 过门时提 12/16，"改夹具不改门"），本锚不是
+// 拦着调参，而是让调参必须响：**动旋钮 = 同时、有意识地改三处**——
+// dense_scene.h 的常量、本用例的字面量、以及 sink.h:40 `kOverdrawRampTop = 8`
+// 与依赖它的"overdraw 8 档"色阶断言（plan 的调参规程）。
+SR_TEST(dense_shells_spec_identity_values_are_anchored) {
+    SR_ASSERT_EQ(sr::kDenseShells, 8);
+    // 0.02f 字面量与被测常量同源于 IEEE-754 舍入，容差 1e-9 只用于避开
+    // "常量被改成可整除但不同值的 0.0200001"这类漏网；step 改成 0.01 差 1e-2，必红。
+    SR_ASSERT_NEAR(sr::kDenseShellRadiusStep, 0.02f, 1e-9f);
+    std::vector<sr::Mesh> out;
+    sr::makeDenseShells(8000, out);
+    SR_ASSERT_EQ(out.size(), 8);  // 字面量，不是 kDenseShells
+    // 几何侧的字面量：最内层球面半径 0.86、最外层 1.00（= r_i 公式的两端点）。
+    // 取每层 positions[0]：i=0、j=0 的顶点恒为精确 (0, r, 0)
+    //（sin(0)=0、cos(0)=1 无舍入），它的长度不含任何网格几何误差，就是标称半径本身。
+    if (!out.empty()) {
+        const float rInner = sr::length(out.front().positions[0]);
+        const float rOuter = sr::length(out.back().positions[0]);
+        SR_ASSERT_NEAR(rInner, 0.86f, 1e-4f);
+        SR_ASSERT_NEAR(rOuter, 1.00f, 1e-4f);
+    }
 }
