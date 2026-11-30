@@ -24,7 +24,7 @@
 - **C1′**：数值断言一律容差；含 `pow` 的字节值只在端点与"同输入两次调用"上断言（见 M7.3 的色阶测试写法）。
 - **零警告地板**：MSVC `/W4 /utf-8`、GNU `-Wall -Wextra -ffp-contract=off`。
 - **新文件必须手工列进 CMakeLists**：core 源列表在 `CMakeLists.txt:23-42`（**不是 GLOB**），tests 源列表在 `:92-147`。漏列 tests 文件会让整个 TU 被链接器丢掉，**一条用例都不跑且不报错**（`:86-88` 的注释解释了为什么）。
-- **行数中性**：改既有注释时保持行数。加代码躲不开漂移（`docs/guide/` 对 `render_backend.cpp` 有 35 条 `file:line` 引用、对 `main.cpp` 34 条——逐文件计数见"文件结构"表的最后一列）⇒ 统一在 M7.10 修，不要留到"以后再对"。
+- **行数中性**：改既有注释时保持行数。加代码躲不开漂移，而 `docs/guide/` 里 `file:line` 引用最密的两处正是 `render_backend.cpp` 与 `main.cpp`。实测（**快照于 251dd0e；判据是命令，不是这里的数字**——guide/notes 一改计数就漂，本里程碑这种自指漂移已犯过两次，对账前重跑即可）：`for f in main.cpp render_backend.cpp; do printf "%s 处数=%s 去重=%s\n" "$f" "$(grep -o "$f:[0-9]\+" docs/guide/*.md | wc -l)" "$(grep -o "$f:[0-9]\+" docs/guide/*.md | sort -u | wc -l)"; done` ⇒ `main.cpp` 31 处（去重 29 对）、`render_backend.cpp` 33 处（去重 32 对）。口径两条：该模式同样命中 `tests/main.cpp:…`（测试端 main，9 处）；`main.cpp` 裸文件名与 `src/app/` 前缀两种写法并存（前缀 7 处，都计入同一处数）。⇒ 统一在 M7.10 修，不要留到"以后再对"。
 - **数字纪律**：本计划每个数字都标了产生命令；实施时**落地前重新 grep 复核行号**（设计文档 §9 自己就有一处失效陈述，见下）。
 - **验证纪律四条**（产品方定的）：① 每个新测试文件配一轮变异验证，一次 abort 的变异运行不算证据（必须给断言级红）；② 构建失败时绝不读测试结果（规程 A 的形状已内置）；③ Release 一律 `--clean-first`；④ golden 前必先肉眼验收。
 - **一个文件同一时刻只有一个代理在写**；代理声称交付时先 `wc -l` 确认文件真在盘上。
@@ -1100,7 +1100,7 @@ Expected: 三张 golden md5 不变；离屏帧与基线**逐字节相同**；导
 
 - [ ] **Step 1: 核对 guide 里是否真的复述了那句错预言**。设计文档 §4.3 说要跟改 guide 05/09；实测 `grep -rn "overdraw" docs/guide/ docs/notes/` 在 M7 之前**零命中**（本会话实测），所以大概率"要改的地方不存在"，但 05:344 与 10:21 两段确实在讲同一条分界——**读完再决定改不改，并把结论写进 notes**（别照抄设计文档的说法）。
 
-- [ ] **Step 2: 引用漂移修复**（`docs/guide` 里 `file:line` 最密的两处是 `render_backend.cpp` 35 条、`main.cpp` 34 条）
+- [ ] **Step 2: 引用漂移修复**（`docs/guide` 里 `file:line` 最密的两处仍是 `render_backend.cpp` 与 `main.cpp`。下面的条数是**快照于 251dd0e**，判据是命令本身——计数会随 guide/notes 的任何编辑漂移（本里程碑已两次被这种自指漂移打脸），开工前重跑一遍按新数为准：`grep -o "render_backend.cpp:[0-9]\+" docs/guide/*.md | wc -l` → 33 处（去重 32 对）；`grep -o "main.cpp:[0-9]\+" docs/guide/*.md | wc -l` → 31 处（去重 29 对）。口径：模式同时命中 `tests/main.cpp:…` 的测试端引用（9 处），且 `main.cpp` 有裸文件名与 `src/app/` 前缀两种写法并存（前缀 7 处））
 
 ```bash
 for f in render_backend.cpp main.cpp sink.cpp sink.h view_mode.cpp view_mode.h render_target.h win32_window.cpp camera.h input.h scene.h scene.cpp; do
