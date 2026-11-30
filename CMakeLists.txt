@@ -18,7 +18,9 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Debug CACHE STRING "" FORCE)
 endif()
 
-# 线程支持（R-P8，M8 Task 0.3）：core 的原子计数器与测试的 std::thread 用例需要线程库。
+# 线程支持（R-P8，M8 Task 0.3）：真实需求来自 std::thread——目前是测试里的并发用例，
+# M8 Task 3.1 起 core 的线程池也会用它。core 现有的 std::atomic 计数器不需要这条：
+# 无锁的 atomic<int64_t> 在 MSVC 与 g++ 两侧都不必链线程库（旧注释把因果记错了）。
 # find_package(Threads) 只在本机查找（上方约定"不联网"不被打破：它不下载任何东西）。
 # 挂 core 的 PUBLIC 上，app/tests 随 core 自动拿到，Task 3.1 建线程池时不必再碰链接配置。
 find_package(Threads REQUIRED)
@@ -46,6 +48,7 @@ add_library(soft_raster_core STATIC
   src/scene/mesh.cpp
   src/scene/golden_scene.cpp
   src/render/wireframe.cpp   # M7.1：屏幕空间线步进器（新文件必须手工列，core 不用 GLOB）
+  src/scene/dense_scene.cpp   # M8.1：密集 overdraw 夹具几何（纯 std，无 Win32，守 C4）
 )
 target_include_directories(soft_raster_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(soft_raster_core PUBLIC Threads::Threads)
@@ -152,6 +155,7 @@ if(SR_BUILD_TESTS)
     src/app/view_mode.cpp
     tests/unit/test_view_mode.cpp
     tests/unit/test_wireframe.cpp   # M7.1：漏列不会报错，只会让这个 TU 静默贡献 0 条用例
+    tests/unit/test_dense_scene.cpp   # M8.1：密集夹具几何（同样必须手工列，理由同上）
   )
   target_link_libraries(soft_raster_tests PRIVATE soft_raster_core soft_raster_loader)
   target_include_directories(soft_raster_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
