@@ -145,7 +145,8 @@ template <class Fn> inline int forEachCoveredPixel(const TriangleGeom& g, Fn&& p
 - **提交顺序 = 半径升序（内层先画）**。深度测试是 `<=`，内层先画 ⇒ 外层的每个片元都通过深度测试 ⇒ 8 层**都着色**（shading-dominated，与 §7.3/M6 §⑤ 的结论同区间）。反过来（外层先画）会让 7 层全被深度拒掉，`fragmentsShaded` ≈ 1×，夹具就退化成"覆盖多但着色少"，测的不是 §10.1 要的东西。
 - **overdraw ≈ 8× 是机器可验证的**，不是口头承诺：`fragmentsCovered ≈ 8 × 铺满屏的像素数`。**但必须按占比写，不许写"整片落 8 档"**（R-P14，Task 1.1 评审 + 控制器在 `assets/golden/m6_lit_sphere.bmp` 上实测）：`makeUVSphere` 的顶/底扇形三角形两条边重合 ⇒ 极冠（`phi ∈ [0, π/stacks)`）**只由退化三角形覆盖**，即每层球壳北极有一个孔；8 层用同一套 tessellation ⇒ 孔的位置相同 ⇒ **孔内像素的 overdraw 是 0（露背景），不是 7**。所以 overdraw 均匀性断言的正确形式是"覆盖像素中 ≥99.x% 恰好等于 `kDenseShells`"，容差按预算算（孔的面积 ∝ `sin²(π/stacks)`，`stacks=57` 时线性尺度 ~0.055R）。
   - 这条同时是 `makeUVSphere` 的**既有缺陷**记录：正确对角线应是顶 `{a,c,d}`、底 `{a,b,c}`。修它会改变已提交的 M6 lit golden 的像素 ⇒ 需产品方肉眼验收后才能重生成（纪律 ④），**不在 M8 范围**，M8 的断言按上面的容差形式绕开它。
-- 三角形预算 → 每层 tessellation：`--dense <N>` 给**总**预算，每层 ≈ N/8；`makeUVSphere` 的三角形数是 `2·stacks·slices − 2·slices`，反解出 `(stacks, slices)` 后**实测数写进 notes**（不承诺精确等于 N，承诺"在 ±5% 内且打印实际值"）。
+- 三角形预算 → 每层 tessellation：`--dense <N>` 给**总**预算，每层 ≈ N/8；`makeUVSphere` 的三角形数是 `2·stacks·slices − 2·slices`，反解出 `(stacks, slices)` 后**实测数写进 notes**（不承诺精确等于 N）。
+  - **R-P15（修正"±5% 是全局契约"这句假陈述）**：偏差是预算的锯齿函数（`lround` 半 tie 所致），不单调收敛。实测（控制器复算，与实施者全量扫描一致）：验收段 `[47500,105000]` 内 ≤1.3%（50000→50560 +1.1%、100000→100352 +0.35%）；常用小预算 1600→1568 −2.0%、4000→3872 −3.2%、40000→39760 −0.6%；**但 1680→1792 = +6.67%**（`per=210 → slices=14 → stacks=round(7.5)+1=9`）。所以"在 ±5% 内"只对该预算成立，**断言与 notes 一律写实测数**；±5% 仅是 Task 1.1 那条用例在 `budget=8000`（+2.4%）上的局部容差。
 - 视觉后果要如实写进 notes：8 层同心壳在 COLOR 视图下看起来**就是一个球**（最外层赢）。overdraw 是看不见的——这正是 OVERDRW 视图存在的理由，也是"该看到什么必须在画面上"这条规矩的例外说明。
 
 **每层是一个独立的 `Mesh`、一次 draw call**（`--dense 100000` ⇒ DC/帧 = 8）。不合成一个大 mesh 的理由：8 次 draw call = 8 次分箱 + 8 次屏障，D3 那个"每 draw call 一个屏障"的边界因此是**被测出来的**而不是被假设的；`--bench` 的 DC 列也如实显示 8。
