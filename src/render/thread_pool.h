@@ -33,9 +33,14 @@ namespace sr {
 //
 // 静态切分、不做工作窃取（spec §6 明确记为已知边界）：
 //   把 [0, count) 切成 chunks = min(count, workerCount()) 块，第 k 块 =
-//   [k*count/chunks, (k+1)*count/chunks)（整数除法 floor）。因 beginOf(k)=⌊k*count/chunks⌋ 且
-//   beginOf(chunks)=count 恒成立，余数全部落在**最后一块（调用者那块）**——例 count=10/chunks=3
-//   ⇒ 块大小 3,3,4（不是 4,3,3）；块大小至多差 1。
+//   [⌊k*count/chunks⌋, ⌊(k+1)*count/chunks⌋)。令 q=count/chunks、r=count mod chunks，
+//   块大小**恒为 q 或 q+1（至多差 1）**，恰好 r 个块各得 +1，准均匀摊开——第 k 块是否 +1 由
+//   ⌊(k+1)*r/chunks⌋ - ⌊k*r/chunks⌋ 决定；末块必含 +1 之一（r≥1 时末块恰为 q+1），但
+//   **绝不是"余数全在末块"**——那只在 r==1 成立。例：count=10/chunks=3 ⇒ 3,3,4（r=1，看似
+//   全在末块）；count=100/chunks=7 ⇒ 14,14,14,15,14,14,15（r=2，+1 落在第 3、6 块）；
+//   count=1000/chunks=7 ⇒ 142,143,143,143,143,143,143（r=6）。
+//   又因 chunks=min(count,workerCount())≤count，**每块至少 1 个索引，不会有空块**
+//   （count=2/workerCount=7 走的是 chunks=2 ⇒ 1,1，不是 7 块）。
 //   对"每 tile 工作量大致相等"的光栅化，静态切分已经够用；窃取只在负载严重不均时才有收益，
 //   那属于以后可优化的范畴，这里刻意不做以保持可读、可证伪。
 //
@@ -106,8 +111,9 @@ public:
             });
         }
         // 最后一块：[beginOf(chunks-1), count)。上界取 count 是因为 beginOf(chunks)=
-        // ⌊chunks*count/chunks⌋=count 恒成立（等价于 end-of-last，省一次乘法）；余数正是并进
-        // 这块让末块比其余块多 0~chunk余数 个索引，不单独处理。
+        // ⌊chunks*count/chunks⌋=count 恒成立（等价于 end-of-last，省一次乘法）。末块大小 =
+        // count - beginOf(chunks-1) = q+1（当 r≥1），即 r 份 +1 里恰好有一份并进末块，它比其他块
+        // 至多多 1 个——不是"其余块全 q、末块 q+r"（见类注释切分段）。
         const int lastBegin = beginOf(chunks - 1);
         for (int i = lastBegin; i < count; ++i) {
             fn(i);
