@@ -49,6 +49,7 @@ add_library(soft_raster_core STATIC
   src/scene/golden_scene.cpp
   src/render/wireframe.cpp   # M7.1：屏幕空间线步进器（新文件必须手工列，core 不用 GLOB）
   src/scene/dense_scene.cpp   # M8.1：密集 overdraw 夹具几何（纯 std，无 Win32，守 C4）
+  src/render/thread_pool.cpp   # M8.3：固定大小线程池（非模板部分；Threads::Threads 已在 R-P8 链上）
 )
 target_include_directories(soft_raster_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(soft_raster_core PUBLIC Threads::Threads)
@@ -156,6 +157,7 @@ if(SR_BUILD_TESTS)
     tests/unit/test_view_mode.cpp
     tests/unit/test_wireframe.cpp   # M7.1：漏列不会报错，只会让这个 TU 静默贡献 0 条用例
     tests/unit/test_dense_scene.cpp   # M8.1：密集夹具几何（同样必须手工列，理由同上）
+    tests/unit/test_thread_pool.cpp   # M8.3：线程池行为契约（同样必须手工列，理由同上）
   )
   target_link_libraries(soft_raster_tests PRIVATE soft_raster_core soft_raster_loader)
   target_include_directories(soft_raster_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
