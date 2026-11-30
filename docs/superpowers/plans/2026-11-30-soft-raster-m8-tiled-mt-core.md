@@ -556,6 +556,27 @@ SR_TEST(obj_golden_under_backend_b_is_byte_identical_to_a)
 
 ---
 
+## Task 1.4: 夹具背景改成纯色 clear，并重测 A 基线（R-P24，Task 1.3 实测后新增）
+
+**为什么现在加这个任务**：Task 1.3 实测 A = **4.97 fps** @`--dense 100000`，门成立；但分解出**每帧 40.2–42.2 ms 的"非 draw 开销"**，其中大头是夹具里的 `goldenBackground` 全屏渐变（M0 notes 早量过：640×360 下渐变就吃掉整帧 29 ms 的大部分；720p 是它的 4 倍像素），而且它**重写**了 `renderFrame` 刚 clear 过的那块缓冲——同一次全屏写做两遍。
+
+这条税直接改写验收难度：整帧 15 fps = 66.7 ms，扣掉 42 ms 常数税，**Backend B 的 drawRange 必须压到 ≈24.7 ms**，即对 draw 部分要 **≈6.5× 加速**，而不是表面看到的 3×。让一个渐变生成器决定性能门，测的不是渲染管线。
+
+**Files:**
+- Modify: `src/scene/dense_scene.cpp`（去掉 `goldenBackground` 调用，背景交给 `renderFrame` 既有的纯色 clear）
+- Modify: `tests/unit/test_dense_scene.cpp`（若有断言依赖背景像素则改正；`at8 < covered` 这类占比断言与背景无关，先 grep 确认）
+- Modify: `docs/notes/M8-tile分箱与多线程.md`（重测基线，旧数字保留并标注"改背景前"）
+
+- [ ] **Step 1: 先确认改动面** — `grep -n "goldenBackground" src tests` 列出全部调用点；确认只有 dense 路径被改，**三条 golden 场景函数（`renderGoldenScene*`）与 `obj_scene.cpp` 不许动**（它们的参考图依赖这张背景）。
+- [ ] **Step 2: 改 + 跑用例** — dense 夹具不再自铺背景。Expected: 用例全绿、条数不变（除非有断言依赖背景而需要改正，改正要在报告里说明）；默认离屏帧 md5 `4d988faaa4e2541e85ed5e6a2f7ee214` 不变；三条 golden md5 不变。
+- [ ] **Step 3: 重测 A** — Release `--clean-first`；`--bench 60 --dense 40000` 与 `--dense 100000`，**各两次**，记录 `VS/clip/setup/raster/total`、整帧 ms、fps、三角形/帧、着色片元/帧、DC/帧。判据仍是 **A < 15 fps**；若改完背景 A 反而 ≥15 fps（说明税占了大头），按 brief Step 3 的老规矩**加壳数/预算，不改门**。
+- [ ] **Step 4: 量化省下的常数** — 给出 `整帧 − total` 改前（40.2–42.2 ms）与改后的实测对比，写进 notes 表注；同时说明 `renderFrame` 的 clear 仍在（那是每帧必需，不是冗余）。
+- [ ] **Step 5: 肉眼验收** — 渲一张 `--dense 4000` 的 BMP，**用 Read 工具看**：应仍是"贴着棋盘的球"，只是背景从渐变变成纯色。若球本身有任何变化，说明你改的地方不止背景 ⇒ 立刻回退重查。
+- [ ] **Step 6: notes 更新** — §① 里加"改背景前/后"两张表（旧表不许删，那是 R-P24 的证据），并写明**验收口径**：G3 的 15 fps 按**整帧**判，`--bench` 的 `total` 是 drawRange，两者差值就是表注里那个常数。
+- [ ] **Step 7: Commit** — `fix(scene)+docs(notes)(M8.1): 夹具背景改纯色 clear——42 ms/帧的渐变税不该决定性能门，重测 A 基线`
+
+---
+
 ## 收尾（本计划范围内）
 
 - [ ] **全套两侧构建**：MSVC Debug + Release（`--clean-first`）+ g++（`build-gcc`），三处 `ctest --timeout 60` 全绿，零警告。
