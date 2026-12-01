@@ -25,6 +25,8 @@ class RenderBackend {
 
 // Backend A：标量、逐像素、单线程、整帧共享一个深度目标。
 // 它是"正确性"的参照物：M8/M9 的所有优化都必须与它逐像素一致（±1/255，设计文档 §7.8）。
+// M8 的 tiled 后端见 render/backend_b.h——它与 A 共用 geometry_pass.h 的几何阶段，
+// 逐字节 parity 由 tests/unit/test_backend_parity.cpp 钉住（M8.4 起）。
 class BackendA final : public RenderBackend {
   public:
     const char* name() const override { return "scalar"; }

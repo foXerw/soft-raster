@@ -6,6 +6,7 @@
 #include "render/builtin_shaders.h"
 #include "render/clipping.h"
 #include "render/color.h"
+#include "render/geometry_pass.h"   // bump + geometryPass（共享几何阶段，R-P2）
 #include "render/interpolate.h"
 #include "render/plane_eq.h"
 #include "render/raster_scalar.h"
@@ -14,13 +15,6 @@
 #include "render/wireframe.h"
 
 namespace sr {
-namespace {
-
-inline void bump(FrameStats* s, int64_t FrameStats::*field, int64_t n = 1) {
-    if (s != nullptr) s->*field += n;
-}
-
-}  // namespace
 
 void BackendA::drawRange(const Mesh& mesh, const PipelineState& state,
                          uint32_t firstIndex, uint32_t indexCount) {
@@ -30,7 +24,6 @@ void BackendA::drawRange(const Mesh& mesh, const PipelineState& state,
     bump(stats, &FrameStats::drawCalls);
     if (state.target == nullptr || mesh.indices.empty()) return;
     RenderTarget& target = *state.target;
-    const Viewport vp = Viewport::fromColorTarget(target.color);
 
     // firstIndex/indexCount 都是**索引数组**的下标/个数，不是顶点的。
     // 夹进数组实际范围：坏区间只许少画，不许越界读。
@@ -51,34 +44,14 @@ void BackendA::drawRange(const Mesh& mesh, const PipelineState& state,
     // 不再读时钟，但 `Timer total/stage` 的构造各**无条件**读一次（timer.h:17）⇒
     // 每次 draw call 固定 2 次读。被守卫的是 lap，不是构造。
     Timer stage;
-    bump(stats, &FrameStats::trianglesSubmitted, static_cast<int64_t>(count / 3));
 
-    // 一个已裁剪的三角形：VS 输出 → 投影 → Setup → 逐像素。
-    // 写成 lambda 而不是函数，是为了让它对这些引用保持内联（C5：内层不许间接派发）。
-    auto rasterOne = [&](const ClipVertex& a, const ClipVertex& b, const ClipVertex& c) {
-        const ClipVertex cv[3] = {a, b, c};
-        ScreenVertex sv[3];
-        for (int k = 0; k < 3; ++k) sv[k] = vp.project(cv[k]);
-
-        TriangleSetup setup;
-        SetupResult res;
-        const bool accepted = setupTriangle(sv, target.color, state.cull, TileGrid{}, setup, res);
-        // setup 段到此结束 —— 被拒绝的三角形也消费了投影+setup 时间，同样要归段。
-        // 扇形重三角化会多次进入本 lambda ⇒ 累加（+=），不是覆盖。
-        if (stats != nullptr) stats->msSetup += stage.lapMs();
-        if (!accepted) {
-            // 拒绝原因分开计数：offscreen 是正常事件，degenerate/nonfinite 是上游有问题的信号。
-            // 把它们混成一个数会掩盖 bug（Task 2.4 的测试守住这条）。
-            switch (res.reason) {
-                case RejectReason::NonFinite:
-                case RejectReason::Degenerate: bump(stats, &FrameStats::trianglesDegenerate); break;
-                case RejectReason::Backface: bump(stats, &FrameStats::trianglesBackfaceCulled); break;
-                case RejectReason::Offscreen: bump(stats, &FrameStats::trianglesOffscreen); break;
-                default: bump(stats, &FrameStats::trianglesDegenerate); break;
-            }
-            return;
-        }
-
+    // 几何阶段（VS/裁剪/线框/扇形/投影/Setup/拒绝计数/V-C-S lap）唯一一份在 geometry_pass.h。
+    // A 的回调 = 原有逐像素循环（写整帧）+ trianglesRasterized + msRaster lap，像素循环体
+    // 一个字符都没改（原 rasterOne 的 body 原样搬进来）。A 不需要 tile 信息 ⇒ 传 TileGrid{}。
+    // 回调第二参（state）刻意不具名：body 里的 `state` 用 [&] 捕获的外层同一份对象，
+    // 既保持 body 逐字不变，又避开 lambda 形参遮蔽外层形参的 /W4 噪声。
+    geometryPass(mesh, state, begin, end, TileGrid{}, stage,
+                 [&](const TriangleSetup& setup, const PipelineState&) {
         FragmentOutput fo;
         int64_t* clampCounter = (stats != nullptr) ? &stats->interpClampedCount : nullptr;
         forEachCoveredPixel(setup.geom, [&](int x, int y) {
@@ -124,41 +97,7 @@ void BackendA::drawRange(const Mesh& mesh, const PipelineState& state,
         // raster 段 = 逐像素循环（含深度/FS/写回）。lap 放在 lambda 末尾：
         // 扇形重三角化的每个子三角形各归各的段。
         if (stats != nullptr) stats->msRaster += stage.lapMs();
-    };
-
-    for (size_t i = begin; i + 2 < end; i += 3) {
-        // ---- Vertex Shader ----
-        ClipVertex cv[3];
-        for (int k = 0; k < 3; ++k) {
-            const uint32_t idx = mesh.indices[i + k];
-            VSIn in;
-            in.position = mesh.positions[idx];
-            in.normal = idx < mesh.normals.size() ? mesh.normals[idx] : Vec3{0, 1, 0};
-            in.uv = idx < mesh.uvs.size() ? mesh.uvs[idx] : Vec2{0, 0};
-            in.color = idx < mesh.colors.size() ? mesh.colors[idx] : Vec4{1, 1, 1, 1};
-            cv[k] = state.vertexShader != nullptr ? state.vertexShader(in, state.vu) : ClipVertex{};
-        }
-        if (stats != nullptr) stats->msVertex += stage.lapMs();
-
-        // ---- Clipping（六面）----
-        ClipVertex clipped[kMaxClippedVerts];
-        const int n = clipPolygonToFrustum(cv, clipped);
-        // clip 段在 continue 之前归段：被裁掉的三角形也消费了裁剪时间，
-        // 漏掉这一 lap 会把它的耗时错记进下一个三角形的 VS 段。
-        if (stats != nullptr) stats->msClip += stage.lapMs();
-        if (n == 0) {
-            bump(stats, &FrameStats::trianglesClippedOut);
-            continue;
-        }
-        if (target.wireframe != nullptr) collectPolygonEdges(clipped, n, vp, *target.wireframe);
-        // ---- 扇形重三角化：凸多边形 out[0], out[i], out[i+1] ----
-        for (int t = 1; t + 1 < n; ++t) rasterOne(clipped[0], clipped[t], clipped[t + 1]);
-    }
-
-    // 残缺尾巴（count % 3 != 0）：防御性分支 —— parseObj（M5.2）保证 group 3 对齐，
-    // 生产代码目前到不了这里（Ruling 45：保留）。一个坏 group 只记一次 degenerate，
-    // 不许断言带走整帧，更不许把尾巴凑成三角形越界读（Review Focus 3）。
-    if (count % 3 != 0) bump(stats, &FrameStats::trianglesDegenerate);
+    });
 
     if (stats != nullptr) stats->msTotal += total.elapsedMs();
 }

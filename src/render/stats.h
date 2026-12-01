@@ -40,6 +40,12 @@ struct FrameStats {
     double msClip = 0;
     double msSetup = 0;
     double msRaster = 0;
+    // M8.4（spec D9）：Σ 各 tile（N 线程下即各线程）的 raster 墙钟——**聚合 CPU 时间，不是
+    // 墙钟**。msRaster 是 tile pass 的墙钟（join 前后各读一次）；msRasterCpu 把每个 tile 任务
+    // 内部各自 lap 的时间加起来，N 线程下 ≈ N×msRaster。它是"并行度是否被吃到"的唯一直接证据
+    // （msRasterCpu / msRaster ≈ 有效并行度）。线程数=1 时两者≈相等（tile 任务内联占满墙钟窗口）。
+    // 由 tiled 后端（BackendB）按 tile 累加；单线程的 A 无分箱，其 raster 时间已在 msRaster 里。
+    double msRasterCpu = 0;
     double msTotal = 0;
 
     void reset() { *this = FrameStats{}; }
@@ -61,6 +67,7 @@ struct FrameStats {
         msClip += o.msClip;
         msSetup += o.msSetup;
         msRaster += o.msRaster;
+        msRasterCpu += o.msRasterCpu;
         msTotal += o.msTotal;
     }
 };
