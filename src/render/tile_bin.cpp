@@ -49,14 +49,18 @@ uint32_t TileBin::push(const TriangleSetup& setup) {
     // 空判必须在 rangeOf **之前**：像素 -1 经截断除法成 tile 0（-1/32 == 0），
     // 先换算再判 tr.empty() 已经拦不住默认构造的 setup（会幻影塞进 tile(0)）。
     const Rect tr = grid_.rangeOf(setup.extent);   // 闭区间；valid() 时已被夹进网格
-    if (tr.empty()) return slot;                    // 例：extent 整体在网格外（夹后变空）
+    if (tr.empty()) return slot;                    // 例：extent 全在网格左外且 x1 ≤ -32（-33/32 == -1，
+                                                    // 夹后变空）。x1 ∈ [-31,-1] 的贴边矩形截断成 0 ⇒
+                                                    // 幻影入 tile(0)——现状由用例 1 尾段钉成绊线。
 
     for (int ty = tr.y0; ty <= tr.y1; ++ty) {
         for (int tx = tr.x0; tx <= tr.x1; ++tx) {
             const int idx = ty * grid_.tilesX + tx;   // 行主序：与 tile(i)/counts_ 同一编号域
             // 界内论证（正确代码）：rangeOf 已把 0 ≤ tx ≤ tilesX-1、0 ≤ ty ≤ tilesY-1，
-            // 故 idx < tileCount() ≤ bins_.size()-1；若 rangeOf 夹取失效，最多越到吸收格
-            // （夹具取证边界，见类注释与用例 5），counts_ 的守卫把这一格挡在对外数组外。
+            // 故 idx < tileCount() ≤ bins_.size()-1。若夹取失效：只有"x 向越界 ≤1 tile"
+            // 这一族（用例 5 夹具的形状）最大落到吸收格 bins_[tileCount()]，是断言红；
+            // 更大越界仍是越界写，吸收格不兜（边界见 tile_bin.h 类注释）。counts_ 的
+            // 守卫把吸收格挡在对外数组外。
             bins_[static_cast<std::size_t>(idx)].push_back(slot);   // 保序 = 只追加（文件头）
             if (idx < tileCount()) ++counts_[static_cast<std::size_t>(idx)];
             ++entries_;
