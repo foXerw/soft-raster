@@ -3,16 +3,9 @@
 #include <algorithm>
 
 #include "bench/timer.h"
-#include "render/builtin_shaders.h"
-#include "render/clipping.h"
-#include "render/color.h"
-#include "render/geometry_pass.h"   // bump + geometryPass（共享几何阶段，R-P2）
-#include "render/interpolate.h"
-#include "render/plane_eq.h"
-#include "render/raster_scalar.h"
-#include "render/triangle_setup.h"
-#include "render/viewport.h"
-#include "render/wireframe.h"
+#include "render/geometry_pass.h"   // geometryPass（共享几何阶段，R-P2）；bump 在 stats.h
+#include "render/pixel_pass.h"      // pixelPass（共享像素阶段，R-P31）
+#include "render/triangle_setup.h"  // TriangleSetup / TileGrid
 
 namespace sr {
 
@@ -45,58 +38,28 @@ void BackendA::drawRange(const Mesh& mesh, const PipelineState& state,
     // 每次 draw call 固定 2 次读。被守卫的是 lap，不是构造。
     Timer stage;
 
-    // 几何阶段（VS/裁剪/线框/扇形/投影/Setup/拒绝计数/V-C-S lap）唯一一份在 geometry_pass.h。
-    // A 的回调 = 原有逐像素循环（写整帧）+ trianglesRasterized + msRaster lap，像素循环体
-    // 一个字符都没改（原 rasterOne 的 body 原样搬进来）。A 不需要 tile 信息 ⇒ 传 TileGrid{}。
-    // 回调第二参（state）刻意不具名：body 里的 `state` 用 [&] 捕获的外层同一份对象，
-    // 既保持 body 逐字不变，又避开 lambda 形参遮蔽外层形参的 /W4 噪声。
+    // 几何阶段（VS/裁剪/线框/扇形/投影/Setup/拒绝计数/V-C-S lap）唯一一份在 geometry_pass.h，
+    // 像素阶段（覆盖循环→深度→FS→写回）唯一一份在 pixel_pass.h（R-P31）。A 的回调因此只剩
+    // "调像素阶段（写整帧）+ trianglesRasterized + raster 段 lap"；A 不需要 tile 信息 ⇒ 传 TileGrid{}。
+    // 回调第二参（state）刻意不具名：像素阶段用 [&] 捕获的外层同一份 state，
+    // 避开 lambda 形参遮蔽外层形参的 /W4 噪声。
     geometryPass(mesh, state, begin, end, TileGrid{}, stage,
                  [&](const TriangleSetup& setup, const PipelineState&) {
-        FragmentOutput fo;
-        int64_t* clampCounter = (stats != nullptr) ? &stats->interpClampedCount : nullptr;
-        forEachCoveredPixel(setup.geom, [&](int x, int y) {
-            bump(stats, &FrameStats::fragmentsCovered);
-            target.overdraw.add(x, y);   // 覆盖即计（含随后被深度拒掉的，设计 §4.2）；指针即开关，nullptr 时内含的 contains() 立刻返回
-            const float px = static_cast<float>(x) + 0.5f;
-            const float py = static_cast<float>(y) + 0.5f;
-            const Interpolated ip = interpolateAt(setup, px, py, clampCounter);
-
-            // 深度比较用 `<=`（设计文档 §7.1）：共面时后画者赢，这就是 Z-fighting 的取舍，
-            // 由 coplanar_triangles_last_writer_wins 那条测试 pin 住而不是假装它不存在。
-            // 读取与写入互相独立：depthWrite=false 时不遮挡也不污染（测试同名）。
-            float d = 1.0f;
-            if (state.depthTest) {
-                d = target.depth.read(x, y);
-                if (!(ip.depth <= d)) {
-                    bump(stats, &FrameStats::fragmentsDepthRejected);
-                    return;
-                }
-                d = ip.depth;
-            } else {
-                d = ip.depth;
-            }
-
-            FragmentInput fi;
-            fi.screen = Vec2{px, py};
-            fi.depth = ip.depth;
-            fi.v = ip.v;
-            // 每个标量场一个梯度向量（不是"沿 X / 沿 Y"），命名理由见 pipeline.h 的 FragmentInput。
-            fi.gradU = Vec2{setup.dudx, setup.dudy};
-            fi.gradV = Vec2{setup.dvdx, setup.dvdy};
-            if (state.fragmentShader != nullptr) {
-                if (!state.fragmentShader(fi, state.fu, fo)) return;   // discard
-            } else {
-                fo.color = state.fu.baseColor;
-            }
-            bump(stats, &FrameStats::fragmentsShaded);
-            target.color.writePacked(x, y, encodeSRGB(fo.color));
-            bump(stats, &FrameStats::fragmentsWritten);
-            if (state.depthWrite) target.depth.write(x, y, ip.depth);
-        });
+        // 整帧三个 target + 原点 (0,0) + scissor = setup.geom.extent：与 forEachCoveredPixel
+        // 包装逐位同界（它就是 forEachCoveredPixelIn(g, g.extent, …)）⇒ 抽取前后循环界、
+        // 覆盖判定、插值坐标完全同一序列；原点 (0,0) ⇒ 局部坐标 lx==x、ly==y。
+        pixelPass(setup, state, stats, target.color, target.depth, target.overdraw, 0, 0,
+                  setup.geom.extent);
         bump(stats, &FrameStats::trianglesRasterized);
-        // raster 段 = 逐像素循环（含深度/FS/写回）。lap 放在 lambda 末尾：
-        // 扇形重三角化的每个子三角形各归各的段。
-        if (stats != nullptr) stats->msRaster += stage.lapMs();
+        // raster 段 = 像素阶段（含深度/FS/写回）。lap 放在回调末尾：扇形重三角化的每个
+        // 子三角形各归各的段。
+        // spec D9 的 A 列：msRasterCpu **等于** msRaster ⇒ 同一次 lap 的同一个 double 同时加进
+        // 两个字段（不是再读一次时钟，也不是约等于）。lap 仍被 stats 守卫（P106）。
+        if (stats != nullptr) {
+            const double lap = stage.lapMs();
+            stats->msRaster += lap;
+            stats->msRasterCpu += lap;
+        }
     });
 
     if (stats != nullptr) stats->msTotal += total.elapsedMs();

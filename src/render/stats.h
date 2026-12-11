@@ -29,13 +29,22 @@ struct FrameStats {
     int64_t interpClampedCount = 0;
 
     // 分阶段耗时（M6.7/D21 起由 BackendA::drawRange 写入；此前是"声明了但没人写"的
-    // 休眠接口）。四段来自同一只秒表的相邻 lapMs()，**划分**一次 draw 的时间：
-    // sum(ms*) ≈ msTotal（略小：循环/尾巴开销未归段），stage_timers_partition_the_total
-    // 钉住这个关系。msTotal 只覆盖 drawRange；整帧时间（clear/HUD/sink）在 app 层另测。
-    // 绝不逐像素（C5）。读时钟次数（P107）：未裁剪三角形 4 次 lap；裁剪成 n 顶点的
-    // 多边形 2+(n−2) 次 setup lap + 每个被接受子三角形一次 raster lap（n≤10 ⇒ 至多 18）。
-    // stats == nullptr（P106）：lap 一次都不读，但两只 Timer 的构造仍无条件各读一次
-    //（timer.h）—— 每次 draw call 固定 2 次，不是 0 次。
+    // 休眠接口）。msTotal 只覆盖 drawRange；整帧时间（clear/HUD/sink）在 app 层另测。
+    // 绝不逐像素（C5）。
+    //   - A：四段来自**同一只**秒表的相邻 lapMs()，**划分**一次 draw 的时间：
+    //     sum(ms*) ≈ msTotal（略小：循环/尾巴开销未归段），stage_timers_partition_the_total
+    //     钉住这个关系。
+    //   - B（M8.4）：msVertex/msClip/msSetup 仍是几何阶段同一只秒表的 lap；msRaster 改测
+    //     **tile pass 的墙钟**（另起一只秒表，join 前后各读一次）⇒ B 的四段仍落在同一条
+    //     时间轴上，不是 N 条时间轴的和（spec D9）。
+    // 读时钟次数（P107）：stats != nullptr 时，A 的未裁剪三角形恰好 4 次 lap（VS/clip/setup/
+    // raster）；裁剪成 n 顶点的多边形 = 2+(n−2) 次 setup lap + 每个**被接受**子三角形一次
+    // raster lap（n ≤ kMaxClippedVerts = 10 ⇒ 至多 2 + 2×8 = 18）。B 的三角形只走几何三段
+    // （未裁剪 = 3 次 lap），raster 段是每 draw call 一次的墙钟读数。
+    // stats == nullptr（P106）：被守卫的是 lap，不是构造——A 每次 draw call 仍**无条件**
+    // 构造 2 只 Timer（total/stage，各读一次时钟，timer.h）；B 无条件构造 3 只
+    // （total/stage/rasterWall），且**每个 tile** 任务再读 2 次时钟（tile 自己的 Timer
+    // 构造 + 一次 elapsedMs）——这两处都不看 stats 是否为空。
     double msVertex = 0;
     double msClip = 0;
     double msSetup = 0;
@@ -44,7 +53,10 @@ struct FrameStats {
     // 墙钟**。msRaster 是 tile pass 的墙钟（join 前后各读一次）；msRasterCpu 把每个 tile 任务
     // 内部各自 lap 的时间加起来，N 线程下 ≈ N×msRaster。它是"并行度是否被吃到"的唯一直接证据
     // （msRasterCpu / msRaster ≈ 有效并行度）。线程数=1 时两者≈相等（tile 任务内联占满墙钟窗口）。
-    // 由 tiled 后端（BackendB）按 tile 累加；单线程的 A 无分箱，其 raster 时间已在 msRaster 里。
+    //   - A（spec D9 的 A 列）：**等于 msRaster**——raster 段的同一次 lap 得到的同一个 double
+    //     同时加进 msRaster 与 msRasterCpu ⇒ 两者逐位相同（parity 用例用 == 钉住，不给容差）。
+    //   - B：由 tiled 后端按 tile 累加（每 tile 一份 FrameStats，parallelFor 返回后按 tile
+    //     索引顺序 merge ⇒ 求和顺序恒定、跨线程数逐位相同）。
     double msRasterCpu = 0;
     double msTotal = 0;
 
@@ -71,5 +83,13 @@ struct FrameStats {
         msTotal += o.msTotal;
     }
 };
+
+// 计数自增（nullptr 安全）。**唯一一份**：几何阶段（geometry_pass.h）、像素阶段
+// （pixel_pass.h）与两个后端的 drawRange 入口都要用它。原住 render_backend.cpp 的匿名
+// namespace，M8.4 的 R-P2 提到 geometry_pass.h，R-P31 把像素阶段也抽成唯一一份后落到这里——
+// 它是 FrameStats 自己的助手，两个阶段头因此不必为了它互相 include。
+inline void bump(FrameStats* s, int64_t FrameStats::*field, int64_t n = 1) {
+    if (s != nullptr) s->*field += n;
+}
 
 }  // namespace sr

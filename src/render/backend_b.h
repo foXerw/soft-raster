@@ -1,10 +1,12 @@
 #pragma once
 // M8.4 Task 4.3：tiled 后端（单线程形态先行）。
 //
-// 与 A 的关系：几何阶段**共用** geometry_pass.h 的唯一一份（R-P2），坐标永远是全帧的
-// （spec D4）；差别只在"被接受的三角形之后做什么"——A 立刻逐像素写整帧，B 先分箱（TileBin）
-// 再按 tile 切分写子矩形 view。同一像素只属于一个 tile、tile 内按提交顺序走 ⇒ 每个像素看到
-// 的深度测试序列与 A 完全一致 ⇒ 三块缓冲与 12 个计数字段逐字节相同（test_backend_parity.cpp）。
+// 与 A 的关系：几何阶段**共用** geometry_pass.h 的唯一一份（R-P2）、像素阶段**共用**
+// pixel_pass.h 的唯一一份（R-P31），坐标永远是全帧的（spec D4）；差别只在"被接受的三角形
+// 之后做什么"——A 立刻把整帧三个 target 交给像素阶段，B 先分箱（TileBin）再按 tile 把三个
+// 子矩形 view 交给**同一个**像素阶段（原点 = tile 左上角）。同一像素只属于一个 tile、tile 内
+// 按提交顺序走 ⇒ 每个像素看到的深度测试序列与 A 完全一致 ⇒ 三块缓冲与 12 个计数字段逐字节
+// 相同（test_backend_parity.cpp）。
 //
 // 本任务线程数固定为 1（setThreads(1) ⇒ parallelFor 内联、一次都不入队）：B@1 与 A 的差别
 // **只有分箱与 tile 切分**，没有调度。多线程是 Task 4.4 的事——一次只引入一个变量（spec §3.1）。

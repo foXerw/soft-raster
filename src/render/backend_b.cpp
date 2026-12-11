@@ -4,9 +4,8 @@
 #include <cstddef>
 
 #include "bench/timer.h"
-#include "render/color.h"
-#include "render/geometry_pass.h"   // bump + geometryPass（与 A 共用唯一一份几何阶段）
-#include "render/interpolate.h"
+#include "render/geometry_pass.h"   // geometryPass（与 A 共用唯一一份几何阶段）；bump 在 stats.h
+#include "render/pixel_pass.h"      // pixelPass（与 A 共用唯一一份像素阶段，R-P31）
 #include "render/triangle_setup.h"  // kTileSizePx / TileGrid
 
 namespace sr {
@@ -62,10 +61,11 @@ void BackendB::drawRange(const Mesh& mesh, const PipelineState& state,
     const int height = target.color.height;
     const int tileCount = bin_.tileCount();
     // R-P6：每 tile 一份 FrameStats，每格**只由它自己的 tile 任务写**（tile 互不重叠 ⇒ 无锁、
-    // 无原子）。为什么不是原子：stats.h:6-8 的房风——原子计数在逐像素路径上是实打实的性能损失，
-    // 而 tile 之间本来就不共享状态。为什么不是 per-chunk：parallelFor 给的是 **tile 索引**，
-    // chunk 边界随线程数变 ⇒ per-chunk 会让 merge 顺序随线程数漂；per-tile + 按索引顺序 merge
-    // 才能保证 msRasterCpu 的求和顺序恒定、跨线程数逐位相同。920 个 FrameStats ≈ 138 KB，可接受。
+    // 无原子）。为什么不是原子：stats.h 里 FrameStats 注释那段"多线程下每线程一份 + 最后 merge、
+    // 不用原子"的房风——原子计数在逐像素路径上是实打实的性能损失，而 tile 之间本来就不共享
+    // 状态。为什么不是 per-chunk：parallelFor 给的是 **tile 索引**，chunk 边界随线程数变 ⇒
+    // per-chunk 会让 merge 顺序随线程数漂；per-tile + 按索引顺序 merge 才能保证 msRasterCpu 的
+    // 求和顺序恒定、跨线程数逐位相同。920 个 FrameStats × 144 B = 132 480 B ≈ 129 KiB，可接受。
     std::vector<FrameStats> perTile(static_cast<size_t>(tileCount));
     Timer rasterWall;   // msRaster = tile pass 墙钟（join 前后各读一次，主线程；不是 Σ 线程时间）
     pool_->parallelFor(tileCount, [&](int t) {
@@ -80,58 +80,17 @@ void BackendB::drawRange(const Mesh& mesh, const PipelineState& state,
         OverdrawTarget overdraw =
             target.overdraw.values ? target.overdraw.view(tileX, tileY, tw, th) : OverdrawTarget{};
         FrameStats& ts = perTile[static_cast<size_t>(t)];
-        int64_t* clampCounter = (stats != nullptr) ? &ts.interpClampedCount : nullptr;
         const Rect tileRect{tileX, tileY, tileX + tw - 1, tileY + th - 1};
         Timer tileTimer;   // 本 tile 的 raster 墙钟 → 汇入 msRasterCpu
         const std::vector<uint32_t>& slots = bin_.tile(t);
         for (uint32_t slot : slots) {   // 追加顺序 = 提交顺序，不许重排（tile_bin.h 文件头）
             const PreparedTriangle& p = bin_.triangle(slot);
-            const TriangleSetup& setup = p.setup;
-            const PipelineState& st = *p.state;
-            FragmentOutput fo;
-            // scissor = extent ∩ tileRect：forEachCoveredPixelIn 内部会夹，直接传 tile 矩形即可。
-            // 覆盖判定仍用全帧像素中心（spec D5）⇒ 同一像素在 A/B 下 covers() 输入逐位相同。
-            forEachCoveredPixelIn(setup.geom, tileRect, [&](int x, int y) {
-                // **唯一一处减法**（Review Focus 3）：全帧 (x,y) → tile 局部 (lx,ly)。之后所有
-                // read/write/add 都用局部坐标；减法只写在这一处，配整帧 parity 锚守住。
-                const int lx = x - tileX, ly = y - tileY;
-                bump(&ts, &FrameStats::fragmentsCovered);
-                overdraw.add(lx, ly);   // 覆盖即计（含随后被深度拒掉的）；nullptr 时 contains 立刻返回
-                // interpolateAt 用**全帧** x,y（Review Focus 1 / spec D4）：边函数与平面方程建在
-                // 全帧坐标里，换成 tile 局部会改变 c、大坐标下舍入不同 ⇒ 边缘像素与 A 差一个。
-                const float px = static_cast<float>(x) + 0.5f;
-                const float py = static_cast<float>(y) + 0.5f;
-                const Interpolated ip = interpolateAt(setup, px, py, clampCounter);
-
-                // 深度比较 `<=`（与 A 同体）：共面后画者赢。读写独立：depthWrite=false 不遮挡不污染。
-                float d = 1.0f;
-                if (st.depthTest) {
-                    d = depth.read(lx, ly);
-                    if (!(ip.depth <= d)) {
-                        bump(&ts, &FrameStats::fragmentsDepthRejected);
-                        return;
-                    }
-                    d = ip.depth;
-                } else {
-                    d = ip.depth;
-                }
-
-                FragmentInput fi;
-                fi.screen = Vec2{px, py};
-                fi.depth = ip.depth;
-                fi.v = ip.v;
-                fi.gradU = Vec2{setup.dudx, setup.dudy};
-                fi.gradV = Vec2{setup.dvdx, setup.dvdy};
-                if (st.fragmentShader != nullptr) {
-                    if (!st.fragmentShader(fi, st.fu, fo)) return;   // discard
-                } else {
-                    fo.color = st.fu.baseColor;
-                }
-                bump(&ts, &FrameStats::fragmentsShaded);
-                color.writePacked(lx, ly, encodeSRGB(fo.color));
-                bump(&ts, &FrameStats::fragmentsWritten);
-                if (st.depthWrite) depth.write(lx, ly, ip.depth);
-            });
+            // 像素阶段唯一一份在 pixel_pass.h（R-P31）：传三个 tile view 与原点 (tileX,tileY)，
+            // scissor = tileRect（forEachCoveredPixelIn 内部会再与 p.setup.extent 求交）。
+            // 覆盖判定与插值仍用**全帧**像素中心（spec D4/D5）⇒ 同一像素在 A/B 下 covers() 的
+            // 输入与插值坐标逐位相同；pixelPass 里 lx = x - originX / ly = y - originY 是全仓
+            // 像素路径上唯一一处减法。
+            pixelPass(p.setup, *p.state, &ts, color, depth, overdraw, tileX, tileY, tileRect);
         }
         ts.msRaster += tileTimer.elapsedMs();   // 本 tile raster 墙钟（主线程 join 后汇入 msRasterCpu）
     });

@@ -6,10 +6,11 @@
 // 若各写一份，改一处忘另一处就是"A/B 逐字节相同"锚的静默失效。所以抽成这一个模板，两个
 // 后端都调它；副本会被评审按缺陷提。
 //
-// 回调里放什么（A 与 B 的唯一差异，像素循环体本身不在这里）：
-//   - A：onAccepted = 原有逐像素循环（写整帧）+ trianglesRasterized 计数 + msRaster lap。
+// 回调里放什么（A 与 B 的唯一差异，像素阶段本身也不在这里——它在 pixel_pass.h，R-P31）：
+//   - A：onAccepted = pixelPass(整帧三个 target，原点 (0,0)) + trianglesRasterized 计数 +
+//     raster 段 lap（同一次 lap 的值同时进 msRaster 与 msRasterCpu，spec D9 的 A 列）。
 //   - B：onAccepted = bin_.push(setup) + trianglesRasterized 计数（像素留到 tile pass 写）。
-//   msRaster 的 lap 留给调用者：A 在像素循环末尾用**同一只** stage 秒表 lap（相邻 lap 首尾
+//   msRaster 的 lap 留给调用者：A 在像素阶段末尾用**同一只** stage 秒表 lap（相邻 lap 首尾
 //   相接、telescoping 求和 ⇒ 四段划分 drawRange 时间）；B 的 msRaster 是 tile pass 墙钟
 //   （join 前后各读一次，另测），不在本阶段 lap。V/C/S 三段随几何进本函数（唯一一份）。
 //
@@ -28,18 +29,13 @@
 #include "bench/timer.h"
 #include "render/clipping.h"
 #include "render/pipeline.h"
+#include "render/stats.h"   // FrameStats + bump（唯一一份计数自增，R-P31 起住这里）
 #include "render/triangle_setup.h"
 #include "render/viewport.h"
 #include "render/wireframe.h"
 #include "scene/mesh.h"
 
 namespace sr {
-
-// 计数自增（nullptr 安全）。原住 render_backend.cpp 的匿名 namespace；几何阶段与两个后端
-// 的回调都要用 ⇒ 提到这里成唯一一份（三份副本就是三个会各自漂的地方，M5 lex.h 判例）。
-inline void bump(FrameStats* s, int64_t FrameStats::*field, int64_t n = 1) {
-    if (s != nullptr) s->*field += n;
-}
 
 // 一次 draw call 的几何阶段。begin/end 是**已夹进索引数组范围**的下标（夹钳在调用方）。
 // 每个**被接受**的三角形调一次 onAccepted(setup, state)；拒绝原因的计数与 V/C/S 三段 lap

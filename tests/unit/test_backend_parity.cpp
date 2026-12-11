@@ -173,6 +173,11 @@ void expectParity(const sr::Mesh& m, const sr::VertexUniforms& vu, int w, int h,
     SR_ASSERT_EQ(sa.fragmentsShaded, sb.fragmentsShaded);
     SR_ASSERT_EQ(sa.interpClampedCount, sb.interpClampedCount);
 
+    // spec D9 的 A 列：A 的 msRasterCpu **等于** msRaster，不是"约等于"——raster 段的同一次
+    // lap 得到的同一个 double 被同时加进两个字段（两者都从 0.0 出发、加的次数与顺序相同）
+    // ⇒ 逐位相同，所以这里用 == 而不是容差比较。
+    SR_ASSERT(sa.msRasterCpu == sa.msRaster);
+
     // 线程数=1 时 msRasterCpu（Σ 各 tile raster 墙钟）≈ msRaster（tile pass 墙钟）：
     // 各 tile 的 lap 是 parallelFor 墙钟窗口内互不相交的子区间 ⇒ cpu ≤ wall；又因 tile
     // 任务几乎占满窗口（view 构造/循环开销占比小）⇒ cpu ≥ 0.5×wall。这是"并行度口径自洽"
