@@ -66,7 +66,7 @@
 |---|---|---|
 | `src/render/render_target.h` / `.cpp` | `ColorTarget::view`、`OverdrawTarget::view` | 2.1 |
 | `src/render/triangle_geom.h` | `forEachCoveredPixelIn(g, scissor, fn)`；`forEachCoveredPixel` 变内联包装 | 4.1 |
-| `src/render/render_backend.h` / `.cpp` | 注释指向 `backend_b.h`；**A 的 drawRange 改调共享 `geometryPass`**（像素循环体不变） | 4.3 |
+| `src/render/render_backend.h` / `.cpp` | 注释指向 `backend_b.h`；**A 的 drawRange 改调共享 `geometryPass` + `pixelPass`**（像素阶段也是唯一一份，R-P31） | 4.3 |
 | `src/render/stats.h` | 新字段 `msRasterCpu` + `merge` 里加一行 | 4.3 |
 | `src/render/texture.h` / `sampler.cpp` | `outOfRangeTexelSamples` → `std::atomic<int64_t>`（仅 `!NDEBUG`） | 0.3 |
 | `src/render/wireframe.cpp` | `whollyOutside` 改用视口局部坐标（含 `Viewport::x/y` 偏移） | 0.2 |
