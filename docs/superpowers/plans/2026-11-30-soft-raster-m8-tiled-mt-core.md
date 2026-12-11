@@ -54,6 +54,7 @@
 | `src/render/tile_bin.h` / `.cpp` | `PreparedTriangle` arena + 每 tile 的 slot 列表 + per-tile 计数快照 | core |
 | `src/render/backend_b.h` / `.cpp` | `BackendB::drawRange`：几何阶段 + tile pass；持有池与 bin | core |
 | `src/render/geometry_pass.h` | A/B 共用的几何阶段模板（VS→裁剪→扇形→投影→Setup→计数/计时）。**唯一一份**（R-P2，M5 `lex.h` 判例） | core |
+| `src/render/pixel_pass.h` | A/B 共用的像素阶段模板（覆盖循环→深度→FS→写回）。**唯一一份**（R-P31，同上判例；Task 4.3 评审后新增） | core |
 | `tests/unit/test_dense_scene.cpp` | 夹具的形状断言（Task 1.1） | tests |
 | `tests/unit/test_thread_pool.cpp` | 池的完成性/一次性/内联/析构（Task 3.1） | tests |
 | `tests/unit/test_tile_bin.cpp` | 分箱的范围、顺序、复用（Task 4.2） | tests |
@@ -428,10 +429,10 @@ SR_TEST(tile_bin_rejects_an_invalid_grid_without_writing)              // begin(
 ## Task 4.3: `BackendB::drawRange`（单线程形态先行）
 
 **Files:**
-- New: `src/render/backend_b.h` / `.cpp`、`src/render/geometry_pass.h`（R-P2 的共享几何阶段）
-- Modify: `src/render/render_backend.cpp`（**A 的 drawRange 改成调 `geometryPass` + 原像素循环搬进回调**；这是本计划唯一一次动 A 的代码路径，判据 = 四条锚不变）
+- New: `src/render/backend_b.h` / `.cpp`、`src/render/geometry_pass.h`（R-P2 的共享几何阶段）、`src/render/pixel_pass.h`（R-P31 的共享像素阶段，Task 4.3 评审后新增）
+- Modify: `src/render/render_backend.cpp`（**A 的 drawRange 改成调 `geometryPass` + 共享像素阶段**；这是本计划唯一一次动 A 的代码路径，判据 = 四条锚不变）
 - Modify: `src/render/render_backend.h`（`BackendA` 的注释里"M8/M9 的所有优化都必须与它逐像素一致"这句指向 `backend_b.h`）
-- Modify: `src/render/stats.h`（加 `double msRasterCpu = 0;` + `merge` 里加一行 + 注释写明"Σ 各线程 raster 墙钟，N 线程下 ≈ N×msRaster"）
+- Modify: `src/render/stats.h`（加 `double msRasterCpu = 0;` + `merge` 里加一行 + 注释写明"Σ 各线程 raster 墙钟，N 线程下 ≈ N×msRaster"；**A 写 `msRasterCpu == msRaster`**，spec D9 的 A 列，R-P32）
 - Modify: `CMakeLists.txt`
 - Test: `tests/unit/test_backend_parity.cpp`（**本任务先建这个文件，只写 A vs B@1 的一条**；Task 5.1 扩成矩阵）
 
@@ -476,15 +477,15 @@ template <class OnAccepted>
 void geometryPass(const Mesh& mesh, const PipelineState& state, size_t begin, size_t end,
                   const TileGrid& grid, Timer& stage, OnAccepted&& onAccepted);
 ```
-  `BackendA::drawRange` 改成"早退检查 + `geometryPass(..., [&](const TriangleSetup& s, const PipelineState& st){ 原有像素循环; msRaster lap; })`"，**像素循环体一个字符都不改**（原 `rasterOne` lambda 的 body 搬进回调）。`BackendB::drawRange` 传有效 grid，回调体只有 `bin_.push(s)`。
+  `BackendA::drawRange` 改成"早退检查 + `geometryPass(..., [&](const TriangleSetup& s, const PipelineState& st){ 像素阶段; trianglesRasterized; msRaster lap; })`"，**像素循环体同样不许照搬**（R-P31，Task 4.3 评审后新增）：原 `rasterOne` 的 body 搬进 `pixel_pass.h` 的 header-only 模板，A/B 各自实例化——A 传整帧三个 target + 原点 `(0,0)` + scissor=`setup.geom.extent`（与 `forEachCoveredPixel` 包装逐位同界），B 传三个 tile view + `(tileX,tileY)` + tileRect；减法 `lx = x - originX` 全仓只写一处。`BackendB::drawRange` 传有效 grid，回调体只有 `bin_.push(s)` + `trianglesRasterized`。
   - 回归证明（必须在同一任务内跑，不接受"逻辑上等价"）：默认离屏帧 md5 `4d988faaa4e2541e85ed5e6a2f7ee214` + 三条 golden md5 全部不变 + 551 条全绿 + g++ 侧全绿。M5.7 收紧 5 的先例就是这条：**提出去的证明是旧参考图仍然匹配**。
   - `geometryPass` 是模板 ⇒ 放头文件；`render_backend.cpp` 里 A 的调用点因此需要 `#include "render/geometry_pass.h"`。
 - [ ] **Step 4: 实现 tile pass** — `pool_->parallelFor(bin_.tileCount(), [&](int t){ ... })`：
   - 由 `t` 算 `tileX = (t % tilesX) * kTileSizePx`、`tileY = (t / tilesX) * kTileSizePx`，`tw = min(kTileSizePx, width - tileX)`、`th` 同理。
   - 三个 view：`target.color.view(tileX, tileY, tw, th)`、`target.depth.view(...)`、`target.overdraw.values ? target.overdraw.view(...) : OverdrawTarget{}`。
   - **`Viewport` 与 `PipelineState` 的 target 指针不许换成 view**：`state` 里的 `target` 仍指全帧（几何阶段已经用完），tile pass 直接用局部 view 变量。
-  - 逐 slot：`const PreparedTriangle& p = bin_.triangle(slot);` scissor = `Rect{tileX, tileY, tileX+tw-1, tileY+th-1}` 与 `p.setup.extent` 的交集（`forEachCoveredPixelIn` 内部会夹，直接传 tile 矩形即可）；像素 lambda 与 A 的同体，**唯一差异**是开头两行 `const int lx = x - tileX, ly = y - tileY;`，之后 `depth.read(lx,ly)` / `color.writePacked(lx,ly,…)` / `overdraw.add(lx,ly)`，而 `interpolateAt(setup, x + 0.5f, y + 0.5f, …)` 用**全帧** x,y（Review Focus 1）。
-  - **R-P6**：per-tile 统计 = 预分配的 `std::vector<FrameStats> perTile(bin_.tileCount())`，每格**只由它自己的 tile 任务写**（tile 互不重叠 ⇒ 无锁、无原子，spec D8 的房风）；`parallelFor` 返回后主线程按 tile 索引顺序 `merge` 成一份（顺序固定 ⇒ `msRasterCpu` 的求和顺序恒定，跨线程数逐位相同）。920 个 FrameStats ≈ 138 KB，可接受；注释写明"为什么不是原子（`stats.h:6-8`）、为什么不是 per-chunk（`parallelFor` 给的是 tile 索引）"。
+  - 逐 slot：`const PreparedTriangle& p = bin_.triangle(slot);` scissor = `Rect{tileX, tileY, tileX+tw-1, tileY+th-1}`（`forEachCoveredPixelIn` 内部会与 `p.setup.extent` 求交，直接传 tile 矩形即可）；像素阶段调 `pixel_pass.h` 的共享模板（**唯一一份**，R-P31）：传三个 view 与原点 `(tileX,tileY)`，模板内 `lx = x - tileX, ly = y - tileY` 是全仓唯一一处减法，之后 `depth.read(lx,ly)` / `color.writePacked(lx,ly,…)` / `overdraw.add(lx,ly)`，而 `interpolateAt(setup, x + 0.5f, y + 0.5f, …)` 用**全帧** x,y（Review Focus 1）。
+  - **R-P6**：per-tile 统计 = 预分配的 `std::vector<FrameStats> perTile(bin_.tileCount())`，每格**只由它自己的 tile 任务写**（tile 互不重叠 ⇒ 无锁、无原子，spec D8 的房风）；`parallelFor` 返回后主线程按 tile 索引顺序 `merge` 成一份（顺序固定 ⇒ `msRasterCpu` 的求和顺序恒定，跨线程数逐位相同）。920 个 FrameStats × 144 B = 132 480 B ≈ 129 KiB，可接受；注释写明"为什么不是原子（`stats.h:6-8`）、为什么不是 per-chunk（`parallelFor` 给的是 tile 索引）"。
   - 计时：`msRaster` = tile pass 墙钟（join 前后各一次读，**主线程**）；`msRasterCpu` = Σ `perTile[t].msRaster`（每个 tile 的 lambda 内部自己 lap 一次）。
 - [ ] **Step 5: 跑通过 + 全套 + 三个锚** — Expected: 新增 1 条，条数 550 → **551**；`ctest` 全绿；默认离屏帧 md5 与三条 golden md5 全不变——注意 R-P2 之后这三条锚的**含义变了**：A 的像素循环没动，但它的几何阶段被搬进了 `geometry_pass.h`，所以这三条锚现在是"抽取没有改变行为"的证据，不是"没人碰过 A"的证据。报告里要写清这一点。
 - [ ] **Step 6: 变异验证**（每条都要断言级红，记录实际首差像素坐标）
@@ -492,6 +493,7 @@ void geometryPass(const Mesh& mesh, const PipelineState& state, size_t begin, si
   - ② 把 tile 遍历改成 `for (int i = tile.size()-1; i >= 0; --i)`（反转 bin 顺序）⇒ 在**有 overdraw 的夹具**上红；若立方体夹具抓不到，加一个"两个共面四边形后画者赢"的夹具（`coplanar_triangles_last_writer_wins` 的同族），并在报告里写明"① 号夹具抓不到顺序，必须靠共面夹具"（Review Focus 2）。
   - ③ 把 `ly` 的减法漏掉（`ly = y`）⇒ parity 红（Review Focus 3）。
   - ④ 把 per-tile stats 的 merge 循环少跑最后一个 ⇒ 计数断言红（Review Focus 4）。
+  - ⑤ 把**某一个 tile** 的深度写去掉、⑥ 把 scissor 换成 `extent`（spec §5.2 点名的两条，Task 4.3 评审时补回；原计划把它们换成了 ①②③④，四条都保留）。
 - [ ] **Step 7: Commit** — `feat(render)+test(M8.4): BackendB 单线程形态——分箱+tile pass 与 A 逐字节相同（三个变异各有一条红）`
 
 ---
