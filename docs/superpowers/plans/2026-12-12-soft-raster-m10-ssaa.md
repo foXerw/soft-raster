@@ -71,9 +71,11 @@
   inline constexpr int kSsaaOff = 1;
   inline constexpr int kSsaa2x = 2;
   inline constexpr int kSsaa4x = 4;
+  inline constexpr int kMaxSsaaInternalDimension = 16384;
 
   bool isSupportedSsaaFactor(int factor);   // 1 | 2 | 4
   int nextSsaaFactor(int factor);           // 1→2→4→1；非法输入返回 1
+  bool ssaaFits(int width, int height, int factor);
   void resolveBoxFilter(const ColorTarget& src, ColorTarget dst, int factor);
 
   class SsaaTarget {
@@ -94,8 +96,9 @@
   };
   }
   ```
+  `ssaaFits`：`width>0 && height>0 && factor∈{1,2,4}` 且 `width*factor <= 16384` 且 `height*factor <= 16384`。
   `resolveBoxFilter` 前置条件：factor ∈ {2,4}；`src` 尺寸 = `dst` 尺寸 × factor；两个 pitch 都是合法字节跨度。违反时 Debug assert + 立刻返回。
-  `SsaaTarget` 不可拷贝/移动；`configure` 非法参数返回 false 且不改状态；`setFactor` 非法返回 false 且不改状态；同 factor 直接成功。
+  `SsaaTarget` 不可拷贝/移动；`configure` 非法参数（含 `ssaaFits` 失败）返回 false 且不改状态；`setFactor` 非法或超尺寸上限返回 false 且不改状态；同 factor 直接成功。
 
 - [ ] **Step 1: 写失败测试**
 
@@ -138,6 +141,24 @@ SR_TEST(ssaa_factor_domain_and_cycle) {
     SR_ASSERT_EQ(sr::nextSsaaFactor(2), 4);
     SR_ASSERT_EQ(sr::nextSsaaFactor(4), 1);
     SR_ASSERT_EQ(sr::nextSsaaFactor(3), 1);
+}
+
+SR_TEST(ssaa_fits_internal_dimension_cap) {
+    SR_ASSERT(sr::ssaaFits(8192, 4096, 2));
+    SR_ASSERT_FALSE(sr::ssaaFits(8193, 4096, 2));
+    SR_ASSERT(sr::ssaaFits(4096, 4096, 4));
+    SR_ASSERT_FALSE(sr::ssaaFits(4097, 4096, 4));
+    SR_ASSERT_FALSE(sr::ssaaFits(0, 1, 1));
+    SR_ASSERT_FALSE(sr::ssaaFits(1, 1, 3));
+}
+
+SR_TEST(ssaa_target_set_factor_rejects_over_cap) {
+    std::vector<uint32_t> out(8193, kBlack);
+    sr::SsaaTarget target;
+    SR_ASSERT(target.configure(8193, 1, 1, out.data(), 8193 * 4));
+    SR_ASSERT_FALSE(target.setFactor(2));   // 16386 > 16384
+    SR_ASSERT_EQ(target.factor(), 1);
+    SR_ASSERT_EQ(target.target().color.width, 8193);
 }
 
 SR_TEST(ssaa_resolve_2x_black_and_white_is_linear_not_byte_average) {
@@ -293,10 +314,11 @@ bool rebuild(int factor);
 
 - [ ] **Step 4: 实现 `src/render/ssaa.cpp`**
 
+`ssaaFits`：`width>0 && height>0 && isSupportedSsaaFactor(factor)` 且两个轴的 `dimension*factor <= kMaxSsaaInternalDimension`。
 `resolveBoxFilter`：断言 factor/dimensions/pitch；按 `src.pitch/4` 与 `dst.pitch/4` 寻址；每个输出像素读 `factor×factor` 个 `packed`，RGB 用 `srgb8ToLinear` 求和后乘 `1/(factor*factor)`，alpha 字节求和后用 `(sum + count/2)/count` 四舍五入，最后 `packBGRA(linearToSrgb8(...), ..., alpha)`。
-`SsaaTarget::configure`：先校验 factor/尺寸/空指针/`outputPitch >= width*4`，再提交状态并 `rebuild`。
+`SsaaTarget::configure`：先校验 factor/尺寸/`ssaaFits`/空指针/`outputPitch >= width*4`，再提交状态并 `rebuild`。
 `SsaaTarget::rebuild`：先构造新的内部颜色/深度 vector（factor 1 时内部颜色为空），成功后再 swap/提交视图；factor 1 时 `m_target.color = m_output`；深度始终按内部宽高分配并 `DepthTarget{...}`；清空 `m_target.overdraw`、`m_target.wireframe = nullptr`。
-`SsaaTarget::setFactor`：非法返回 false；同值返回 true；否则调用 `rebuild`。`resolve` 只在 factor > 1 时调用 `resolveBoxFilter`。
+`SsaaTarget::setFactor`：非法或 `!ssaaFits(width,height,factor)` 返回 false；同值返回 true；否则调用 `rebuild`。`resolve` 只在 factor > 1 时调用 `resolveBoxFilter`。
 
 - [ ] **Step 5: 跑目标测试与全套**
 
@@ -348,11 +370,12 @@ git commit -m "feat(render)(M10): SsaaTarget 与线性 box resolve"
   void renderHud(sr::ColorTarget color, const std::string& statusLine,
                  app::SceneState& scene, const app::AppOptions& opts,
                  const sr::FrameStats& stats);
-  void renderFrame(app::Surface& surface, float phase, const std::string& statusLine,
-                   app::SceneState& scene, const app::AppOptions& opts,
-                   sr::FrameStats* statsOut = nullptr);
+  double renderFrame(app::Surface& surface, float phase, const std::string& statusLine,
+                     app::SceneState& scene, const app::AppOptions& opts,
+                     sr::FrameStats* statsOut = nullptr);
   ```
-  `renderFrame` 顺序固定：`renderScene` → `surface.resolve()` → `renderHud` → `statsOut->merge(stats)`。
+  `renderFrame` 顺序固定：`renderScene` → `surface.resolve()` → `renderHud` → `statsOut->merge(stats)`；
+  返回 resolve 的墙钟毫秒（1× no-op 约 0）。
 - `saveScreenshot` 改收 `const sr::ColorTarget&`；`writeGolden` 用 factor 1。
 
 - [ ] **Step 1: 记录 1× 基线**
@@ -375,7 +398,7 @@ Expected: 全绿；两个 md5 都是 `4d988faaa4e2541e85ed5e6a2f7ee214`。
 
 把现有 168–314 行的场景/sink/wireframe 原样搬进 `renderScene`，唯一的语义变化是 `sr::FrameStats stats` 改为参数 `sr::FrameStats& stats` 并在函数入口 `stats = sr::FrameStats{}`。
 把 289–355 行的 HUD 原样搬进 `renderHud`，`target.color` 全部换成 `color`；`plan` 不再需要，视图标签仍读 `g_viewMode/g_backendMode`。
-新 `renderFrame` 只做编排与 merge（顺序见 Interfaces）。所有 clear、sink、wireframe、HUD 的内部语句与顺序不得改动。
+新 `renderFrame` 只做编排与 merge（顺序见 Interfaces），用 `sr::Timer` 只包住 `surface.resolve()` 并返回 elapsedMs；所有 clear、sink、wireframe、HUD 的内部语句与顺序不得改动。窗口调用点忽略返回值，离屏在 Task 3 累加。
 
 - [ ] **Step 4: 接线所有调用点**
 
@@ -553,7 +576,7 @@ Expected: 编译失败（`AppOptions::ssaa`/`ssaaHudTag` 不存在）。
 - include `render/ssaa.h`；
 - 循环里加 `--ssaa` 分支：`nextInt`、`isSupportedSsaaFactor`，错误文案点名 `--ssaa` 与值；
 - golden/资产互斥段后加：`if (out.ssaa != 1 && (goldenEntries > 0 || !out.emitCheckerTga.empty()))` 报错；
-- 循环末尾/离屏默认名前加内部尺寸上限：`width*ssaa > 16384 || height*ssaa > 16384` 报错；
+- 循环末尾/离屏默认名前用 `sr::ssaaFits(out.width,out.height,out.ssaa)` 检查内部尺寸上限，失败报错；
 - `usageString` 加 `--ssaa <1|2|4>` 与内部尺寸上限说明。
 `scene.h/cpp` 加 `ssaaHudTag`，用 switch 1/2/4。
 
@@ -563,13 +586,16 @@ Expected: 编译失败（`AppOptions::ssaa`/`ssaaHudTag` 不存在）。
 `InputState` 加 `bool cycleSsaa = false;`；`win32_window.cpp` 的 `WM_KEYDOWN` 加 `case 'X': in->cycleSsaa = true; break;`。
 `runWindow`：
 - `createWindowSurface(..., o.ssaa, err)`；
-- 键处理里 `next = sr::nextSsaaFactor(surface->ssaaFactor())`，`surface->setSsaa(next)`，打印 `[ssaa] nX`；
+- 键处理里 `next = sr::nextSsaaFactor(surface->ssaaFactor())`；`setSsaa(next)` 成功打印 `[ssaa] nX`，
+  失败（内部尺寸超限/非法）打印 `[ssaa] nX 超出内部尺寸上限，保持 mX`，**不换档**；
 - status 行在 `backendTag` 后插入 `app::ssaaHudTag(surface->ssaaFactor())`；
 - banner 加 `X=SSAA 1x/2x/4x`。
 `runOffscreen`：
 - 工厂传 `o.ssaa`；
 - status 行在 factor>1 时追加 `"  " + app::ssaaHudTag(...)`；
-- `[offscreen]` 行打印 `SSAA nX`（stderr/stdout 文本，不影响 BMP）。
+- 每帧 `resolveMsSum += renderFrame(*surface,...)`；
+- `[offscreen]` 行打印 `SSAA nX`（stderr/stdout 文本，不影响 BMP）；
+- `[bench]` 行追加 `resolve <ms/帧>`（口径见 Task 5）。
 `writeGolden` 继续显式传 1。
 
 - [ ] **Step 5: 跑测试与档位冒烟**
@@ -631,7 +657,7 @@ git commit -m "feat(app)(M10): --ssaa 1/2/4、X 键与 HUD 档位"
     - `dense-a/b/c`：`--bench N --dense 100000 --width W --height H --backend a|b|c --threads 0 --out OutDir/<name>.bmp`
     - `flat-a/b/c`：同上，`--flat 50000`
     - `flat-b-ssaa2`、`flat-b-ssaa4`：`--flat 50000 --backend b --threads 0 --ssaa 2|4`
-  - 每场景 stdout 写 `OutDir/<name>.txt`；解析 `[offscreen]` 平均 ms/帧 与 `[bench]` 的 `raster/rasterCpu/total`，写 `OutDir/summary.md`。
+  - 每场景 stdout 写 `OutDir/<name>.txt`；解析 `[offscreen]` 平均 ms/帧 与 `[bench]` 的 `raster/rasterCpu/total/resolve`，写 `OutDir/summary.md`。
   - 脚本用 Windows PowerShell 5.1 兼容语法（无 `??`/三元）；路径全部用 `Join-Path`/`Resolve-Path`；失败看 `$LASTEXITCODE` 并 `exit 1`。
 
 - [ ] **Step 1: 写两个脚本**
@@ -700,7 +726,7 @@ Run:
 ```bash
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/bench.ps1 -Frames 60
 ```
-把 `build/bench-results/summary.md` 的 1×/2×/4× 行、以及 dense/flat 的 A/B/C 行抄进 M10 笔记；同时记录 `[offscreen]`（含 resolve）与 `[bench] total`（不含 resolve/HUD）的口径差异。若 4× 过慢，如实写。
+把 `build/bench-results/summary.md` 的 1×/2×/4× 行、以及 dense/flat 的 A/B/C 行抄进 M10 笔记；同时记录 `[offscreen]`（含 resolve/HUD）与 `[bench] total`（drawRange）以及单独解析的 `resolve` ms 三者的口径差异。若 4× 过慢，如实写。
 
 - [ ] **Step 3: 写 M10 笔记与索引**
 

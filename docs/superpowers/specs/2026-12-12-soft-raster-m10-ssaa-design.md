@@ -82,9 +82,12 @@ namespace sr {
 inline constexpr int kSsaaOff = 1;
 inline constexpr int kSsaa2x = 2;
 inline constexpr int kSsaa4x = 4;
+inline constexpr int kMaxSsaaInternalDimension = 16384;
 
 bool isSupportedSsaaFactor(int factor);   // 1 | 2 | 4
 int nextSsaaFactor(int factor);           // 1→2→4→1；非法输入返回 1
+// 内部尺寸上限：width*factor <= kMaxSsaaInternalDimension 且 height*factor <= 同值。
+bool ssaaFits(int width, int height, int factor);
 // 前置条件：factor ∈ {2,4}；src 尺寸 = dst 尺寸 × factor；pitch 合法。
 void resolveBoxFilter(const ColorTarget& src, ColorTarget dst, int factor);
 
@@ -93,7 +96,7 @@ class SsaaTarget {
   public:
     bool configure(int width, int height, int factor,
                    uint32_t* outputPixels, int outputPitch);
-    bool setFactor(int factor);           // 非法 factor 返回 false，状态不变
+    bool setFactor(int factor);           // 非法 factor 或超出 ssaaFits 上限 ⇒ false，状态不变
     int factor() const;
     int width() const;                    // 输出宽度
     int height() const;
@@ -105,9 +108,10 @@ class SsaaTarget {
 }
 ```
 
-- `configure` 负责校验 factor、尺寸、输出指针与 pitch；失败返回 false，不留下半配置状态。
-- `setFactor` 同 factor 直接成功（不清内容）；换档按新尺寸重建内部颜色/深度；`factor()==1` 时释放内部颜色，
-  `target().color` 重新别名输出；深度始终按内部尺寸分配。
+- `configure` 负责校验 factor、尺寸、`ssaaFits`、输出指针与 pitch；失败返回 false，不留下半配置状态。
+- `setFactor` 同 factor 直接成功（不清内容）；换档先校验 `ssaaFits(width,height,factor)`，超限返回 false 且
+  **不分配**；合法换档按新尺寸重建内部颜色/深度；`factor()==1` 时释放内部颜色，`target().color` 重新别名输出；
+  深度始终按内部尺寸分配。运行时 `X` 与启动参数受同一个上限约束。
 - 1× 的不变量：`target().color.pixels == outputColor().pixels`、深度尺寸 = 输出尺寸、`resolve()` 不写任何字节。
 - `target().overdraw` / `wireframe` 在每次 `renderScene` 时由 app 重新接；`SsaaTarget` 只负责颜色/深度。
 
@@ -135,6 +139,9 @@ class SsaaTarget {
   3. `renderHud(ColorTarget, ..., const FrameStats& stats)`：四行 HUD（含 TILEBIN/错误行/计时行）。
 - `renderFrame(Surface&, ...)` 按 `renderScene → resolve → renderHud → statsOut->merge` 执行。
   1× 时三步仍走同一条路径，但 resolve no-op，像素操作与 M9 完全同序。
+  返回值为本次 `surface.resolve()` 的墙钟毫秒（1× 为 no-op 的计时，约 0）；离屏路径累加后由 `[bench]`
+  打印 `resolve` 一列，窗口路径忽略返回值。resolve 不在 `drawRange` 的 `FrameStats` 里，因此
+  `[bench] total` 仍不含它，`[offscreen]` 平均含它——notes 必须分开写。
 - 相机/载入参数：
   - `pan` 与 `refit` 传**输出高度/宽度**（输入坐标是窗口像素）。
   - `prepareFrameUniforms`、viewport、sink、tile bin、overdraw 用**内部尺寸**。
@@ -144,8 +151,11 @@ class SsaaTarget {
 ### 3.4 CLI、键位与 HUD（D4）
 
 - `AppOptions.ssaa = 1`；`--ssaa <N>` 只接受 1/2/4，错误文案点名 `--ssaa` 与非法值。
-- **内部尺寸上限**：`width * factor <= 16384 && height * factor <= 16384`（与 `kMaxDimension` 同一族），
-  否则参数错误。否则 `--width 16000 --ssaa 4` 会请求数十 GB 内部缓冲。
+- **内部尺寸上限**：`ssaaFits(width,height,factor)` = 两个轴都 `<= kMaxSsaaInternalDimension`（16384，
+  与 `kMaxDimension` 同一族），否则参数错误。否则 `--width 16000 --ssaa 4` 会请求数十 GB 内部缓冲。
+  `SsaaTarget::configure/setFactor` 也执行同一检查：窗口从 CLI 合法的 2× 按 `X` 升到 4× 时若超限，
+  `setSsaa` 返回 false，`X` 处理打印一行 `[ssaa] 4X 超出内部尺寸上限，保持 2X` 并**不换档**（不跳到 1×、
+  不分配、不崩溃）。
 - `--ssaa != 1` 与 golden/资产入口（`--golden-write*`、`--emit-checker-tga`）互斥并报错：
   golden 路径不经过 Surface/resolve，SSAA 会被静默忽略；与 `--backend c` 的 golden 禁令同因。
   `--ssaa 1` 显式给出是允许的（等于默认，无静默忽略）。
@@ -195,7 +205,7 @@ dst[x,y] = packBGRA(linearToSrgb8(linear.r),
   - 参数：`-BuildDir build -Config Release -Frames 60 -Width 1280 -Height 720 -OutDir build/bench-results`。
   - 固定场景：dense 100000 的 A/B/C@auto、flat 50000 的 A/B/C@auto、flat B 的 SSAA 1×/2×/4×。
   - 每个命令把完整 stdout 写进 `OutDir/<scenario>.txt`，同时解析 `[offscreen]` 平均 ms/fps 与
-    `[bench] raster/rasterCpu/total`，生成 `OutDir/summary.md` 表格。
+    `[bench] raster/rasterCpu/total/resolve`，生成 `OutDir/summary.md` 表格。
   - 不把 fps 当测试门；脚本失败仅由进程退出码决定。
 - README 的“回归基准”与“运行”块补两条脚本命令；`assets/golden/README.md` 的“重新生成”改为指向脚本。
 
@@ -227,6 +237,9 @@ dst[x,y] = packBGRA(linearToSrgb8(linear.r),
 
 `tests/unit/test_ssaa.cpp`：
 - `ssaa_factor_domain_and_cycle`：1/2/4 合法，0/3/8 非法；1→2→4→1；非法输入回 1。
+- `ssaa_fits_internal_dimension_cap`：8192×4096 的 2× 可、8193×4096 的 2× 不可；4096×4096 的 4× 可、
+  4097×4096 的 4× 不可。
+- `ssaa_target_set_factor_rejects_over_cap`：1× 配置在 8193×1，`setFactor(2)` 返回 false 且 factor 仍 1。
 - `ssaa_resolve_2x_black_and_white_is_linear_not_byte_average`：2×2 两黑两白 → 188。
 - `ssaa_resolve_solid_colors_roundtrip_all_256_bytes`：常色块还原同一个字节。
 - `ssaa_resolve_4x_uses_all_sixteen_samples`：一个白样本 + 15 黑 → `linearToSrgb8(1/16)`。
@@ -251,8 +264,9 @@ dst[x,y] = packBGRA(linearToSrgb8(linear.r),
 
 - 默认 1× 离屏 640×360 A：md5 必须仍是 `4d988faaa4e2541e85ed5e6a2f7ee214`。
 - 三张 golden ctest ±1 全绿；A/B 默认 parity 不变。
-- `--ssaa 2`/`--ssaa 4` 的离屏 BMP：尺寸仍为请求的 `width×height`；与 1× 文件不同；
-  4× 的边缘像素应落在 1×/2× 之间（允许 ±1 邻域，不用硬编码整图哈希）。
+- `--ssaa 2`/`--ssaa 4` 的离屏 BMP：尺寸仍为请求的 `width×height`；1×/2×/4× 三张图的 md5 两两不同
+  （证明档位真的作用到了像素）。**不断言“4× 边缘值必在 1×/2× 之间”**：resolved coverage 不保证这种
+  逐像素序关系（1× 可能已在物体内、2× 可能是 50% 混合）。边缘平滑度由人眼门和对比图判定。
 - HUD 文字在 2×/4× 下保持输出分辨率的清晰度（人眼门；截图放 notes）。
 - `--ssaa 2 --view overdraw`/`--wireframe` 可运行且输出尺寸正确（调试路径在 resolve 之前）。
 - `scripts/regenerate_golden.ps1` 默认核对模式实跑：三张图重生成到 `build/golden-regen/`，
@@ -263,8 +277,9 @@ dst[x,y] = packBGRA(linearToSrgb8(linear.r),
 ### 4.3 性能/肉眼门
 
 - Release MSVC 1280×720、60 帧：
-  - flat 50000 B@auto：1×/2×/4× 的整帧 ms 与 raster 段；2×/4× 成本应近似 4×/16× 渲染量，
-    resolve 额外成本单列在 notes（不设硬 fps 门）。
+  - flat 50000 B@auto：1×/2×/4× 的整帧 ms 与 raster 段；2×/4× 成本应近似 4×/16× 渲染量。
+    resolve 额外成本由 `renderFrame` 的计时返回值累加，`[bench]` 打印 `resolve` 列后进 notes
+    （不设硬 fps 门）。
   - dense 100000 B@auto 的 1× 作为 M8 的 15 fps 回归证据；SSAA 不用于 G3 门。
 - 肉眼门（产品方）：`--ssaa 2`/`4` 窗口边缘明显平滑、HUD 仍清晰、`X` 切换生效、HUD `SSAA nX` 正确；
   `--ssaa 1` 与 M9 画面一致。
