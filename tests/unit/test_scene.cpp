@@ -988,3 +988,9 @@ SR_TEST(backfaces_toggle_message_is_honest_under_dense) {
     SR_ASSERT(dense.find("不受影响") != std::string::npos || dense.find("不一致") != std::string::npos);
     SR_ASSERT(app::backfacesToggleMessage(false, true).find("关") != std::string::npos);
 }
+
+SR_TEST(ssaa_hud_tag_matches_factor) {
+    SR_ASSERT(app::ssaaHudTag(1) == "SSAA 1X");
+    SR_ASSERT(app::ssaaHudTag(2) == "SSAA 2X");
+    SR_ASSERT(app::ssaaHudTag(4) == "SSAA 4X");
+}

@@ -35,6 +35,10 @@ class Surface {
     sr::ColorTarget outputColor() const { return m_ssaa.outputColor(); }
     void resolve() { m_ssaa.resolve(); }
 
+    int ssaaFactor() const { return m_ssaa.factor(); }
+    // 窗口 X 键用：内部尺寸超限/非法 factor 时返回 false，并保持当前档位不变。
+    bool setSsaa(int factor) { return m_ssaa.setFactor(factor); }
+
     int width() const { return m_width; }
     int height() const { return m_height; }
 

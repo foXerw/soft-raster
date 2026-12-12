@@ -306,6 +306,15 @@ std::string backendHudTag(BackendChoice c) {
            (c.threads == 0 ? std::string("auto") : std::to_string(c.threads));
 }
 
+std::string ssaaHudTag(int factor) {
+    switch (factor) {
+        case 1: return "SSAA 1X";
+        case 2: return "SSAA 2X";
+        case 4: return "SSAA 4X";
+        default: return "SSAA ?";   // 只有 bug 会走到；宁可显示 ? 也不静默写成 1X
+    }
+}
+
 std::string backfacesToggleMessage(bool enabled, bool denseActive) {
     std::string s = enabled ? "[backfaces] 开（只作用于程序立方体" : "[backfaces] 关（只作用于程序立方体";
     s += denseActive ? "；当前夹具（--dense/--flat）不受影响，按了画面也不会变）" : "）";

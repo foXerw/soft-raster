@@ -96,6 +96,9 @@ struct InputState {
     // M8.6（spec D11）：`N` = 后端/线程数梯子 A → B@1 → B@2 → B@4 → B@auto → A。
     // 消费者在 main.cpp 的 runWindow；决策与 HUD 文本在 app::nextBackendChoice/backendHudTag。
     bool cycleBackend = false;
+    // M10：`X` = SSAA 1×→2×→4×→1×。消费者在 main.cpp 的 runWindow；
+    // 换档是否成功由 Surface::setSsaa（内部尺寸上限）决定。
+    bool cycleSsaa = false;
 
     bool windowResized = false;
 };

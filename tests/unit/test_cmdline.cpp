@@ -1184,3 +1184,97 @@ SR_TEST(cmdline_rejects_flat_with_conflicting_fixtures_and_flags) {
     parse(off, ok, err);
     SR_ASSERT(ok); SR_ASSERT(err.empty());
 }
+
+SR_TEST(cmdline_ssaa_domain_and_internal_size_cap) {
+    bool ok = false;
+    std::string err;
+    {
+        Args a{{}};
+        const auto o = parse(a, ok, err);
+        SR_ASSERT(ok);
+        SR_ASSERT_EQ(o.ssaa, 1);
+    }
+    for (const char* v : {"2", "4"}) {
+        Args a{{"--ssaa", v}};
+        const auto o = parse(a, ok, err);
+        SR_ASSERT(ok);
+        SR_ASSERT_EQ(o.ssaa, v[0] == '2' ? 2 : 4);
+    }
+    for (const char* v : {"0", "3", "8"}) {
+        Args a{{"--ssaa", v}};
+        parse(a, ok, err);
+        SR_ASSERT_FALSE(ok);
+        SR_ASSERT(err.find("--ssaa") != std::string::npos);
+        SR_ASSERT(err.find(v) != std::string::npos);
+    }
+    {
+        Args a{{"--ssaa", "2x"}};
+        parse(a, ok, err);
+        SR_ASSERT_FALSE(ok);
+        SR_ASSERT(err.find("--ssaa") != std::string::npos);
+    }
+    {
+        Args a{{"--width", "8192", "--ssaa", "2"}};
+        parse(a, ok, err);
+        SR_ASSERT(ok);
+    }
+    {
+        Args a{{"--width", "8193", "--ssaa", "2"}};
+        parse(a, ok, err);
+        SR_ASSERT_FALSE(ok);
+        SR_ASSERT(err.find("--ssaa") != std::string::npos);
+    }
+    {
+        Args a{{"--height", "4096", "--ssaa", "4"}};
+        parse(a, ok, err);
+        SR_ASSERT(ok);
+    }
+    {
+        Args a{{"--height", "4097", "--ssaa", "4"}};
+        parse(a, ok, err);
+        SR_ASSERT_FALSE(ok);
+    }
+}
+
+SR_TEST(cmdline_rejects_ssaa_with_golden_and_asset_entries) {
+    bool ok = false;
+    std::string err;
+    for (const char* flag : {"--golden-write", "--golden-write-textured", "--golden-write-obj",
+                             "--golden-write-lit"}) {
+        Args a{{"--ssaa", "2", flag, "out.bmp"}};
+        if (std::string(flag) == "--golden-write-obj") {
+            Args withObj{{"--ssaa", "2", flag, "out.bmp", "--obj", "assets/obj/cube.obj"}};
+            parse(withObj, ok, err);
+        } else {
+            parse(a, ok, err);
+        }
+        SR_ASSERT_FALSE(ok);
+        SR_ASSERT(err.find("--ssaa") != std::string::npos);
+    }
+    {
+        Args a{{"--ssaa", "2", "--emit-checker-tga", "checker.tga"}};
+        parse(a, ok, err);
+        SR_ASSERT_FALSE(ok);
+        SR_ASSERT(err.find("--ssaa") != std::string::npos);
+    }
+    {
+        Args a{{"--ssaa", "1", "--golden-write", "out.bmp"}};
+        parse(a, ok, err);
+        SR_ASSERT(ok);
+    }
+}
+
+SR_TEST(cmdline_allows_ssaa_with_fixtures_and_backends) {
+    bool ok = false;
+    std::string err;
+    {
+        Args a{{"--ssaa", "2", "--dense", "1000", "--backend", "b", "--threads", "2"}};
+        parse(a, ok, err);
+        SR_ASSERT(ok);
+    }
+    {
+        Args a{{"--ssaa", "4", "--flat", "1000", "--backend", "c"}};
+        parse(a, ok, err);
+        SR_ASSERT(ok);
+    }
+}

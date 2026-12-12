@@ -21,6 +21,9 @@ struct AppOptions {
     int height = 720;
     int frames = 1;       // 离屏模式渲染多少帧
     int threads = 0;      // 0 = 用满逻辑核，由 Backend B 解释
+    // M10：SSAA 档位。1 = 关（默认，保证既有锚逐字节不变）；2/4 = 内部宽高各放大 2/4 倍。
+    // 与 golden/资产入口互斥（它们不走 Surface/resolve）；内部尺寸上限见 sr::ssaaFits。
+    int ssaa = 1;
     // M8.1：`--dense` 密集夹具的**总**三角形预算（spec §3.8）。0 = 关（默认）：
     // 不给这个旗标时，renderDenseScene 一行代码都不该走到——离屏回归帧的 md5 锚靠它。
     // 与 --obj 互斥（两个模型来源）、与 golden/资产入口互斥（它们有自己的场景函数，

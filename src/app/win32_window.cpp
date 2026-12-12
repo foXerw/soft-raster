@@ -262,6 +262,7 @@ LRESULT Window::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     case 'B': in->toggleBackfaces = true; break;      // 背面穿帮演示键位（M7.9 起 W/B/T 各归各）
                     case 'T': in->toggleTiming = true; break;         // 分阶段计时 HUD 行 4；键位处理在 runWindow（翻 g_showTiming），renderFrame 读的是该全局
                     case 'N': in->cycleBackend = true; break;         // M8.6：A→B@1→B@2→B@4→B@auto→A（threads 的 N，spec D11）
+                    case 'X': in->cycleSsaa = true; break;            // M10：SSAA 1×→2×→4×→1×（X for eXtra samples）
                     default: break;
                 }
             }

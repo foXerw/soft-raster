@@ -39,6 +39,7 @@
 #include "render/render_backend.h"
 #include "render/sampler.h"
 #include "render/sink.h"
+#include "render/ssaa.h"   // M10：sr::nextSsaaFactor / kMaxSsaaInternalDimension
 #include "render/overlay_font.h"
 #include "render/patterns.h"
 #include "scene/golden_scene.h"
@@ -433,7 +434,7 @@ int runOffscreen(const app::AppOptions& o) {
     g_threadCount = static_cast<unsigned>(o.threads);
     if (g_backendMode == app::BackendMode::B) g_backendB.setThreads(g_threadCount);
     if (g_backendMode == app::BackendMode::C) g_backendC.setThreads(g_threadCount);
-    auto surface = app::createOffscreenSurface(o.width, o.height, 1);
+    auto surface = app::createOffscreenSurface(o.width, o.height, o.ssaa);
 
     app::SceneState scene;
     scene.camera.yaw = o.yaw;
@@ -450,18 +451,22 @@ int runOffscreen(const app::AppOptions& o) {
     std::vector<double> frameMs;
     frameMs.reserve(static_cast<size_t>(o.frames));
     sr::FrameStats benchStats;   // M6.7：跨帧累加的分阶段计时（--bench 的表用）
+    double resolveMsSum = 0.0;    // M10：resolve 的墙钟，与 drawRange 的 FrameStats 分开
 
     for (int i = 0; i < o.frames; ++i) {
         sr::Timer frameTimer;
-        const std::string status = "OFFSCREEN FRAME " + std::to_string(i + 1) + "/" +
-                                   std::to_string(o.frames) + "  " + std::to_string(o.width) + "X" +
-                                   std::to_string(o.height);
+        std::string status = "OFFSCREEN FRAME " + std::to_string(i + 1) + "/" +
+                             std::to_string(o.frames) + "  " + std::to_string(o.width) + "X" +
+                             std::to_string(o.height);
+        // M10：1× 不添加任何像素（锚）；2×/4× 的图自己说明档位。
+        if (surface->ssaaFactor() > 1) status += "  " + app::ssaaHudTag(surface->ssaaFactor());
         // M7.11：--timing 也要采样 stats——离屏不画第 4 行（W1），但 stdout 那行要用。
         // M8.1：--dense 同样要采样（[dense] 行要报提交三角形数——Step 5 的"打印数 ≈ 预算"锚）。
-        renderFrame(*surface, static_cast<float>(i) / static_cast<float>(o.frames), status, scene, o,
-                    (o.bench > 0 || o.timing || o.denseTriangles > 0 || o.flatTriangles > 0)
-                        ? &benchStats
-                        : nullptr);
+        resolveMsSum += renderFrame(
+            *surface, static_cast<float>(i) / static_cast<float>(o.frames), status, scene, o,
+            (o.bench > 0 || o.timing || o.denseTriangles > 0 || o.flatTriangles > 0)
+                ? &benchStats
+                : nullptr);
         frameMs.push_back(frameTimer.elapsedMs());
     }
     const double ms = total.elapsedMs();
@@ -478,9 +483,10 @@ int runOffscreen(const app::AppOptions& o) {
         worst = std::max(worst, v);
     }
     std::printf("[offscreen] %s\n", sr::buildInfoString());
-    std::printf("[offscreen] %dx%d, %d 帧, 平均 %.3f ms/帧 (最快 %.3f / 最慢 %.3f), 总 %.1f ms\n",
-                o.width, o.height, o.frames, sum / static_cast<double>(frameMs.size()), best, worst,
-                ms);
+    std::printf("[offscreen] %dx%d, %d 帧, SSAA %dX, 平均 %.3f ms/帧 (最快 %.3f / 最慢 %.3f),"
+                " 总 %.1f ms\n",
+                o.width, o.height, o.frames, surface->ssaaFactor(),
+                sum / static_cast<double>(frameMs.size()), best, worst, ms);
     if (o.denseTriangles > 0) {
         // M8.1：打印**实测**提交三角形数——它必须 ≈ 名义预算（Step 5 的验收），但偏差是预算
         // 的锯齿函数（lround 半 tie，spec R-P15：1600→1568 −2.0%、4000→3872 −3.2%、
@@ -512,12 +518,14 @@ int runOffscreen(const app::AppOptions& o) {
         // 构建配置由上一行的 buildInfoString() 归因（性能数字必须能归因到具体构建）。
         // M8.4（spec D9）：rasterCpu = Σ 各 tile（各线程）的 raster 墙钟，是聚合 CPU 时间而不是
         // 墙钟；rasterCpu / raster ≈ 有效并行度。
+        // M10：resolve 不在 drawRange 里，单独计时；1× 时它是 no-op，接近 0。
         const double n = static_cast<double>(o.frames);
         std::printf("[bench] ms/帧: VS %.3f  clip %.3f  setup %.3f  raster %.3f  rasterCpu %.3f"
-                    "  total %.3f"
+                    "  total %.3f  resolve %.3f"
                     "  |  三角形/帧 %.0f  着色片元/帧 %.0f  DC/帧 %.0f",
                     benchStats.msVertex / n, benchStats.msClip / n, benchStats.msSetup / n,
                     benchStats.msRaster / n, benchStats.msRasterCpu / n, benchStats.msTotal / n,
+                    resolveMsSum / n,
                     static_cast<double>(benchStats.trianglesSubmitted) / n,
                     static_cast<double>(benchStats.fragmentsShaded) / n,
                     static_cast<double>(benchStats.drawCalls) / n);
@@ -546,7 +554,7 @@ int runOffscreen(const app::AppOptions& o) {
 
 int runWindow(const app::AppOptions& o) {
     std::string err;
-    auto surface = app::createWindowSurface(o.width, o.height, kWindowTitle, 1, err);
+    auto surface = app::createWindowSurface(o.width, o.height, kWindowTitle, o.ssaa, err);
     if (surface == nullptr) {
         std::printf("[错误] 无法创建窗口: %s\n", err.c_str());
         return 1;
@@ -556,7 +564,8 @@ int runWindow(const app::AppOptions& o) {
     std::printf("[window] 1=开关 mip（关掉后斜面和远处会闪） 2=采样模式 nearest/bilinear/trilinear\n");
     std::printf("[window] R=重载模型 F=重新 fit（不动视角） 拖放 .obj 进窗口即可载入\n");
     std::printf("[window] 3=着色模式(unlit/gouraud/phong) [/]=点光强度 -/==方向光强度 A=衰减 0=恢复启动参数\n");
-    std::printf("[window] W=线框 B=背面演示（只作用程序立方体） T=分阶段计时 N=后端/线程 右键拖拽=平移\n");
+    std::printf("[window] W=线框 B=背面演示（只作用程序立方体） T=分阶段计时 N=后端/线程"
+                " X=SSAA 1x/2x/4x 右键拖拽=平移\n");
 
     sr::Timer clock;
     app::InputState input;
@@ -630,6 +639,18 @@ int runWindow(const app::AppOptions& o) {
             else if (next.mode == app::BackendMode::C) g_backendC.setThreads(g_threadCount);
             const std::string line = "[backend] " + app::backendHudTag(next);
             std::puts(line.c_str());
+        }
+        if (input.cycleSsaa) {
+            // M10：1×→2×→4×→1×。SsaaTarget::setFactor 与 CLI 共用 ssaaFits 上限；
+            // 超限时保持原档（不跳到 1×、不分配、不崩溃），终端把原因说清楚。
+            const int current = surface->ssaaFactor();
+            const int next = sr::nextSsaaFactor(current);
+            if (surface->setSsaa(next)) {
+                std::printf("[ssaa] %dX\n", surface->ssaaFactor());
+            } else {
+                std::printf("[ssaa] %dX 超出内部尺寸上限（%d），保持 %dX\n", next,
+                            sr::kMaxSsaaInternalDimension, current);
+            }
         }
         if (input.toggleTiming) {
             g_showTiming = !g_showTiming;   // T：分阶段计时行
@@ -731,16 +752,18 @@ int runWindow(const app::AppOptions& o) {
             char buf[200];
             // 两键标签各自成立、同按要都报（M7.8 评审裁定）：只写 DRAG 会说漏"这一帧 pan
             // 也真的动了"。DRAG=左键 orbit、PAN=右键平移（§4.4 的 minor 裁定保留：平移时
-            // 不许误显示 DRAG）。加入 BACKEND/THR 后最长组合串约 121 字符、PAUSED 变体约 128，
+            // 不许误显示 DRAG）。加入 BACKEND/THR + SSAA 后最长组合串约 131 字符、PAUSED 变体约 138，
             // buf[200] 余量充足。
             const char* dragTag = dragging && panning ? "  DRAG+PAN" : dragging ? "  DRAG" : panning ? "  PAN" : "";
             // M8.6（G3）：后端/线程数放在 FPS 之后——状态行本来就会在 1280 宽度被截断，
             // 放在最前面才能保证 BACKEND/THR 始终可见（spec §5.8 的肉眼门要看它）。
             const std::string backendTag =
                 app::backendHudTag({g_backendMode, g_threadCount});
+            const std::string ssaaTag = app::ssaaHudTag(surface->ssaaFactor());
             std::snprintf(buf, sizeof(buf),
-                          "FPS %.1f  %.2f MS  %s  Y %.2f P %.2f D %.1f  MIP %s  %s%s%s%s%s",
-                          fpsNow, lastMs, backendTag.c_str(), static_cast<double>(scene.camera.yaw),
+                          "FPS %.1f  %.2f MS  %s  %s  Y %.2f P %.2f D %.1f  MIP %s  %s%s%s%s%s",
+                          fpsNow, lastMs, backendTag.c_str(), ssaaTag.c_str(),
+                          static_cast<double>(scene.camera.yaw),
                           static_cast<double>(scene.camera.pitch),
                           static_cast<double>(scene.camera.distance),
                           g_useMip ? "ON" : "OFF", filterName(g_filter),

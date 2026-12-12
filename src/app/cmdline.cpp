@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include "render/ssaa.h"   // M10：--ssaa 的取值域与内部尺寸上限（纯 core，无 Win32）
+
 // 这个 .cpp 里出现 <windows.h> 就是设计文档 C4 被破坏。它之所以能被测试目标直接链接，
 // 靠的正是这一点 —— 见计划 Task 0.6 Step 1 与 CMakeLists 里的 tests 源文件列表。
 
@@ -265,6 +267,16 @@ bool parseCmdline(int argc, char** argv, AppOptions& out, std::string& err) {
             out.threads = v;
             continue;
         }
+        // M10：--ssaa 只接受 1/2/4；不接受"任意倍数"。1 = 关，默认。
+        if (a == "--ssaa") {
+            int v = 0;
+            if (!p.nextInt("--ssaa", v)) return false;
+            if (!sr::isSupportedSsaaFactor(v)) {
+                return p.fail("--ssaa 只接受 1/2/4（1=关），收到 " + std::to_string(v));
+            }
+            out.ssaa = v;
+            continue;
+        }
         // M8.1：--dense 总三角形预算。负数在边界就拒（"负三角形"没有语义，且 makeDenseShells
         // 的 ≤0 分支会静默产空，报错比让它悄悄退化成"没场景"清楚）。0 合法 = 关。
         if (a == "--dense") {
@@ -420,6 +432,14 @@ bool parseCmdline(int argc, char** argv, AppOptions& out, std::string& err) {
                       "（一次只做一件事；都要就分多次跑）");
     }
 
+    // M10：SSAA != 1 与 golden/资产入口互斥。golden 路径直接调 renderGoldenScene*、
+    // 不经过 Surface/resolve，SSAA 会被静默忽略（与 --backend c 的 golden 禁令同因）。
+    if (out.ssaa != 1 && (goldenEntries > 0 || !out.emitCheckerTga.empty())) {
+        return p.fail("--ssaa 2/4 与 golden/资产入口不能同时给："
+                      "golden 路径不经过 Surface/resolve，SSAA 会被静默忽略；"
+                      "要刷参考图请用 --ssaa 1（默认），要 SSAA 就别带 golden/资产入口");
+    }
+
     // M7.11.2（Review Focus 1）：调试视图旗标与 golden/资产入口互斥。真实原因不是"参数冲突"
     // 这种含糊话——golden 路径走 renderGoldenScene*，根本不读 g_viewMode/g_wireframe/
     // g_showBackfaces/g_showTiming，这些旗标会被静默忽略；症状恰是"重新生成基准图之后一切正常"
@@ -537,6 +557,16 @@ bool parseCmdline(int argc, char** argv, AppOptions& out, std::string& err) {
                       "color/depth/gray/overdraw/tilebin 走 sink/overdraw 缓冲真实生效");
     }
 
+    // M10：SSAA 内部尺寸上限。运行期 X 键也走同一个 ssaaFits（SsaaTarget::setFactor），
+    // 所以启动参数与换档不会出现"一个能过、一个能分配数十 GB"的双口径。
+    if (!sr::ssaaFits(out.width, out.height, out.ssaa)) {
+        return p.fail("--ssaa " + std::to_string(out.ssaa) + " 让内部尺寸变成 " +
+                      std::to_string(out.width) + "x" + std::to_string(out.height) +
+                      " 的 " + std::to_string(out.ssaa) + " 倍，超过内部上限 " +
+                      std::to_string(sr::kMaxSsaaInternalDimension) + "；"
+                      "请降低 --width/--height 或 --ssaa");
+    }
+
     // 离屏模式没给 --out 时给一个默认名：这样 `--bench 60` 这类纯测量的调用
     // 不会因为没有输出文件而报错，也不会有人误以为"没写 --out 就会弹窗"。
     if (out.offscreen && out.out.empty()) out.out = "out.bmp";
@@ -556,6 +586,8 @@ std::string usageString() {
            "  --backend <a|b|c>  a=标量逐像素，b=tile+多线程（M8），c=tile+多线程+SIMD（M9）\n"
            "  --threads <N>      Backend B/C 的线程数，0=用满逻辑核，上限 256（超过它的值可能\n"
            "                     让 std::thread 创建失败并终止进程）\n"
+           "  --ssaa <1|2|4>     SSAA 档位：1=关（默认），2/4=内部宽高放大 2/4 倍后线性 box resolve。\n"
+           "                     内部尺寸每轴上限 16384；与 golden/资产入口互斥。窗口 X 键运行期循环\n"
            "  --dense <N>        M8 验收夹具：kDenseShells 层同心壳的**总**三角形预算（不是每层；\n"
            "                     0=关，默认；上限 2000000，验收预算 100000）。层数**不写死在本帮助\n"
            "                     里**——它是构建期可调旋钮，真源是 src/scene/dense_scene.h 的\n"

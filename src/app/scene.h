@@ -192,6 +192,10 @@ BackendChoice nextBackendChoice(BackendChoice current);
 // 写 "THR 0" 会让"用满逻辑核"看起来像"零线程"（标签不许撒谎）。
 std::string backendHudTag(BackendChoice choice);
 
+// M10：窗口 HUD 第一行的 SSAA 档位标签（"SSAA 1X"/"SSAA 2X"/"SSAA 4X"）。
+// 1× 也显示——窗口里"关着"是用户需要读到的状态；非法值只可能来自 bug，显示 "?"。
+std::string ssaaHudTag(int factor);
+
 // B 键的回显（M8.6/C2）：dense 夹具硬编 backfaceCull=true、不读 g_showBackfaces，
 // 所以在 dense 下按 B 画面不会变；文案必须说出来，不能只写"只作用于程序立方体"。
 std::string backfacesToggleMessage(bool enabled, bool denseActive);
