@@ -4,7 +4,7 @@
 #include <cmath>
 #include <cstdint>
 
-#include <emmintrin.h>   // SSE2（x64 基线）
+#include "render/simd_lanes.h"   // SSE2 4-wide / AVX2 8-wide（source-specific TU flags）
 
 #include "render/color.h"
 #include "render/interpolate.h"   // kMinInvW 的语义参照；属性走前向差分，不再调 interpolateAt
@@ -17,29 +17,21 @@
 namespace sr {
 namespace {
 
-inline __m128 px4(int x0) {
-    return _mm_setr_ps(static_cast<float>(x0) + 0.5f, static_cast<float>(x0) + 1.5f,
-                       static_cast<float>(x0) + 2.5f, static_cast<float>(x0) + 3.5f);
+inline simd::Vec planeEqN(const PlaneEq& p, simd::Vec px, simd::Vec py) {
+    return simd::add(simd::add(simd::mul(simd::set1(p.n0), px), simd::mul(simd::set1(p.n1), py)),
+                     simd::set1(p.c));
 }
 
-inline __m128 planeEq4(const PlaneEq& p, __m128 px, __m128 py) {
-    return _mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_set1_ps(p.n0), px),
-                                 _mm_mul_ps(_mm_set1_ps(p.n1), py)),
-                      _mm_set1_ps(p.c));
-}
-
-// 一个 edge function 在 4 个像素中心上的覆盖掩码（SSE2 4-wide；8×8 微 tile 每行用
-// 两个 4-wide 块）。逐 lane 用与标量相同的 n.x*p.x + n.y*p.y + c 公式（分离 mul/add，
-// 不做 FMA）；top-left 的 `>0` / `==0` 逐 lane 生成。返回低 4 位有效。
-inline unsigned edgeMask4(const EdgeFunc& e, __m128 px, __m128 py) {
-    const __m128 v = _mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_set1_ps(e.n.x), px),
-                                           _mm_mul_ps(_mm_set1_ps(e.n.y), py)),
-                                _mm_set1_ps(e.c));
-    const __m128 zero = _mm_setzero_ps();
-    const __m128 gt = _mm_cmpgt_ps(v, zero);
-    if (!e.edgeIsTopOrLeft()) return static_cast<unsigned>(_mm_movemask_ps(gt));
-    const __m128 eq = _mm_cmpeq_ps(v, zero);
-    return static_cast<unsigned>(_mm_movemask_ps(_mm_or_ps(gt, eq)));
+// 一个 edge function 在 kLanes 个像素中心上的覆盖掩码。逐 lane 用与标量相同的
+// n.x*p.x + n.y*p.y + c 公式（分离 mul/add，不做 FMA）；top-left 的 `>0` / `==0`
+// 逐 lane 生成。返回低 kLanes 位有效。
+inline unsigned edgeMaskN(const EdgeFunc& e, simd::Vec px, simd::Vec py) {
+    const simd::Vec v = simd::add(simd::add(simd::mul(simd::set1(e.n.x), px),
+                                            simd::mul(simd::set1(e.n.y), py)),
+                                  simd::set1(e.c));
+    const simd::Vec gt = simd::cmpgt(v, simd::zero());
+    if (!e.edgeIsTopOrLeft()) return simd::movemask(gt);
+    return simd::movemask(simd::or_(gt, simd::cmpeq(v, simd::zero())));
 }
 
 inline int countBits(unsigned x) {
@@ -102,10 +94,10 @@ void simdPixelPassTile(const TileJob& job, const TriangleSetup& setup,
     const bool baseColorOnly = (state.fragmentShader == nullptr);
     const uint32_t basePacked = encodeSRGB(state.fu.baseColor);   // 无 FS 的 flat 路径：颜色恒定
     const TriangleGeom& g = setup.geom;
-    const __m128 zero = _mm_setzero_ps();
-    const __m128 one = _mm_set1_ps(1.0f);
-    const __m128 kMin = _mm_set1_ps(1e-8f);
-    const __m128 signMask = _mm_set1_ps(-0.0f);
+    const simd::Vec zero = simd::zero();
+    const simd::Vec one = simd::set1(1.0f);
+    const simd::Vec kMin = simd::set1(1e-8f);
+    const simd::Vec signMask = simd::set1(-0.0f);
     constexpr float kMinInvW = 1e-8f;
 
     for (int my = job.tileY; my < job.tileY + job.tileH; my += kMicroTilePx) {
@@ -117,43 +109,41 @@ void simdPixelPassTile(const TileJob& job, const TriangleSetup& setup,
             const int mx1 = std::min(mx + kMicroTilePx - 1, x1);
             if (mx0 > mx1) continue;
 
-            const int simdWidth = ((mx1 - mx0 + 1) / 4) * 4;
+            const int simdWidth = ((mx1 - mx0 + 1) / simd::kLanes) * simd::kLanes;
             const int simdX1 = mx0 + simdWidth - 1;
             if (simdWidth == 0) {
-                // 宽 < 4：整个 micro rect 走标量（保持 top-left/深度序列与 A 相同）。
+                // 宽 < kLanes：整个 micro rect 走标量（保持 top-left/深度序列与 A 相同）。
                 pixelPass(setup, state, job.stats, color, depth, overdraw, job.tileX, job.tileY,
                           Rect{mx0, my0, mx1, my1});
                 continue;
             }
 
             for (int y = my0; y <= my1; ++y) {
-                const __m128 py = _mm_set1_ps(static_cast<float>(y) + 0.5f);
-                // 行首：12 个 attr/w 在 x..x+3 的精确值（SIMD plane equation），
-                // 之后每个 4-wide 块加 4*n0 递推（Task 5 的前向差分）。
-                // 无 FS 的 flat 路径只用覆盖/深度/颜色常量，不需要 attrw；跳过初始化与递推。
-                __m128 attrwv[kVaryingFloatCount];
+                const simd::Vec py = simd::set1(static_cast<float>(y) + 0.5f);
+                // 行首：12 个 attr/w 在 x..x+kLanes-1 的精确值（SIMD plane equation），
+                // 之后每个块加 kLanes*n0 递推（前向差分）。无 FS 的 flat 路径不需要 attrw。
+                simd::Vec attrwv[kVaryingFloatCount];
                 if (!baseColorOnly) {
-                    const __m128 px = px4(mx0);
+                    const simd::Vec px = simd::px(mx0);
                     for (int f = 0; f < kVaryingFloatCount; ++f) {
-                        attrwv[f] = planeEq4(setup.planeAttr[f], px, py);
+                        attrwv[f] = planeEqN(setup.planeAttr[f], px, py);
                     }
                 }
-                for (int x = mx0; x <= simdX1; x += 4) {
-                    const __m128 px = px4(x);
-                    const unsigned mask = edgeMask4(g.edges[0], px, py) &
-                                          edgeMask4(g.edges[1], px, py) &
-                                          edgeMask4(g.edges[2], px, py);
+                for (int x = mx0; x <= simdX1; x += simd::kLanes) {
+                    const simd::Vec px = simd::px(x);
+                    const unsigned mask = edgeMaskN(g.edges[0], px, py) &
+                                          edgeMaskN(g.edges[1], px, py) &
+                                          edgeMaskN(g.edges[2], px, py);
                     if (mask != 0) {
-                        float dvals[4];
-                        _mm_storeu_ps(dvals, planeEq4(setup.planeDepth, px, py));
+                        float dvals[simd::kLanes];
+                        simd::storeu(dvals, planeEqN(setup.planeDepth, px, py));
 
                         // 1/w 逐 lane 精确（不递推），夹取与 interpolateAt 同语义。
-                        __m128 invWv = planeEq4(setup.planeInvW, px, py);
-                        const __m128 absv = _mm_andnot_ps(signMask, invWv);
-                        const __m128 notGt = _mm_xor_ps(_mm_cmpgt_ps(absv, kMin), _mm_castsi128_ps(
-                                                                             _mm_set1_epi32(-1)));
-                        const unsigned clampMask =
-                            static_cast<unsigned>(_mm_movemask_ps(notGt)) & mask;
+                        simd::Vec invWv = planeEqN(setup.planeInvW, px, py);
+                        const simd::Vec absv = simd::andnot(signMask, invWv);
+                        const simd::Vec notGt =
+                            simd::xor_(simd::cmpgt(absv, kMin), simd::allOnes());
+                        const unsigned clampMask = simd::movemask(notGt) & mask;
                         if (clampMask != 0 && clampCounter != nullptr) {
                             *clampCounter += countBits(clampMask);
                         }
@@ -163,7 +153,7 @@ void simdPixelPassTile(const TileJob& job, const TriangleSetup& setup,
                             // 常量颜色与统计。这正是"shader 缺席时 SIMD 能赢"的对照。
                             const int lx0 = x - job.tileX;
                             const int ly = y - job.tileY;
-                            for (int i = 0; i < 4; ++i) {
+                            for (int i = 0; i < simd::kLanes; ++i) {
                                 if ((mask & (1u << i)) == 0) continue;
                                 const int lx = lx0 + i;
                                 bump(job.stats, &FrameStats::fragmentsCovered);
@@ -182,20 +172,20 @@ void simdPixelPassTile(const TileJob& job, const TriangleSetup& setup,
                                 if (state.depthWrite) depth.write(lx, ly, dvals[i]);
                             }
                         } else {
-                            const __m128 neg = _mm_cmplt_ps(invWv, zero);
-                            const __m128 signedMin =
-                                _mm_or_ps(_mm_and_ps(neg, _mm_set1_ps(-kMinInvW)),
-                                          _mm_andnot_ps(neg, _mm_set1_ps(kMinInvW)));
-                            invWv = _mm_or_ps(_mm_and_ps(notGt, signedMin),
-                                              _mm_andnot_ps(notGt, invWv));
-                            const __m128 rcp = _mm_div_ps(one, invWv);
+                            const simd::Vec neg = simd::cmplt(invWv, zero);
+                            const simd::Vec signedMin =
+                                simd::or_(simd::and_(neg, simd::set1(-kMinInvW)),
+                                          simd::andnot(neg, simd::set1(kMinInvW)));
+                            invWv = simd::or_(simd::and_(notGt, signedMin),
+                                              simd::andnot(notGt, invWv));
+                            const simd::Vec rcp = simd::div(one, invWv);
 
-                            // 12 个 varying 的 4 个像素值，列存 [f][i] 便于组装 Varyings。
-                            float attrs[kVaryingFloatCount][4];
+                            // 12 个 varying 的 kLanes 个像素值，列存 [f][i] 便于组装 Varyings。
+                            float attrs[kVaryingFloatCount][simd::kLanes];
                             for (int f = 0; f < kVaryingFloatCount; ++f) {
-                                _mm_storeu_ps(attrs[f], _mm_mul_ps(attrwv[f], rcp));
+                                simd::storeu(attrs[f], simd::mul(attrwv[f], rcp));
                             }
-                            for (int i = 0; i < 4; ++i) {
+                            for (int i = 0; i < simd::kLanes; ++i) {
                                 if ((mask & (1u << i)) == 0) continue;
                                 Varyings v;
                                 float* dst = reinterpret_cast<float*>(&v);
@@ -206,16 +196,17 @@ void simdPixelPassTile(const TileJob& job, const TriangleSetup& setup,
                         }
                     }
                     if (!baseColorOnly) {
-                        // 无论是否有覆盖，attrw 都必须前进到下一个 4-wide 块。
+                        // 无论是否有覆盖，attrw 都必须前进到下一个块。
                         for (int f = 0; f < kVaryingFloatCount; ++f) {
-                            attrwv[f] = _mm_add_ps(attrwv[f],
-                                                   _mm_set1_ps(4.0f * setup.planeAttr[f].n0));
+                            attrwv[f] = simd::add(
+                                attrwv[f], simd::set1(static_cast<float>(simd::kLanes) *
+                                                      setup.planeAttr[f].n0));
                         }
                     }
                 }
             }
             if (simdX1 < mx1) {
-                // 尾部列（<4）走标量，覆盖剩余行；不与上面的 SIMD 区域重叠。
+                // 尾部列（< kLanes）走标量，覆盖剩余行；不与上面的 SIMD 区域重叠。
                 pixelPass(setup, state, job.stats, color, depth, overdraw, job.tileX, job.tileY,
                           Rect{simdX1 + 1, my0, mx1, my1});
             }

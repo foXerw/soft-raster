@@ -13,6 +13,9 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(SR_BUILD_APP "Build the Win32 application target" ON)
 option(SR_BUILD_TESTS "Build the unit/golden test targets" ON)
+# M9：AVX2 只作用于 SIMD 内核 TU（simd_pixel.cpp），不给全局 /arch:AVX2 或 -mavx2。
+# A/B 的标量 TU 代码生成必须不变（A/B 锚与 golden 在两个构建下都要过）。
+option(SR_SIMD_AVX2 "Build Backend C SIMD kernel with AVX2" OFF)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Debug CACHE STRING "" FORCE)
@@ -58,6 +61,17 @@ add_library(soft_raster_core STATIC
 )
 target_include_directories(soft_raster_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(soft_raster_core PUBLIC Threads::Threads)
+
+# M9：AVX2 只编译 simd_pixel.cpp（源文件级 flags），A/B 的标量 TU 不受影响。
+if(SR_SIMD_AVX2)
+  if(MSVC)
+    set_source_files_properties(src/render/simd_pixel.cpp PROPERTIES
+      COMPILE_OPTIONS "/arch:AVX2" COMPILE_DEFINITIONS "SR_SIMD_AVX2")
+  else()
+    set_source_files_properties(src/render/simd_pixel.cpp PROPERTIES
+      COMPILE_OPTIONS "-mavx2" COMPILE_DEFINITIONS "SR_SIMD_AVX2")
+  endif()
+endif()
 
 # 项目版本与构建配置要能被代码读到：性能表与 golden 都必须能归因到具体构建。
 # SR_BUILD_CONFIG 用 $<CONFIG> 而不是靠 NDEBUG 猜 —— 多配置生成器下 NDEBUG 只在
