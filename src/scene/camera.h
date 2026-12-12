@@ -72,12 +72,14 @@ struct OrbitCamera {
     // （代数上：ΔndcX = (cot(fovY/2)/aspect)·(wpp·dx)/distance = 2dx/W ⇒ Δpixel = dx，与 fov/distance 无关）。
     // 为什么收四个参数而不是两个：见实施计划"本会话复核"偏离 3。
     //
-    // 守卫挡两件事：height ≤ 0（除 0）与 fov ≤ 0 或 NaN（wpp 变 NaN/inf）。写成
-    // !(fov > 0) 而不是 fov <= 0 是房风（fit.h:46、transform.h:18 同形）：NaN 与任何
-    // 数比较都为假，!(NaN > 0) 为真正好拦住。之所以必须拦——target 是**跨帧持久状态**，
-    // 一帧 NaN 进去，之后每帧的 view/proj 全是 NaN，场景消失且没有任何报错；宁可不动。
+    // 守卫挡三件事：height ≤ 0（除 0）、fov ≤ 0 或 NaN（wpp 变 NaN/inf）、fov = ±inf
+    //（+inf 通过 !(fov > 0)，tan(inf) 得 NaN）。std::isfinite 挡 ±inf，!(fov > 0) 挡
+    // NaN 与 ≤0 —— 两者合起来才是完整的非有限输入面（M8.6 #12，fit.h / transform.h 同形）。
+    // 之所以必须拦——target 是**跨帧持久状态**，一帧 NaN 进去，之后每帧的 view/proj 全是
+    // NaN，场景消失且没有任何报错；宁可不动。
     void pan(float dxPixels, float dyPixels, float fovYRadians, int viewportHeightPx) {
-        if (!(fovYRadians > 0.0f) || viewportHeightPx <= 0) return;   // 退化守卫：宁可不动也不除 0/NaN
+        if (!std::isfinite(fovYRadians) || !(fovYRadians > 0.0f) || viewportHeightPx <= 0)
+            return;   // 退化守卫：宁可不动也不除 0/NaN/inf
         const float wpp = 2.0f * distance * std::tan(fovYRadians * 0.5f) / static_cast<float>(viewportHeightPx);
         const float cy = std::cos(yaw), sy = std::sin(yaw);
         const float cp = std::cos(pitch), sp = std::sin(pitch);

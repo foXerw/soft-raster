@@ -41,9 +41,11 @@ inline FittedCamera fitCamera(const BBox& bounds, float fovYRadians, float aspec
     // （l2=inf > 1e-16，vec.h:69）后 inf*0=NaN；makeLookAt 的兜底不触发（NaN < 1e-16 为假，
     // transform.h:37）⇒ NaN 视图矩阵 ⇒ 整帧消失。负 aspect ⇒ 负 distance，eye 关于 target
     // 点反射（视角转到背面；视图矩阵仍是正常旋转，图像并没有奇偶镜像）。fovY=NaN 直接全链 NaN。
-    // 这里是唯一拦截点；!(x > 0.0f) 形式顺带挡 NaN
-    // （照 makePerspective 的写法，transform.h:18）。对任何合法输入零行为变化。
-    if (!(fovYRadians > 0.0f) || !(aspect > 0.0f)) {
+    // 这里是唯一拦截点；isfinite 挡 ±inf，!(x > 0.0f) 顺带挡 NaN 与 ≤0
+    //（照 makePerspective 的写法，transform.h:18；M8.6 #12 统一非有限输入面）。
+    // 对任何合法输入零行为变化。
+    if (!std::isfinite(fovYRadians) || !(fovYRadians > 0.0f) ||
+        !std::isfinite(aspect) || !(aspect > 0.0f)) {
         return FittedCamera{base};
     }
     const float r = bounds.radius();

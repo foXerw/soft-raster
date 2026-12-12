@@ -1,6 +1,7 @@
 #include "math/transform.h"
 
 #include <cmath>
+#include <limits>
 
 #include "harness.h"
 #include "math/vec.h"
@@ -117,6 +118,18 @@ SR_TEST(perspective_rejects_non_positive_planes) {
     SR_ASSERT_NEAR(bad.m[2][3], 0.0f, 1e-6f);
     const sr::Mat4 flipped = sr::makePerspective(kPi / 2.0f, 1.0f, 5.0f, 5.0f);
     SR_ASSERT_NEAR(flipped.m[0][0], 1.0f, 1e-6f);
+}
+
+SR_TEST(perspective_rejects_nonfinite_arguments) {
+    // 非有限输入不能进矩阵：inf fov ⇒ cot(inf)=0；inf aspect ⇒ f/aspect=0；
+    // inf near/far ⇒ 深度项 inf/inf=NaN。返回单位阵与既有"非正 near/far"同一条
+    // fail-safe（M8.6 #12 的房风统一）。
+    const float inf = std::numeric_limits<float>::infinity();
+    const sr::Mat4 id = sr::Mat4::identity();
+    expectMat4Near(sr::makePerspective(inf, 1.6f, 0.1f, 100.0f), id, 0.0f);
+    expectMat4Near(sr::makePerspective(kPi / 3.0f, inf, 0.1f, 100.0f), id, 0.0f);
+    expectMat4Near(sr::makePerspective(kPi / 3.0f, 1.6f, inf, 100.0f), id, 0.0f);
+    expectMat4Near(sr::makePerspective(kPi / 3.0f, 1.6f, 0.1f, inf), id, 0.0f);
 }
 
 SR_TEST(view_projection_chain_puts_a_point_in_front_of_camera_at_center) {

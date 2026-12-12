@@ -1,6 +1,7 @@
 #include "scene/fit.h"
 
 #include <cmath>
+#include <limits>
 
 #include "harness.h"
 #include "math/bbox.h"
@@ -284,6 +285,19 @@ SR_TEST(fit_returns_base_unchanged_for_negative_aspect) {
     const sr::BBox bounds = cube(1.6f, sr::Vec3{0.0f, 0.0f, 0.0f});
     const sr::FittedCamera f = sr::fitCamera(bounds, kFovY, -0.5f, base);
     assertBaseUntouchedAndRenderable(f, base, bounds);
+}
+
+SR_TEST(fit_returns_base_unchanged_for_infinite_fov_or_aspect) {
+    // +inf 同样不能放行：fovY=inf ⇒ halfFov=π/2 ⇒ distance=r（有限但错）；aspect=inf
+    // ⇒ fovX=π ⇒ halfFov=π/6 ⇒ distance=2r。两者都会把相机悄悄挪到非 base 的位置，
+    // 且下游没有任何报错。isfinite 让它们与 NaN 走同一条"不动作"（M8.6 #12）。
+    const float inf = std::numeric_limits<float>::infinity();
+    const sr::OrbitCamera base = guardTestBase();
+    const sr::BBox bounds = cube(1.6f, sr::Vec3{0.0f, 0.0f, 0.0f});
+    const sr::FittedCamera a = sr::fitCamera(bounds, inf, 16.0f / 9.0f, base);
+    assertBaseUntouchedAndRenderable(a, base, bounds);
+    const sr::FittedCamera b = sr::fitCamera(bounds, kFovY, inf, base);
+    assertBaseUntouchedAndRenderable(b, base, bounds);
 }
 
 SR_TEST(fit_returns_base_unchanged_for_nan_fov) {

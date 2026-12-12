@@ -1,6 +1,7 @@
 #include "scene/camera.h"
 
 #include <cmath>
+#include <limits>
 
 #include "harness.h"
 #include "math/vec.h"
@@ -250,4 +251,20 @@ SR_TEST(pan_keeps_the_cursor_point_under_the_cursor) {
     const sr::Vec2 after = screenOf(c);
     SR_ASSERT_NEAR(after.x - before.x, 10.0f, 0.05f);
     SR_ASSERT_NEAR(after.y - before.y, -7.0f, 0.05f);
+}
+
+SR_TEST(pan_with_infinite_fov_does_nothing) {
+    // +inf 通过旧守卫 !(fov > 0)（inf > 0 为真）⇒ tan(inf)=NaN ⇒ target 永久污染。
+    // isfinite 与 !(fov > 0) 一起把 ±inf 与 NaN/≤0 挡在门外（M8.6 #12）。
+    sr::OrbitCamera c;
+    c.yaw = 0.4f;
+    c.pitch = 0.2f;
+    c.distance = 6.0f;
+    c.target = {1.0f, 2.0f, 3.0f};
+    const sr::OrbitCamera snap = c;
+    c.pan(10.0f, 10.0f, std::numeric_limits<float>::infinity(), 100);
+    SR_ASSERT_NEAR(c.target.x, snap.target.x, 0.0f);
+    SR_ASSERT_NEAR(c.target.y, snap.target.y, 0.0f);
+    SR_ASSERT_NEAR(c.target.z, snap.target.z, 0.0f);
+    SR_ASSERT_NEAR(c.distance, snap.distance, 0.0f);
 }

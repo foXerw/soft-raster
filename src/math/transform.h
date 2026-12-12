@@ -13,9 +13,13 @@ namespace sr {
 // 换约定会牵动裁剪的六个平面、深度比较的方向、背面剔除的绕向，所以改这里之前先看测试。
 
 // fovY 是**垂直**视场角（弧度）。aspect = width / height。
-// 非正的 near/far 返回单位阵：调用方会看到"什么都没投影"，比除零产生的 inf/NaN 好定位。
+// 非正或非有限的 near/far 返回单位阵：调用方会看到"什么都没投影"，比除零产生的 inf/NaN
+// 好定位。M8.6 #12：四个输入统一走 isfinite——+inf 能通过 `> 0` / `far > near` 的旧判据，
+// 但 cot(inf)=0、inf/inf=NaN，矩阵会静默退化。
 inline Mat4 makePerspective(float fovYRadians, float aspect, float nearZ, float farZ) {
-    if (!(fovYRadians > 0.0f) || !(aspect > 0.0f) || !(nearZ > 0.0f) || !(farZ > nearZ)) {
+    if (!std::isfinite(fovYRadians) || !std::isfinite(aspect) ||
+        !std::isfinite(nearZ) || !std::isfinite(farZ) ||
+        !(fovYRadians > 0.0f) || !(aspect > 0.0f) || !(nearZ > 0.0f) || !(farZ > nearZ)) {
         return Mat4::identity();
     }
     const float f = 1.0f / std::tan(fovYRadians * 0.5f);   // = cot(fovY/2)
