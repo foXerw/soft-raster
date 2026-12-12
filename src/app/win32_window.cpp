@@ -166,8 +166,9 @@ LRESULT Window::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (in != nullptr) in->leftPressed = true;
             return 0;
         case WM_LBUTTONUP:
-            ReleaseCapture();
             m_buttons.setLeft(false);
+            // M8.6 #14：右键还按着时不放捕获，否则右键拖出窗口会丢 WM_RBUTTONUP。
+            if (m_buttons.shouldReleaseCapture()) ReleaseCapture();
             if (in != nullptr) in->leftPressed = false;
             return 0;
         case WM_RBUTTONDOWN:
@@ -178,8 +179,9 @@ LRESULT Window::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (in != nullptr) in->rightPressed = true;
             return 0;
         case WM_RBUTTONUP:
-            ReleaseCapture();
             m_buttons.setRight(false);
+            // 与左键对称：只有当另一键也松开时才真正放捕获。
+            if (m_buttons.shouldReleaseCapture()) ReleaseCapture();
             if (in != nullptr) in->rightPressed = false;
             return 0;
         case WM_MOUSEMOVE: {

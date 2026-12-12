@@ -86,3 +86,17 @@ SR_TEST(cycle_backend_is_an_independent_event_field) {
     SR_ASSERT(f.cycleBackend);
     SR_ASSERT_FALSE(f.cycleView);
 }
+
+SR_TEST(capture_is_released_only_when_both_buttons_are_up) {
+    // M8.6 #14：左右键共用单条 SetCapture 时，左键先抬起会解除仍按着的右键捕获
+    // ⇒ 右键拖出窗口后收不到 WM_RBUTTONUP，m_right 停在 true。两键都松开才放。
+    app::MouseButtons b;
+    SR_ASSERT(b.shouldReleaseCapture());          // 初始：没有键按着
+    b.setLeft(true);
+    SR_ASSERT_FALSE(b.shouldReleaseCapture());
+    b.setRight(true);
+    b.setLeft(false);                             // 右键还按着 ⇒ 不许放捕获
+    SR_ASSERT_FALSE(b.shouldReleaseCapture());
+    b.setRight(false);
+    SR_ASSERT(b.shouldReleaseCapture());
+}

@@ -20,6 +20,11 @@ class MouseButtons {
     bool left() const { return m_left; }
     bool right() const { return m_right; }
 
+    // 两键都松开才允许 ReleaseCapture（M8.6 #14）：左键先抬起时右键仍按着，
+    // 释放捕获会让右键拖出窗口后收不到 WM_RBUTTONUP（M7 的已知限制，本轮关闭）。
+    // 纯逻辑收在这里而不是 Win32 分支里，好让"释放顺序"可被单测钉住。
+    bool shouldReleaseCapture() const { return !m_left && !m_right; }
+
     // 每帧开始时把持续状态播种进快照：没有消息到达的那些帧也必须报告按住。
     // 只碰按键字段，不清零任何东西。
     void seed(InputState& s) const;
