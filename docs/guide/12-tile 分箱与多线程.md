@@ -110,7 +110,7 @@ int main() {
 g++ -std=c++20 -Wall -Wextra -ffp-contract=off snippet1.cpp -o snippet1 -pthread && ./snippet1
 ```
 
-本机实测（g++ 16.1 MSYS2 UCRT64）：
+本机实测（g++ 16.2.0 MSYS2 UCRT64）：
 
 ```text
 grid=4x2 (8 tiles) workers=3 chunks=3
@@ -127,12 +127,12 @@ per-tile: 1603072 1635840 1668608 210880 4090688 4119360 4148032 520520
 
 | 概念 | 玩具 | 生产 | 关键位置 |
 |---|---|---|---|
-| 网格 | `TileGrid::forTarget` | 同一份 | `src/render/triangle_setup.h:13,29-44` |
+| 网格 | `TileGrid::forTarget` | 同一份 | `src/render/triangle_setup.h:13,22-44` |
 | 几何阶段 | 没有 | 只跑一次、**全帧坐标**；A/B 共用唯一一份 | `src/render/geometry_pass.h:43-114` |
 | 分箱 | 没有 | `TileBin::push` 把 setup 追加到每个覆盖 tile，**保序** | `src/render/tile_bin.h:32-86`；`tile_bin.cpp:38-70` |
 | 像素阶段 | `tilePixelSum` | `pixelPass` 按 tile view + 原点 + scissor 写 | `src/render/pixel_pass.h:41-90` |
-| 线程池 | `std::thread` + join | 固定池、调用者也干活、静态切分、析构 join | `src/render/thread_pool.h:91-120` |
-| 屏障 | `join` | `parallelFor` 末尾 `waitDone()`（返回 = 全部完成） | `thread_pool.h:22-25,121` |
+| 线程池 | `std::thread` + join | 固定池、调用者也干活、静态切分、析构 join | `src/render/thread_pool.h:91-126`（析构 join 在 :38-40） |
+| 屏障 | `join` | `parallelFor` 末尾 `waitDone()`（返回 = 全部完成） | `thread_pool.h:22-25,126` |
 | 统计 | 一个和 | 每 tile 一份 `FrameStats`，按 **tile 索引顺序** merge | `src/render/backend_b.cpp:78-83,113-124` |
 | 视图 | 无 | TILEBIN：`lastTileEntryCounts()` → `g_tileCounts` → sink 按 tile 上色 | `backend_b.h:42-48`；`main.cpp:98,281-284`；`sink.cpp:76-102` |
 
@@ -162,7 +162,7 @@ per-tile: 1603072 1635840 1668608 210880 4090688 4119360 4148032 520520
    `msRasterCpu` 的求和顺序不固定，跨线程数的 parity 会红。
 3. **静态切分有长尾**。本章玩具的块按 tile 索引连续切；真实数据里 `--dense` 的壳集中在
    屏幕中间，上下两段大量空 tile、中间两段扛主要工作。实测 B@4 反而**不如** B@2
-   （10.81 vs 10.93 fps），B@auto 才到 17.26 fps（notes ④ 的表）。动态窃取归 M9+，
+   （10.81 vs 10.92 fps），B@auto 才到 17.26 fps（notes ④ 的表）。动态窃取归 M9+，
    M8 不改——这条性能边界是**被测出来的**，不是猜的。
 4. **TILEBIN 只显示最后一次 draw call**。`BackendB::lastTileEntryCounts()` 的口径是
    "最后一次 `drawRange`"（`backend_b.h:42-48`），`--dense` 有 8 次 DC，所以 TILEBIN 显示的是

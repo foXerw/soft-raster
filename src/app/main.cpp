@@ -94,7 +94,8 @@ bool g_showTiming = false;    // T：HUD 第 4 行分阶段 ms。默认关是刻
 std::vector<uint8_t> g_overdraw;   // overdraw 计数内存（仅 OVERDRW 视图那一帧被接进 target）
 // M8.6（D14）：TILEBIN 视图的 per-tile 分箱条目数快照，与 g_overdraw 同层级。
 // 数据源是 BackendB::lastTileEntryCounts()（**最后一次 drawRange**，不是整帧累计）；
-// Backend A 或空分箱时保持空 ⇒ sink 恒等、HUD 标签说 NO BINS。
+// 每帧先 clear：Backend A 下它是空的（sink 恒等、HUD 标签说 NO BINS），不会残留上次 B 的
+// 分箱向量。
 std::vector<uint32_t> g_tileCounts;
 sr::WireframeBuffer g_wireBuf;     // 每帧 clear；描边在帧末（§4.1 延迟描边）。
                                    // 与 g_sink 同一个层级：**单线程应用状态**。M8 若把 drawRange
@@ -278,6 +279,7 @@ void renderFrame(sr::RenderTarget& target, float phase, const std::string& statu
     // 法线像素绝不被后处理改写；depth/gray 才真正改写整帧。
     // M8.6（D14）：TILEBIN 的数据在同一帧 draw 完之后才取快照（BackendB 的访问器口径
     // 是最后一次 drawRange）；Backend A / 空分箱 ⇒ nullptr，sink 保持正常 COLOR 帧。
+    g_tileCounts.clear();   // A 下不保留上次 B 的陈旧快照（注释见 g_tileCounts 声明处）
     g_sink.tileCounts = nullptr;
     if (plan.sink == sr::DebugViewSink::View::TileBin && g_backendKind == BackendKind::B) {
         g_tileCounts = g_backendB.lastTileEntryCounts();
@@ -498,7 +500,7 @@ int runWindow(const app::AppOptions& o) {
     std::printf("[window] 1=开关 mip（关掉后斜面和远处会闪） 2=采样模式 nearest/bilinear/trilinear\n");
     std::printf("[window] R=重载模型 F=重新 fit（不动视角） 拖放 .obj 进窗口即可载入\n");
     std::printf("[window] 3=着色模式(unlit/gouraud/phong) [/]=点光强度 -/==方向光强度 A=衰减 0=恢复启动参数\n");
-    std::printf("[window] W=线框 B=背面演示（只作用程序立方体） T=分阶段计时 右键拖拽=平移\n");
+    std::printf("[window] W=线框 B=背面演示（只作用程序立方体） T=分阶段计时 N=后端/线程 右键拖拽=平移\n");
 
     sr::RenderTarget& target = surface->target();
     sr::Timer clock;
@@ -671,7 +673,8 @@ int runWindow(const app::AppOptions& o) {
             char buf[200];
             // 两键标签各自成立、同按要都报（M7.8 评审裁定）：只写 DRAG 会说漏"这一帧 pan
             // 也真的动了"。DRAG=左键 orbit、PAN=右键平移（§4.4 的 minor 裁定保留：平移时
-            // 不许误显示 DRAG）。最长组合串约 101 字符、PAUSED 变体约 108，buf[200] 余量充足。
+            // 不许误显示 DRAG）。加入 BACKEND/THR 后最长组合串约 121 字符、PAUSED 变体约 128，
+            // buf[200] 余量充足。
             const char* dragTag = dragging && panning ? "  DRAG+PAN" : dragging ? "  DRAG" : panning ? "  PAN" : "";
             // M8.6（G3）：后端/线程数放在 FPS 之后——状态行本来就会在 1280 宽度被截断，
             // 放在最前面才能保证 BACKEND/THR 始终可见（spec §5.8 的肉眼门要看它）。

@@ -1224,8 +1224,24 @@ render 侧分阶段/每 tile 计时编译出去的临时构建（`SR_TIMING_OFF`
   （14 720 次/帧）。按 QPC 约 20–30 ns/次估算，量级正好落在 5–10 ms；与实测差值一致。
 - **B 的百分比更高**不是噪声的方向性错误：B 的墙钟基数小（~57 ms vs A ~137 ms），同样的
   5 ms 绝对开销占比自然翻倍。
-- **未做**：没有把计时改成运行时开关（那会把 spec A4 的"休眠旗标"请回来）；对照构建只在
-  临时工作树存在，可复现步骤已写在本节与 Task 7 报告。
+- **OFF 构建的实际形状**（2026-12-12，临时工作树；与计划里"全局 stub Timer"不同，否则
+  app 的帧秒表也会归零、`[offscreen]` 变 0）：只把 **render 侧** 的 `Timer` 替换成
+  `StatsTimer`，`main.cpp` 的 `frameTimer` 仍是真 `Timer`。片段：
+  ```cpp
+  // src/bench/stats_timer.h（仅临时工作树）
+  #ifdef SR_TIMING_OFF
+  class StatsTimer { public: StatsTimer()=default; double elapsedMs() const { return 0.0; }
+                      double lapMs() { return 0.0; } void restart() {} };
+  #else
+  using StatsTimer = Timer;
+  #endif
+  // render_backend.cpp / backend_b.cpp / geometry_pass.h：Timer -> StatsTimer
+  // CMakeLists.txt：add_compile_definitions(SR_TIMING_OFF)
+  ```
+- **OFF 原始跑数**（每档 3 次 60 帧，`[offscreen] 平均 ms/帧`）：
+  A ON 136.956 / 136.712 / 138.847；A OFF 135.634 / 130.318 / 130.053；
+  B@auto ON 56.761 / 56.924 / 56.742；B@auto OFF 51.475 / 51.496 / 52.275。
+  临时工作树测完已 `git worktree remove`，本节的 patch 片段是重建方法；原始 stdout 未单独存档（见终审 M11）。
 
 ### M8.6 计划（二）后的终值
 
@@ -1233,7 +1249,7 @@ render 侧分阶段/每 tile 计时编译出去的临时构建（`SR_TIMING_OFF`
 在最终树（2026-12-12，计划（二）分支 tip）重跑三侧与锚：
 
 - **用例数**：MSVC Debug **583/0**、MSVC Release **582/0**、g++ **583/0**（Debug/Release 的 1 条差异
-  是 M6 lit 的 MSVC-only 门禁；Release 的 `color_view_clamps` `[skip]` 计数 = 0）。
+  是 `test_texture.cpp` 的 `texture_concurrent_out_of_range_samples_keep_exact_count` 在 Release 下被 `#ifndef NDEBUG` 整条编译掉（lit 门禁在 Release 仍注册并打印 `[skip]`，不改变条数）；Release 的 `color_view_clamps` `[skip]` 计数 = 0）。
 - **离屏帧**：`--backend a` 与 `--backend b --threads 8`（640×360）都是
   `4d988faaa4e2541e85ed5e6a2f7ee214`。
 - **三张参考图**：`e3b881…` / `1f767a…` / `7ffdeca…`，`git status --short assets/` 为空。
@@ -1244,8 +1260,8 @@ render 侧分阶段/每 tile 计时编译出去的临时构建（`SR_TIMING_OFF`
   A 下 `--view tilebin` 与 `--view color` 在 HUD 以下（y ≥ 60）逐像素相同（639 种颜色、diff = 0
   ⇒ sink 确实是恒等，没有画假图）；B@4 下同一视图只有 3 种颜色（黑 + 两档色阶），说明 tile
   网格真的按 bin 密度上色。标签文字与 N 键肉眼门仍由产品方确认。
-- **未由实施者代签**：spec §5.8 的肉眼门四项（N 键梯子、TILEBIN 的 A 下 `NO BINS`、dense 下
-  B 键文案、右键捕获）仍需产品方在窗口里确认；本节只记录机器可测项。
+- **肉眼门**：spec §5.8 的四项（N 键梯子、TILEBIN 的 A 下 `NO BINS`、dense 下 B 键文案、
+  右键捕获）已由产品方 **2026-12-12 确认通过**；本节其余数字均为机器实测。
 
 ---
 
@@ -1263,7 +1279,7 @@ render 侧分阶段/每 tile 计时编译出去的临时构建（`SR_TIMING_OFF`
 | 5 | M7 ⑥.1 | `g_overdraw`/`g_wireBuf` 单线程应用状态 | **已关闭**（计划一） | `src/render/geometry_pass.h:105`；`src/app/main.cpp` 的 g_overdraw/g_tileCounts |
 | 6 | M7 ⑥.2 | `OverdrawTarget` 没有 `view()` | **已关闭**（计划一） | `src/render/render_target.cpp:118-141` |
 | 7 | M7 ⑥.3 | `whollyOutside` 忽略 `Viewport::x/y` 偏移 | **已关闭**（计划一） | `src/render/wireframe.cpp:31`；`tests/unit/test_wireframe.cpp:496` |
-| 8 | M7 ⑥.4 | tile bin 可视化推后 | **已关闭**（计划二） | `src/app/view_mode.h:24`；`src/render/sink.cpp:76`；`tests/unit/test_sink.cpp` 的 tilebin_* 三条 |
+| 8 | M7 ⑥.4 | tile bin 可视化推后 | **已关闭**（计划二） | `src/app/view_mode.h:24`；`src/render/sink.cpp:76`；`tests/unit/test_sink.cpp` 的 tilebin_* 三条；快照口径 = **最后一次 drawRange**，`--dense` 的 8 次 DC 下显示最外层壳的分箱，不是整帧累计 |
 | 9 | M7 开工前 #1 | `overdraw_target_addresses_by_stride_not_width` 写死 `i < 24` 与两处裸 `2*6+2` | **已关闭**（计划一） | `tests/unit/test_render_target.cpp:276` |
 | 10 | M7 开工前 #2 | `whollyOutside` 只测两侧 + 防御分支无用例 | **已关闭**（计划一） | 同 #7 |
 | 11 | M7 开工前 #3 | overdraw 色阶用例画布写死 16、与 `kOverdrawRampTop` 潜在耦合 | **已关闭**（计划一） | `tests/unit/test_sink.cpp:119, 140` |

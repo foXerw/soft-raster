@@ -208,8 +208,7 @@ template <class Fn> inline int forEachCoveredPixel(const TriangleGeom& g, Fn&& p
 
 **状态（2026-12-12，计划（二）收口）**：机器项 1–7 已通过——三侧 583/582/583（Debug/Release/g++）
 全绿零警告；A/B 逐字节相同；`--dense 100000` Release 实测 A **7.31 fps**、B@auto **17.26 fps**
-（A/B × {1,2,4,auto} 表与观察者效应重测见 `docs/notes/M8-tile分箱与多线程.md` §④）。肉眼门第 8 项
-**待产品方**按下方命令确认（N 键梯子、TILEBIN 的 A 下 `NO BINS`、dense 下 B 键文案、右键捕获）。
+（A/B × {1,2,4,auto} 表与观察者效应重测见 `docs/notes/M8-tile分箱与多线程.md` §④）。肉眼门第 8 项已由产品方 **2026-12-12 确认通过**（N 键梯子、TILEBIN 的 A 下 `NO BINS`、dense 下 B 键文案、右键捕获）。
 
 - **机器（每条都必须能整行粘贴复现）**
   1. `ctest --test-dir build -C Debug --timeout 60` 全绿，用例数从 **514**（2026-11-30 实测基线）增长（增长量写进 notes，口径 = 测试二进制打印的执行条数，不是 grep）。

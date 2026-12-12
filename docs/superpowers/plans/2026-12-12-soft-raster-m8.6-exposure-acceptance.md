@@ -528,7 +528,8 @@ SR_TEST(perspective_rejects_nonfinite_arguments) {
 
 - [ ] **Step 2: 跑测试确认失败**
 
-Run: `./build/Debug/soft_raster_tests.exe --only infinite`
+Run: `./build/Debug/soft_raster_tests.exe --only infinite`（pan/fit）与
+`./build/Debug/soft_raster_tests.exe --only nonfinite`（transform）。
 Expected: pan 的 target 变 NaN/断言红；fit 的 distance 变 inf；perspective 返回非单位阵。
 
 - [ ] **Step 3: 改三处守卫**
@@ -555,7 +556,7 @@ if (!std::isfinite(fovYRadians) || !std::isfinite(aspect) ||
 
 - [ ] **Step 4: 跑三组测试 + 全套**
 
-Run: `./build/Debug/soft_raster_tests.exe --only infinite` → PASS；全套 0 失败；锚 md5 不变。
+Run: `./build/Debug/soft_raster_tests.exe --only infinite` 与 `--only nonfinite` 分别 PASS（或直接全套）→ 全套 0 失败；锚 md5 不变。
 
 - [ ] **Step 5: Commit**
 

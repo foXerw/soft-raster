@@ -288,9 +288,10 @@ SR_TEST(fit_returns_base_unchanged_for_negative_aspect) {
 }
 
 SR_TEST(fit_returns_base_unchanged_for_infinite_fov_or_aspect) {
-    // +inf 同样不能放行：fovY=inf ⇒ halfFov=π/2 ⇒ distance=r（有限但错）；aspect=inf
-    // ⇒ fovX=π ⇒ halfFov=π/6 ⇒ distance=2r。两者都会把相机悄悄挪到非 base 的位置，
-    // 且下游没有任何报错。isfinite 让它们与 NaN 走同一条"不动作"（M8.6 #12）。
+    // +inf 同样不能放行：fovY=inf ⇒ tan(inf)=NaN ⇒ fovX=NaN ⇒ halfFov 取 fovY=inf
+    // ⇒ sin(inf)=NaN ⇒ distance=NaN；aspect=inf ⇒ fovX=π ⇒ halfFov=π/6 ⇒ distance=2r。
+    // 两者都会把相机悄悄挪到非 base 的位置（或直接 NaN），且下游没有任何报错。
+    // isfinite 让它们与 NaN 走同一条"不动作"（M8.6 #12）。
     const float inf = std::numeric_limits<float>::infinity();
     const sr::OrbitCamera base = guardTestBase();
     const sr::BBox bounds = cube(1.6f, sr::Vec3{0.0f, 0.0f, 0.0f});

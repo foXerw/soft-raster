@@ -282,8 +282,9 @@ bool backfaceHudBit(bool modelLoaded, bool denseActive, bool showBackfaces) {
     return !modelLoaded && !denseActive && showBackfaces;
 }
 
-// M8.6（spec D11）：N 键的后端梯子。从任何非 A 状态（包括 CLI 给的 B@8 这种
-// 不在梯子上的值）按一下都回 A，之后从头开始；这保证循环是确定的，不依赖入口状态。
+// M8.6（spec D11）：N 键的后端梯子。梯子上的状态按 A→B@1→B@2→B@4→B@auto→A 前进；
+// 不在梯子上的非 A 值（CLI 给的 B@8/B@3 等）按一下回 A，之后从头开始——保证循环确定，
+// 不依赖入口状态。
 BackendChoice nextBackendChoice(BackendChoice current) {
     if (!current.backendB) return {true, 1};
     if (current.threads == 1) return {true, 2};

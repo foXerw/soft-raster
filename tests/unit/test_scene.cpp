@@ -961,6 +961,9 @@ SR_TEST(next_backend_choice_walks_a_b_1_2_4_auto_a) {
     c = app::nextBackendChoice(c); SR_ASSERT(c.backendB); SR_ASSERT_EQ(c.threads, 0u);   // auto
     c = app::nextBackendChoice(c); SR_ASSERT_FALSE(c.backendB); SR_ASSERT_EQ(c.threads, 0u);
     c = app::nextBackendChoice(c); SR_ASSERT(c.backendB); SR_ASSERT_EQ(c.threads, 1u);   // 循环回起点
+    // off-ladder 的 CLI 值（B@8/B@3）按一下回 A；注释与测试一起钉住这条约定。
+    const app::BackendChoice off = app::nextBackendChoice({true, 8});
+    SR_ASSERT_FALSE(off.backendB); SR_ASSERT_EQ(off.threads, 0u);
 }
 
 SR_TEST(backend_hud_tag_names_backend_and_threads_without_lying_about_auto) {

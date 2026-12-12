@@ -330,7 +330,7 @@ soft-raster/
 | M5 | OBJ/MTL 导入 + 多 material draw call + 包围球自动 fit + 程序生成球体 | 载入任意外部 OBJ（含 PNG 贴图）立刻可见；缺 vn 的模型自动面法线 |
 | M6 | 光照：Lambert → Gouraud vs Blinn-Phong 逐像素对比；线性空间 + sRGB 编码；光源参数 | 球体上有高光带，切换 shader 能看出 Gouraud 与 Phong 差别 |
 | M7 | 轨道相机 + 交互打磨 + 阶段可视化（wireframe/normal/overdraw/tile bin 图）+ 阶段计时 HUD | **终态可演示版本**：导入模型、转视角、切视图、看统计 |
-| M8 | 性能里程碑 1：tile 分箱 + **tile 局部 DepthTarget view** + 线程池（Backend B）；A/B 与线程数按键切换 | 同一场景下标量单线程 vs 多线程 tiled 的 FPS/耗时表；G3 的 15 fps 验收在此达成。**✅ 2026-12-12 机器项通过（A 7.31 / B@auto 17.26 fps）；肉眼门待产品方** |
+| M8 | 性能里程碑 1：tile 分箱 + **tile 局部 DepthTarget view** + 线程池（Backend B）；A/B 与线程数按键切换 | 同一场景下标量单线程 vs 多线程 tiled 的 FPS/耗时表；G3 的 15 fps 验收在此达成。**✅ 2026-12-12 机器项与肉眼门均通过（A 7.31 / B@auto 17.26 fps）** |
 | M9 | 性能里程碑 2：SIMD 覆盖判定 + 插值前向差分 + 深度比较掩码（SSE2 起步，AVX2 可选开关），与标量结果逐像素一致（§7.3 界定范围） | 三种后端组合的性能对比表 + 一篇"为什么 shading 才是瓶颈"的 notes |
 | M10 | 收尾：**SSAA（超采样式，见下）**、golden 全量脚本化、notes 成文、README 补效果图 | 完整可交付仓库 |
 

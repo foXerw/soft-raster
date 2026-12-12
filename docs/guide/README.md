@@ -57,7 +57,7 @@
 
 覆盖 `08`–`11` 的既有正文，并新增第 `12` 章（tile 分箱与多线程）。第 12 章的数字来自本机实跑：
 片段 1 的输出 `grid=4x2 (8 tiles) ... sum(tile sums)=17997000 full-frame sum=17997000 equal=YES`
-（MSYS2 g++ 16.1 UCRT64）；验收门的 A/B 数字引用 `docs/notes/M8-tile分箱与多线程.md` §④
+（MSYS2 g++ 16.2.0 UCRT64）；验收门的 A/B 数字引用 `docs/notes/M8-tile分箱与多线程.md` §④
 （Release MSVC，A 7.31 fps < 15、B@auto 17.26 fps ≥ 15），本章不另抄一张表。
 第 10 章按 M8.6 的代码重锚了 `view_mode`/`sink`/`main.cpp`/`cmdline.cpp` 的行号，并补了
 TILEBIN 与 `CPU`（`msRasterCpu`）口径。`08`–`11` 的正文此前已写入树中，本次未重写其内容；

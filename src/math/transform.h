@@ -15,7 +15,7 @@ namespace sr {
 // fovY 是**垂直**视场角（弧度）。aspect = width / height。
 // 非正或非有限的 near/far 返回单位阵：调用方会看到"什么都没投影"，比除零产生的 inf/NaN
 // 好定位。M8.6 #12：四个输入统一走 isfinite——+inf 能通过 `> 0` / `far > near` 的旧判据，
-// 但 cot(inf)=0、inf/inf=NaN，矩阵会静默退化。
+// 但 tan(±inf)=NaN ⇒ cot=NaN；near/far 为 inf 时 inf/inf=NaN，矩阵会静默退化。
 inline Mat4 makePerspective(float fovYRadians, float aspect, float nearZ, float farZ) {
     if (!std::isfinite(fovYRadians) || !std::isfinite(aspect) ||
         !std::isfinite(nearZ) || !std::isfinite(farZ) ||

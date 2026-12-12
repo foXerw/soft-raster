@@ -121,7 +121,7 @@ SR_TEST(perspective_rejects_non_positive_planes) {
 }
 
 SR_TEST(perspective_rejects_nonfinite_arguments) {
-    // 非有限输入不能进矩阵：inf fov ⇒ cot(inf)=0；inf aspect ⇒ f/aspect=0；
+    // 非有限输入不能进矩阵：inf fov ⇒ tan(inf)=NaN ⇒ cot=NaN；inf aspect ⇒ f/aspect=0；
     // inf near/far ⇒ 深度项 inf/inf=NaN。返回单位阵与既有"非正 near/far"同一条
     // fail-safe（M8.6 #12 的房风统一）。
     const float inf = std::numeric_limits<float>::infinity();
