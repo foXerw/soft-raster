@@ -66,7 +66,8 @@ const wchar_t* kWindowTitle = L"soft-raster — 纯 CPU 软件光栅化";
 bool g_gradientBackground = false;   // 由 --gradient 打开
 bool g_showBackfaces = false;   // B 键切换（M7.9 起）：只作用于 fallback 立方体，drawModel 用默认 cull 不读它
 sr::DebugViewSink g_sink;       // 帧末 sink：view 每帧由 planView 写入（D23）
-// 'V' 循环：color → depth → gray → normal → overdraw（M6.5 建循环，M7.9 的 %5 加进 OVERDRW）。
+// 'V' 循环：color → depth → gray → normal → overdraw → tilebin（M6.5 建循环，M7.9 加进
+// OVERDRW，M8.6 加进 TILEBIN；顺序真源是 app::nextViewMode，dense 下跳过 normal）。
 // 状态是 ViewMode 而不是 sink.view —— normal 根本不是 sink（它是 FS 视图），旧枚举装不下它（D23）。
 app::ViewMode g_viewMode = app::ViewMode::Color;
 
@@ -294,11 +295,14 @@ void renderFrame(sr::RenderTarget& target, float phase, const std::string& statu
     } else {
         char line2[256];
         const int unrecognized = scene.model ? scene.model->stats.unrecognized : 0;
-        // M6.5：第二行显示 plan.viewName（当前视图）—— 切到 NORMAL 时画面是法线色，
-        // 标签必须同步说出来（"该看到什么必须 always 在画面上"）。
+        // M6.5：第二行显示当前视图——切到 NORMAL 时画面是法线色，标签必须同步说出来
+        //（"该看到什么必须 always 在画面上"）。M8.6：TILEBIN 在 Backend A 下没有分箱数据，
+        // viewHudLabel 会把 "BACKEND A: NO BINS" 一并写进标签，而不是只写 TILEBIN。
+        const std::string viewLabel =
+            app::viewHudLabel(g_viewMode, g_backendKind == BackendKind::B);
         std::snprintf(line2, sizeof(line2),
                       "VIEW %s  %s  DC %lld  UNRECOGNIZED %d  P=PAUSE S=SHOT V=VIEW 1=MIP 2=FILT R=RELOAD F=FIT ESC=QUIT",
-                      plan.viewName, hudAscii(scene.modelLabel).c_str(),
+                      viewLabel.c_str(), hudAscii(scene.modelLabel).c_str(),
                       static_cast<long long>(stats.drawCalls), unrecognized);
         sr::drawText(target.color, 4, line2Y, line2,
                      sr::encodeSRGB({0.9f, 0.85f, 0.6f}), bg, 1);
@@ -548,13 +552,13 @@ int runWindow(const app::AppOptions& o) {
             std::printf("[timing] %s\n", g_showTiming ? "开" : "关");
         }
         if (input.cycleView) {
-            // M6.5（D23）：%3 → %4；OVERDRW 枚举在 M7.5（066c0a3）、本行 %5 在 M7.9（b2ad6d5），循环 ViewMode（color→depth→gray→normal→overdraw）。
-            // 名字从 planView 取（单一真源）：本地名字数组会与路由表各自漂移。
-            const int next = (static_cast<int>(g_viewMode) + 1) % 5;
-            g_viewMode = static_cast<app::ViewMode>(next);
+            // M8.6（C1/#13）：模数绑 kViewModeCount（不再有裸 5），dense 下跳过 Normal
+            //（夹具不读视图计划，进入 NORMAL 会让画面是 lit 球、标签却写 NORMAL）。
+            // 名字从 viewHudLabel 取（单一真源 + A 下 TILEBIN 的 NO BINS 例外）。
+            g_viewMode = app::nextViewMode(g_viewMode, o.denseTriangles > 0);
             // puts 自带换行，所以这里不需要转义序列（本会话里 "\\n" 被工具层吃成真实换行两次了）。
-            const std::string line =
-                std::string("[view] ") + app::planView(g_viewMode, sr::texturedFS).name;
+            const std::string line = std::string("[view] ") +
+                                     app::viewHudLabel(g_viewMode, g_backendKind == BackendKind::B);
             std::puts(line.c_str());
         }
         if (input.toggleMip) {

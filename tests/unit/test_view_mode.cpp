@@ -195,12 +195,14 @@ SR_TEST(normal_view_encodes_N_to_half_float_and_is_gamma_encoded_once) {
 // ---- Step 1: D23 的路由表 ----------------------------------------------------
 
 SR_TEST(planView_routes_normal_to_an_FS_and_depth_gray_to_sinks) {
-    // 枚举值 = V 循环顺序（main.cpp 的 %5 依赖 static_cast<int>），钉住。
+    // 枚举值 = V 循环顺序（main.cpp 的 nextViewMode 依赖 static_cast<int>），钉住。
     SR_ASSERT_EQ(static_cast<int>(app::ViewMode::Color), 0);
     SR_ASSERT_EQ(static_cast<int>(app::ViewMode::Depth), 1);
     SR_ASSERT_EQ(static_cast<int>(app::ViewMode::Gray), 2);
     SR_ASSERT_EQ(static_cast<int>(app::ViewMode::Normal), 3);
     SR_ASSERT_EQ(static_cast<int>(app::ViewMode::Overdraw), 4);
+    SR_ASSERT_EQ(static_cast<int>(app::ViewMode::TileBin), 5);
+    SR_ASSERT_EQ(static_cast<int>(app::ViewMode::kViewModeCount), 6);
 
     // Ruling 67：defaultFS 传两个不同的有效值（texturedFS / flatColorFS）各一遍 ——
     // "硬编码 FS"或"抄错字段"的变异在两个值下都必须红。
@@ -239,17 +241,23 @@ SR_TEST(planView_routes_normal_to_an_FS_and_depth_gray_to_sinks) {
     SR_ASSERT(g2.fragmentShader == sr::flatColorFS);
     SR_ASSERT(g2.sink == sr::DebugViewSink::View::Gray);
 
-    // 夹具判别力自检（M7.5 扩到第五视图）：五个视图名两两不同；sink 映射除设计内的
+    // 夹具判别力自检（M8.6 扩到第六视图）：六个视图名两两不同；sink 映射除设计内的
     // Color↔Normal 同走恒等 View::Color（D23：法线视图不过后处理）外两两不同 ——
-    // Overdraw 有独立 sink 值，与恒等/Depth/Gray 四路都不同（对调变异可观测）。
+    // Overdraw 与 TileBin 各有独立 sink 值，与恒等/Depth/Gray 都不同（对调变异可观测）。
     const app::ViewPlan kColor = app::planView(app::ViewMode::Color, sr::texturedFS);
     const app::ViewPlan kOver = app::planView(app::ViewMode::Overdraw, sr::texturedFS);
+    const app::ViewPlan kTile = app::planView(app::ViewMode::TileBin, sr::texturedFS);
     SR_ASSERT(d1.sink != g1.sink);
     SR_ASSERT(n1.sink != d1.sink);
     SR_ASSERT(kOver.sink != kColor.sink);
     SR_ASSERT(kOver.sink != d1.sink);
     SR_ASSERT(kOver.sink != g1.sink);
     SR_ASSERT(kOver.sink != n1.sink);
+    SR_ASSERT(kTile.sink != kColor.sink);
+    SR_ASSERT(kTile.sink != d1.sink);
+    SR_ASSERT(kTile.sink != g1.sink);
+    SR_ASSERT(kTile.sink != n1.sink);
+    SR_ASSERT(kTile.sink != kOver.sink);
     SR_ASSERT(kColor.sink == n1.sink);   // 唯一的设计内重映射，钉住它才谈得上"其余两两不同"
     SR_ASSERT(std::strcmp(n1.name, d1.name) != 0);
     SR_ASSERT(std::strcmp(n1.name, g1.name) != 0);
@@ -261,6 +269,11 @@ SR_TEST(planView_routes_normal_to_an_FS_and_depth_gray_to_sinks) {
     SR_ASSERT(std::strcmp(kOver.name, d1.name) != 0);
     SR_ASSERT(std::strcmp(kOver.name, g1.name) != 0);
     SR_ASSERT(std::strcmp(kOver.name, kColor.name) != 0);
+    SR_ASSERT(std::strcmp(kTile.name, n1.name) != 0);
+    SR_ASSERT(std::strcmp(kTile.name, d1.name) != 0);
+    SR_ASSERT(std::strcmp(kTile.name, g1.name) != 0);
+    SR_ASSERT(std::strcmp(kTile.name, kColor.name) != 0);
+    SR_ASSERT(std::strcmp(kTile.name, kOver.name) != 0);
 }
 
 SR_TEST(planView_routes_overdraw_to_the_sink_and_passes_the_FS_through) {
@@ -457,6 +470,58 @@ SR_TEST(parseViewMode_rejects_unknown_and_leaves_out_untouched) {
     SR_ASSERT_EQ(static_cast<int>(v), static_cast<int>(before));
     SR_ASSERT_FALSE(app::parseViewMode("wireframe", v));  // 那是另一个旗标，不是视图
     SR_ASSERT_EQ(static_cast<int>(v), static_cast<int>(before));
-    SR_ASSERT_FALSE(app::parseViewMode("tile", v));       // M8 的东西，现在不许存在
+    SR_ASSERT_FALSE(app::parseViewMode("tile", v));       // HUD 缩写不是输入名；完整名是 tilebin
     SR_ASSERT_EQ(static_cast<int>(v), static_cast<int>(before));
+}
+
+SR_TEST(view_mode_sixth_entry_is_tilebin_and_the_count_sentinel_is_its_successor) {
+    SR_ASSERT_EQ(static_cast<int>(app::ViewMode::TileBin), 5);
+    SR_ASSERT_EQ(static_cast<int>(app::ViewMode::kViewModeCount), 6);
+    const app::ViewPlan p = app::planView(app::ViewMode::TileBin, sr::texturedFS);
+    SR_ASSERT(p.fragmentShader == sr::texturedFS);          // 不劫持着色
+    SR_ASSERT(p.sink == sr::DebugViewSink::View::TileBin);
+    SR_ASSERT(std::strcmp(p.name, "TILEBIN") == 0);
+    SR_ASSERT(std::strlen(p.name) <= 8);
+}
+
+SR_TEST(parseViewMode_accepts_tilebin_but_not_the_hud_abbreviation) {
+    app::ViewMode v = app::ViewMode::Color;
+    SR_ASSERT(app::parseViewMode("tilebin", v));
+    SR_ASSERT_EQ(static_cast<int>(v), static_cast<int>(app::ViewMode::TileBin));
+    v = app::ViewMode::Color;
+    SR_ASSERT(app::parseViewMode("TileBin", v));
+    SR_ASSERT_EQ(static_cast<int>(v), static_cast<int>(app::ViewMode::TileBin));
+    SR_ASSERT_FALSE(app::parseViewMode("tile", v));          // 缩写不是输入名
+    SR_ASSERT_EQ(static_cast<int>(v), static_cast<int>(app::ViewMode::TileBin));
+}
+
+SR_TEST(next_view_mode_cycles_all_six_and_skips_normal_under_dense) {
+    // 非 dense：Color→Depth→Gray→Normal→Overdraw→TileBin→Color
+    const app::ViewMode expected[] = {app::ViewMode::Color,     app::ViewMode::Depth,
+                                      app::ViewMode::Gray,      app::ViewMode::Normal,
+                                      app::ViewMode::Overdraw,  app::ViewMode::TileBin};
+    app::ViewMode m = app::ViewMode::Color;
+    for (int i = 0; i < 6; ++i) {
+        m = app::nextViewMode(m, false);
+        SR_ASSERT_EQ(static_cast<int>(m), static_cast<int>(expected[(i + 1) % 6]));
+    }
+    // dense：Normal 永远不可达，且每一档的下一跳都等于"跳过 Normal 后的下一档"
+    app::ViewMode d = app::ViewMode::Color;
+    for (int i = 0; i < 12; ++i) {
+        d = app::nextViewMode(d, true);
+        SR_ASSERT(d != app::ViewMode::Normal);
+    }
+    SR_ASSERT_EQ(static_cast<int>(app::nextViewMode(app::ViewMode::Gray, true)),
+                 static_cast<int>(app::ViewMode::Overdraw));
+    SR_ASSERT_EQ(static_cast<int>(app::nextViewMode(app::ViewMode::Normal, true)),
+                 static_cast<int>(app::ViewMode::Overdraw));
+    SR_ASSERT_EQ(static_cast<int>(app::nextViewMode(app::ViewMode::TileBin, true)),
+                 static_cast<int>(app::ViewMode::Color));
+}
+
+SR_TEST(view_hud_label_tells_the_truth_about_backend_a_tilebin) {
+    SR_ASSERT(app::viewHudLabel(app::ViewMode::TileBin, false) == "TILEBIN (BACKEND A: NO BINS)");
+    SR_ASSERT(app::viewHudLabel(app::ViewMode::TileBin, true) == "TILEBIN");
+    SR_ASSERT(app::viewHudLabel(app::ViewMode::Color, false) == "COLOR");
+    SR_ASSERT(app::viewHudLabel(app::ViewMode::Overdraw, true) == "OVERDRW");
 }

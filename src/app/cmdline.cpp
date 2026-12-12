@@ -159,7 +159,7 @@ bool parseCmdline(int argc, char** argv, AppOptions& out, std::string& err) {
             if (!p.nextString("--view", v)) return false;
             app::ViewMode mode;
             if (!parseViewMode(v, mode)) {
-                return p.fail("--view 只接受 color|depth|gray|normal|overdraw，收到 '" + v + "'");
+                return p.fail("--view 只接受 color|depth|gray|normal|overdraw|tilebin，收到 '" + v + "'");
             }
             out.view = mode;
             out.viewGiven = true;
@@ -462,8 +462,8 @@ bool parseCmdline(int argc, char** argv, AppOptions& out, std::string& err) {
     }
 
     // R-P21a（M8.1 补波，评审）：--dense 下**只有 --view normal 是假的**，必须单独按**值**拒，
-    // 而不是进上面那张按**名字**登记的表——kDenseOverriddenFlags 会连 color/depth/gray/overdraw
-    // 一起杀掉，而那四档经帧末 sink / overdraw 缓冲（renderFrame 在夹具分支之前就把
+    // 而不是进上面那张按**名字**登记的表——kDenseOverriddenFlags 会连 color/depth/gray/overdraw/
+    // tilebin 一起杀掉，而那五档经帧末 sink / overdraw 缓冲（renderFrame 在夹具分支之前就把
     // target.overdraw 按 plan.sink 接好，帧末 g_sink 同一路径 present）真实作用在夹具帧上，
     // 是夹具的正当用途（spec 明写"overdraw 是看不见的——这正是 OVERDRW 视图存在的理由"）。
     // normal 特殊在机制：NORMAL 是**FS 覆写**
@@ -476,7 +476,7 @@ bool parseCmdline(int argc, char** argv, AppOptions& out, std::string& err) {
         return p.fail("--dense 与 --view normal 不能同时给："
                       "NORMAL 视图靠 FS 覆写实现，而 --dense 夹具硬编码 blinnPhongPerPixelFS、"
                       "不读视图计划 ⇒ 画面仍是 lit 球、标签却说 NORMAL（静默失效比报错危险）。"
-                      "其余 color/depth/gray/overdraw 走 sink/overdraw 缓冲真实生效，可与 --dense 组合"
+                      "其余 color/depth/gray/overdraw/tilebin 走 sink/overdraw 缓冲真实生效，可与 --dense 组合"
                       "（要用 normal 就别带 --dense）");
     }
 
@@ -550,7 +550,7 @@ std::string usageString() {
            "  --ambient-color <r g b>  环境光颜色（sRGB 0..1），默认 1 1 1\n"
            "  --attenuate              打开点光距离衰减（A 键切换；默认关）\n"
            "  --attenuate-radius <f>   衰减半径（必须为正）；默认 = 场景半径 ×3\n"
-           "  --view <mode>      调试视图 color|depth|gray|normal|overdraw（大小写不敏感），默认 "
+           "  --view <mode>      调试视图 color|depth|gray|normal|overdraw|tilebin（大小写不敏感），默认 "
            "color；非法值报错（不静默回退）。与 golden/资产入口互斥\n"
            "  --wireframe        打开描边线框初值（运行期 W 键仍可切换）。与 golden/资产入口互斥\n"
            "  --backfaces        显示背面初值（运行期 B 键仍可切换）；仅对程序立方体有效，带 "

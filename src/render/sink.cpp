@@ -65,6 +65,11 @@ void DebugViewSink::present(RenderTarget& target) {
             }
             return;
         }
+
+        case View::TileBin:
+            // M8.6 Task 1 的编译占位：上色与数据接线在 Task 2 实现；在此之前按恒等处理，
+            // 不画一张假图（A4 的同一动机）。Task 2 会用三条用例把它换成真实现。
+            return;
     }
 }
 

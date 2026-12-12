@@ -18,7 +18,19 @@ namespace app {
 //   shader 同一条路"只适用于前者：法线读的是本像素插值出来的 worldNormal，只有 FS 拿得到。
 // - 需要整张缓冲的视图只能是帧末后处理 sink —— 深度读整张深度缓冲、灰度读已写好的
 //   颜色、overdraw 读整张计数缓冲；硬改成 FS 等于伪造一个不可能的接口。
-enum class ViewMode : uint8_t { Color, Depth, Gray, Normal, Overdraw };
+// M8.6：第六档 TileBin（M8 spec D14）也是 sink 视图（数据是 BackendB 的 per-tile 分箱快照）。
+// 末尾的 kViewModeCount 是**哨兵**：V 键模数、parseViewMode 的取值域与测试的穷举都绑它，
+// 不再写裸 5（M7 顺带 #5 的 %5 魔数正是在这一档变成载荷性 bug 的）。
+enum class ViewMode : uint8_t { Color, Depth, Gray, Normal, Overdraw, TileBin, kViewModeCount };
+
+// V 键的下一档。denseActive 时跳过 Normal：--dense 夹具硬编码 blinnPhongPerPixelFS、
+// 不读视图计划 ⇒ NORMAL 的画面仍是 lit 球、标签却会写 NORMAL（C1/R-P22 的按键入口）。
+// 纯函数，真值表由 test_view_mode.cpp 钉住；main.cpp 只调它，不再自己写模数。
+ViewMode nextViewMode(ViewMode current, bool denseActive);
+
+// HUD 第二行的视图名。除 TileBin + Backend A 外都等于 planView 的 name：
+// A 下 TILEBIN 没有分箱数据，必须画正常 COLOR 帧并显式写 "NO BINS"（标签不许撒谎）。
+std::string viewHudLabel(ViewMode mode, bool backendB);
 
 // fragmentShader 是**解析后的** FS，它自己携带"覆写与否"的真相（终审裁定删掉了
 // 原来的覆写开关 bool：P101 删掉它唯一的生产消费者——重述 planView 的多余三元——之后
@@ -35,7 +47,8 @@ struct ViewPlan {
 ViewPlan planView(ViewMode mode, sr::FragmentShaderFn defaultFS);
 
 // M7.11（spec §4.2）：CLI 输入名 → ViewMode 的唯一映射。**大小写不敏感**地接受全称小写
-// 词 color/depth/gray/normal/overdraw；HUD 显示名（planView 的 COLOR/.../OVERDRW）是位图
+// 词 color/depth/gray/normal/overdraw/tilebin；HUD 显示名（planView 的 COLOR/.../OVERDRW、
+// M8.6 的 TILEBIN）是位图
 // 字体的 7 字符宽度预算，不是输入接口——复用它会让"改显示名"变成"改 CLI 契约"，两套不合并。
 // 未知值返回 false 且**不写 out**。这条与 parseShadeMode（scene.cpp:163-168 对非法值
 // "回默认"）**刻意不同形**：CLI 上静默回退意味着回归跑的是 COLOR 而记录写着 OVERDRW。

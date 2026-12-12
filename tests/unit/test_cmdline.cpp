@@ -787,13 +787,23 @@ SR_TEST(cmdline_distinguishes_explicit_default_view) {   // Review Focus 4
     SR_ASSERT_EQ(static_cast<int>(o.view), static_cast<int>(app::ViewMode::Color));
 }
 
+SR_TEST(cmdline_parses_the_sixth_view_tilebin) {
+    // M8.6：TILEBIN 是 CLI 输入名（全称小写），HUD 缩写 OVERDRW 那一套不合并。
+    Args a{{"--view", "tilebin"}};
+    bool ok = false; std::string err;
+    const auto o = parse(a, ok, err);
+    SR_ASSERT(ok); SR_ASSERT(err.empty());
+    SR_ASSERT(o.viewGiven);
+    SR_ASSERT_EQ(static_cast<int>(o.view), static_cast<int>(app::ViewMode::TileBin));
+}
+
 SR_TEST(cmdline_rejects_unknown_view) {                  // Review Focus 3
     for (const char* bad : {"bogus", "OVERDRW", "wire", ""}) {
         Args a{{"--view", bad}};
         bool ok = false; std::string err;
         parse(a, ok, err);
         SR_ASSERT_FALSE(ok);
-        SR_ASSERT(err.find("color|depth|gray|normal|overdraw") != std::string::npos);  // 必须列可取值
+        SR_ASSERT(err.find("color|depth|gray|normal|overdraw|tilebin") != std::string::npos);  // 必须列可取值
     }
     Args missing{{"--view"}};                            // 缺值也要报错
     bool ok = false; std::string err;
@@ -1050,14 +1060,14 @@ SR_TEST(cmdline_rejects_dense_with_fixture_overridden_flags) {
 }
 
 SR_TEST(cmdline_rejects_dense_with_view_normal) {
-    // R-P21a（M8.1 补波，评审）：--view 五档里**只有 normal** 在 --dense 下是静默失效的，
+    // R-P21a（M8.1 补波，评审）：--view 六档里**只有 normal** 在 --dense 下是静默失效的，
     // 按 R-P19 同形处理（互斥报错、点名双方）。机制差异说清楚：color/depth/gray/overdraw
     // 经帧末 sink / overdraw 缓冲真实作用在夹具帧上（renderFrame 在夹具分支**之前**就按
     // plan.sink 接好 target.overdraw），而 NORMAL 靠 **FS 覆写**实现（view_mode.cpp
     // planView：Normal ⇒ {debugNormalFS, sink=Color 恒等}），夹具硬编 blinnPhongPerPixelFS
     // （dense_scene.cpp）不读帧计划 ⇒ 画面是 lit 球、HUD 第二行却写 VIEW NORMAL。
-    // 正因为其余四档合法，--view 不能进 kDenseOverriddenFlags（那张表按**名字**登记会
-    // 连四档一起杀掉）——这条守卫按**值**判，与旗标顺序无关。
+    // 正因为其余五档合法，--view 不能进 kDenseOverriddenFlags（那张表按**名字**登记会
+    // 连五档一起杀掉）——这条守卫按**值**判，与旗标顺序无关。
     bool ok = false;
     std::string err;
     Args a{{"--dense", "4000", "--view", "normal"}};
@@ -1072,9 +1082,9 @@ SR_TEST(cmdline_rejects_dense_with_view_normal) {
     SR_ASSERT_FALSE(ok);
     SR_ASSERT(err.find("--dense") != std::string::npos);
     SR_ASSERT(err.find("--view normal") != std::string::npos);
-    // 反面对照 1：**其余四档逐个**仍合法（不只测一个代表——没有这段，上一段可能只是
+    // 反面对照 1：**其余五档逐个**仍合法（不只测一个代表——没有这段，上一段可能只是
     // "任何 --view 都报错"）。
-    for (const char* v : {"color", "depth", "gray", "overdraw"}) {
+    for (const char* v : {"color", "depth", "gray", "overdraw", "tilebin"}) {
         std::vector<std::string> toks{"--dense", "4000", "--view", v};
         Args c{std::move(toks)};
         bool ok2 = false;

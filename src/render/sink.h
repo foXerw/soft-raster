@@ -25,9 +25,9 @@ class OutputSink {
 // 两种机制并存、各归其位是设计，不是历史包袱。
 class DebugViewSink final : public OutputSink {
   public:
-    // 只有 Color/Depth/Gray/Overdraw：Normal 不是 sink 视图（它是 FS，见上方分界），
-    // 所以这个枚举**不加** Normal —— 视图状态在 app::ViewMode（5 个）。
-    enum class View : uint8_t { Color, Depth, Gray, Overdraw };
+    // 只有 Color/Depth/Gray/Overdraw/TileBin：Normal 不是 sink 视图（它是 FS，见上方分界），
+    // 所以这个枚举**不加** Normal —— 视图状态在 app::ViewMode（6 个，M8.6 加 TileBin）。
+    enum class View : uint8_t { Color, Depth, Gray, Overdraw, TileBin };
 
     void present(RenderTarget& target) override;
     const char* name() const override { return "debug"; }
