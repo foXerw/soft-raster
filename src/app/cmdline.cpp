@@ -432,11 +432,12 @@ bool parseCmdline(int argc, char** argv, AppOptions& out, std::string& err) {
                       "（一次只做一件事；都要就分多次跑）");
     }
 
-    // M10：SSAA != 1 与 golden/资产入口互斥。golden 路径直接调 renderGoldenScene*、
-    // 不经过 Surface/resolve，SSAA 会被静默忽略（与 --backend c 的 golden 禁令同因）。
+    // M10：SSAA != 1 与 golden/资产入口互斥。golden 入口在 writeGolden 里显式固定 1×，
+    // 直接调 renderGoldenScene*，不经过 renderFrame 的 resolve/HUD 阶段；SSAA 会被静默忽略
+    //（与 --backend c 的 golden 禁令同因）。
     if (out.ssaa != 1 && (goldenEntries > 0 || !out.emitCheckerTga.empty())) {
         return p.fail("--ssaa 2/4 与 golden/资产入口不能同时给："
-                      "golden 路径不经过 Surface/resolve，SSAA 会被静默忽略；"
+                      "golden 入口固定 1×、不走 renderFrame/resolve/HUD，SSAA 会被静默忽略；"
                       "要刷参考图请用 --ssaa 1（默认），要 SSAA 就别带 golden/资产入口");
     }
 

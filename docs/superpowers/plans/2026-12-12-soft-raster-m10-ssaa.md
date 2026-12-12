@@ -76,6 +76,7 @@
   bool isSupportedSsaaFactor(int factor);   // 1 | 2 | 4
   int nextSsaaFactor(int factor);           // 1→2→4→1；非法输入返回 1
   bool ssaaFits(int width, int height, int factor);
+  int nextAvailableSsaaFactor(int current, int width, int height);
   void resolveBoxFilter(const ColorTarget& src, ColorTarget dst, int factor);
 
   class SsaaTarget {
@@ -141,6 +142,16 @@ SR_TEST(ssaa_factor_domain_and_cycle) {
     SR_ASSERT_EQ(sr::nextSsaaFactor(2), 4);
     SR_ASSERT_EQ(sr::nextSsaaFactor(4), 1);
     SR_ASSERT_EQ(sr::nextSsaaFactor(3), 1);
+}
+
+SR_TEST(ssaa_next_available_skips_factors_over_cap) {
+    SR_ASSERT_EQ(sr::nextAvailableSsaaFactor(1, 1280, 720), 2);
+    SR_ASSERT_EQ(sr::nextAvailableSsaaFactor(2, 1280, 720), 4);
+    SR_ASSERT_EQ(sr::nextAvailableSsaaFactor(4, 1280, 720), 1);
+    SR_ASSERT_EQ(sr::nextAvailableSsaaFactor(2, 8193, 1), 1);
+    SR_ASSERT_EQ(sr::nextAvailableSsaaFactor(1, 8193, 1), 1);
+    SR_ASSERT_EQ(sr::nextAvailableSsaaFactor(1, 8192, 720), 2);
+    SR_ASSERT_EQ(sr::nextAvailableSsaaFactor(2, 8192, 720), 1);
 }
 
 SR_TEST(ssaa_fits_internal_dimension_cap) {
@@ -315,6 +326,7 @@ bool rebuild(int factor);
 - [ ] **Step 4: 实现 `src/render/ssaa.cpp`**
 
 `ssaaFits`：`width>0 && height>0 && isSupportedSsaaFactor(factor)` 且两个轴的 `dimension*factor <= kMaxSsaaInternalDimension`。
+`nextAvailableSsaaFactor`：从 `current` 起最多走三步 `nextSsaaFactor`，返回第一个 `ssaaFits` 通过的档位；都不通过返回 `current`。
 `resolveBoxFilter`：断言 factor/dimensions/pitch；按 `src.pitch/4` 与 `dst.pitch/4` 寻址；每个输出像素读 `factor×factor` 个 `packed`，RGB 用 `srgb8ToLinear` 求和后乘 `1/(factor*factor)`，alpha 字节求和后用 `(sum + count/2)/count` 四舍五入，最后 `packBGRA(linearToSrgb8(...), ..., alpha)`。
 `SsaaTarget::configure`：先校验 factor/尺寸/`ssaaFits`/空指针/`outputPitch >= width*4`，再提交状态并 `rebuild`。
 `SsaaTarget::rebuild`：先构造新的内部颜色/深度 vector（factor 1 时内部颜色为空），成功后再 swap/提交视图；factor 1 时 `m_target.color = m_output`；深度始终按内部宽高分配并 `DepthTarget{...}`；清空 `m_target.overdraw`、`m_target.wireframe = nullptr`。
@@ -439,7 +451,7 @@ git commit -m "refactor(app)(M10): Surface 双目标与 renderScene/resolve/HUD 
 - Test: `tests/unit/test_cmdline.cpp`, `tests/unit/test_scene.cpp`
 
 **Interfaces:**
-- Consumes: Task 1/2 的 `SsaaTarget`/`Surface`；`sr::isSupportedSsaaFactor`/`nextSsaaFactor`。
+- Consumes: Task 1/2 的 `SsaaTarget`/`Surface`；`sr::isSupportedSsaaFactor`/`nextAvailableSsaaFactor`。
 - Produces:
   ```cpp
   struct AppOptions { int ssaa = 1; /* ... */ };
@@ -586,8 +598,8 @@ Expected: 编译失败（`AppOptions::ssaa`/`ssaaHudTag` 不存在）。
 `InputState` 加 `bool cycleSsaa = false;`；`win32_window.cpp` 的 `WM_KEYDOWN` 加 `case 'X': in->cycleSsaa = true; break;`。
 `runWindow`：
 - `createWindowSurface(..., o.ssaa, err)`；
-- 键处理里 `next = sr::nextSsaaFactor(surface->ssaaFactor())`；`setSsaa(next)` 成功打印 `[ssaa] nX`，
-  失败（内部尺寸超限/非法）打印 `[ssaa] nX 超出内部尺寸上限，保持 mX`，**不换档**；
+- 键处理里 `next = sr::nextAvailableSsaaFactor(current, surface->width(), surface->height())`：
+  按 1→2→4→1 跳过超限档（2× 下 4× 超限 ⇒ 回 1×，不卡死）；全不可用 ⇒ 保持原档并打印原因；
 - status 行在 `backendTag` 后插入 `app::ssaaHudTag(surface->ssaaFactor())`；
 - banner 加 `X=SSAA 1x/2x/4x`。
 `runOffscreen`：

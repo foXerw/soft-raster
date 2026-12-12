@@ -37,6 +37,21 @@ SR_TEST(ssaa_factor_domain_and_cycle) {
     SR_ASSERT_EQ(sr::nextSsaaFactor(3), 1);
 }
 
+SR_TEST(ssaa_next_available_skips_factors_over_cap) {
+    SR_ASSERT_EQ(sr::nextAvailableSsaaFactor(1, 1280, 720), 2);
+    SR_ASSERT_EQ(sr::nextAvailableSsaaFactor(2, 1280, 720), 4);
+    SR_ASSERT_EQ(sr::nextAvailableSsaaFactor(4, 1280, 720), 1);
+    // 4× 超限时从 2× 必须能回到 1×，不能卡在 2×。
+    SR_ASSERT_EQ(sr::nextAvailableSsaaFactor(2, 8193, 1), 1);
+    // 2× 与 4× 都超限：保持 1×。
+    SR_ASSERT_EQ(sr::nextAvailableSsaaFactor(1, 8193, 1), 1);
+    // 2× 可、4× 不可：1×→2×，2×→1×。
+    SR_ASSERT_EQ(sr::nextAvailableSsaaFactor(1, 8192, 720), 2);
+    SR_ASSERT_EQ(sr::nextAvailableSsaaFactor(2, 8192, 720), 1);
+    SR_ASSERT_EQ(sr::nextAvailableSsaaFactor(1, 4097, 180), 2);
+    SR_ASSERT_EQ(sr::nextAvailableSsaaFactor(2, 4097, 180), 1);
+}
+
 SR_TEST(ssaa_fits_internal_dimension_cap) {
     SR_ASSERT(sr::ssaaFits(8192, 4096, 2));
     SR_ASSERT_FALSE(sr::ssaaFits(8193, 4096, 2));

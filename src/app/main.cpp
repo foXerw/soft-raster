@@ -205,8 +205,8 @@ void renderScene(sr::RenderTarget& target, float phase, app::SceneState& scene,
     // 恒假分支，除此之外零成本（§2 反目标 #4）。golden 场景函数不经本函数，
     // 所以 M3/M4/M6 三张参考图的结构面就没人碰过（见计划的"文件结构·不动"表）。
     if (plan.sink == sr::DebugViewSink::View::Overdraw) {
-        // 只在该视图那一帧清零并接上：assign 既是清零也是尺寸对齐（窗口尺寸不可缩放，
-        // 上游 spec:245，所以这里不存在"每帧尺寸都变"的情形）。
+        // 只在该视图那一帧清零并接上：assign 既是清零也是尺寸对齐。窗口外框尺寸不可缩放，
+        // 但 M10 的 X 键会改变**内部**渲染尺寸 ⇒ 每帧按 target 的当前尺寸重接。
         g_overdraw.assign(static_cast<size_t>(target.color.width) * static_cast<size_t>(target.color.height), 0);
         // 三参数构造：stride 就是 width（整帧视图，没有父缓冲要偏移进）。
         target.overdraw = sr::OverdrawTarget{g_overdraw.data(), target.color.width, target.color.height};
@@ -559,7 +559,8 @@ int runWindow(const app::AppOptions& o) {
         std::printf("[错误] 无法创建窗口: %s\n", err.c_str());
         return 1;
     }
-    std::printf("[window] %s — %dx%d\n", sr::buildInfoString(), o.width, o.height);
+    std::printf("[window] %s — %dx%d  SSAA %dX\n", sr::buildInfoString(), o.width, o.height,
+                surface->ssaaFactor());
     std::printf("[window] P=暂停 O=单步 S=截图 V=视图 Esc=退出\n");
     std::printf("[window] 1=开关 mip（关掉后斜面和远处会闪） 2=采样模式 nearest/bilinear/trilinear\n");
     std::printf("[window] R=重载模型 F=重新 fit（不动视角） 拖放 .obj 进窗口即可载入\n");
@@ -642,14 +643,23 @@ int runWindow(const app::AppOptions& o) {
         }
         if (input.cycleSsaa) {
             // M10：1×→2×→4×→1×。SsaaTarget::setFactor 与 CLI 共用 ssaaFits 上限；
-            // 超限时保持原档（不跳到 1×、不分配、不崩溃），终端把原因说清楚。
+            // 超限档**跳过**（2×→4× 超限时回到 1×），否则用户会在 2× 上卡死，无法用 X 关掉 SSAA。
             const int current = surface->ssaaFactor();
-            const int next = sr::nextSsaaFactor(current);
-            if (surface->setSsaa(next)) {
-                std::printf("[ssaa] %dX\n", surface->ssaaFactor());
-            } else {
-                std::printf("[ssaa] %dX 超出内部尺寸上限（%d），保持 %dX\n", next,
+            const int immediate = sr::nextSsaaFactor(current);
+            const int next =
+                sr::nextAvailableSsaaFactor(current, surface->width(), surface->height());
+            if (next == current) {
+                std::printf("[ssaa] 2X/4X 超出内部尺寸上限（%d），保持 %dX\n",
                             sr::kMaxSsaaInternalDimension, current);
+            } else if (surface->setSsaa(next)) {
+                if (next != immediate) {
+                    std::printf("[ssaa] %dX（跳过超出内部尺寸上限的档位）\n", next);
+                } else {
+                    std::printf("[ssaa] %dX\n", next);
+                }
+            } else {
+                // nextAvailable 只返回 ssaaFits 通过的档位；走到这里说明 Surface 状态被破坏。
+                std::printf("[ssaa] %dX 配置失败，保持 %dX\n", next, current);
             }
         }
         if (input.toggleTiming) {

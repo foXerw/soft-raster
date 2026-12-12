@@ -29,6 +29,15 @@ bool ssaaFits(int width, int height, int factor) {
     return internalW <= kMaxSsaaInternalDimension && internalH <= kMaxSsaaInternalDimension;
 }
 
+int nextAvailableSsaaFactor(int current, int width, int height) {
+    int candidate = current;
+    for (int i = 0; i < 3; ++i) {
+        candidate = nextSsaaFactor(candidate);
+        if (ssaaFits(width, height, candidate)) return candidate;
+    }
+    return current;
+}
+
 void resolveBoxFilter(const ColorTarget& src, ColorTarget dst, int factor) {
     const bool valid = (factor == kSsaa2x || factor == kSsaa4x) && src.pixels != nullptr &&
                        dst.pixels != nullptr && src.width == dst.width * factor &&

@@ -88,6 +88,8 @@ bool isSupportedSsaaFactor(int factor);   // 1 | 2 | 4
 int nextSsaaFactor(int factor);           // 1→2→4→1；非法输入返回 1
 // 内部尺寸上限：width*factor <= kMaxSsaaInternalDimension 且 height*factor <= 同值。
 bool ssaaFits(int width, int height, int factor);
+// X 键的可用下一档：按 1→2→4→1 跳过 ssaaFits 失败的档位；全不可用 ⇒ 返回 current。
+int nextAvailableSsaaFactor(int current, int width, int height);
 // 前置条件：factor ∈ {2,4}；src 尺寸 = dst 尺寸 × factor；pitch 合法。
 void resolveBoxFilter(const ColorTarget& src, ColorTarget dst, int factor);
 
@@ -153,11 +155,12 @@ class SsaaTarget {
 - `AppOptions.ssaa = 1`；`--ssaa <N>` 只接受 1/2/4，错误文案点名 `--ssaa` 与非法值。
 - **内部尺寸上限**：`ssaaFits(width,height,factor)` = 两个轴都 `<= kMaxSsaaInternalDimension`（16384，
   与 `kMaxDimension` 同一族），否则参数错误。否则 `--width 16000 --ssaa 4` 会请求数十 GB 内部缓冲。
-  `SsaaTarget::configure/setFactor` 也执行同一检查：窗口从 CLI 合法的 2× 按 `X` 升到 4× 时若超限，
-  `setSsaa` 返回 false，`X` 处理打印一行 `[ssaa] 4X 超出内部尺寸上限，保持 2X` 并**不换档**（不跳到 1×、
-  不分配、不崩溃）。
+  `SsaaTarget::configure/setFactor` 也执行同一检查。窗口 `X` 用 `nextAvailableSsaaFactor(current,w,h)`
+  按 1→2→4→1 循环并**跳过超限档**：例如 2× 下 4× 超限 ⇒ 直接回到 1×，不能卡在 2×；
+  若 2×/4× 都超限（如宽 8193）⇒ 保持 1× 并打印原因。跳过时不分配、不崩溃。
 - `--ssaa != 1` 与 golden/资产入口（`--golden-write*`、`--emit-checker-tga`）互斥并报错：
-  golden 路径不经过 Surface/resolve，SSAA 会被静默忽略；与 `--backend c` 的 golden 禁令同因。
+  golden 入口在 `writeGolden` 里显式固定 1×、直接调 `renderGoldenScene*`，不经过
+  `renderFrame` 的 resolve/HUD 阶段，SSAA 会被静默忽略；与 `--backend c` 的 golden 禁令同因。
   `--ssaa 1` 显式给出是允许的（等于默认，无静默忽略）。
 - `--ssaa` 与 `--dense`/`--flat`/`--backend`/`--threads`/`--view`/`--wireframe`/`--timing`/`--bench` 可组合
   （这些正是要测 SSAA 的路径）。
@@ -242,6 +245,8 @@ dst[x,y] = packBGRA(linearToSrgb8(linear.r),
 - `ssaa_factor_domain_and_cycle`：1/2/4 合法，0/3/8 非法；1→2→4→1；非法输入回 1。
 - `ssaa_fits_internal_dimension_cap`：8192×4096 的 2× 可、8193×4096 的 2× 不可；4096×4096 的 4× 可、
   4097×4096 的 4× 不可。
+- `ssaa_next_available_skips_factors_over_cap`：正常 1→2→4→1；8193 宽时 2→1；8192 宽时 1→2、2→1；
+  2×/4× 都不可用时保持 1×。
 - `ssaa_target_set_factor_rejects_over_cap`：1× 配置在 8193×1，`setFactor(2)` 返回 false 且 factor 仍 1。
 - `ssaa_resolve_2x_black_and_white_is_linear_not_byte_average`：2×2 两黑两白 → 188。
 - `ssaa_resolve_solid_colors_roundtrip_all_256_bytes`：常色块还原同一个字节。
@@ -308,7 +313,7 @@ dst[x,y] = packBGRA(linearToSrgb8(linear.r),
 
 ## 7. 验收状态（2026-12-12）
 
-- 机器项通过：MSVC Debug **614/0**、MSVC Release **613/0**、MSYS2 g++ Debug **614/0**；
+- 机器项通过：MSVC Debug **615/0**、MSVC Release **614/0**、MSYS2 g++ Debug **615/0**；
   ctest 两侧 100%。默认离屏 640×360 A/B md5 均为 `4d988faaa4e2541e85ed5e6a2f7ee214`；
   三张 golden ±1 全绿；M4/M6/checker 重生成逐字节相同，M3 为已知 2 个 ±1 字节。
 - `--ssaa 1/2/4` 离屏输出均为请求尺寸，1×/2×/4× 三张 md5 两两不同；窗口 `--ssaa 2 --auto-close`

@@ -71,7 +71,8 @@ resolve 只能还原到量化后的线性值；本里程碑不把它说成 HDR/t
   不变就是这条不变量的机器证据。
 - **2×/4×**：内部颜色/深度是自有 vector；`target().color` 指向内部，`outputColor()` 指向输出。
 - **换档**：`setFactor` 先校验 `ssaaFits(width,height,factor)`（每轴 `<= 16384`），再构造新
-  vector 后 swap，最后才改视图；失败返回 false 且不分配。窗口 `X` 失败时保持原档并打印原因。
+  vector 后 swap，最后才改视图；失败返回 false 且不分配。窗口 `X` 用 `nextAvailableSsaaFactor`
+  跳过超限档（2× 下 4× 超限时回到 1×）；2×/4× 都超限时保持 1× 并打印原因。
 - **测试**：`ssaa_target_1x_aliases_output_and_resolve_is_noop`、
   `ssaa_target_2x_renders_at_double_extent_and_resolves`、
   `ssaa_target_factor_switch_reallocates_and_rejects_invalid`、
@@ -120,13 +121,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/bench.ps1 -Frames 60
 ./build/Release/soft-raster.exe --bench 60 --flat 50000 --backend b --threads 0 --ssaa 2 --out flat2.bmp
 ```
 
-- `--ssaa` 只接受 1/2/4，默认 1；与 golden/资产入口互斥（golden 路径不经过 Surface/resolve，
-  静默忽略会比报错危险）。
-- 内部尺寸每轴上限 16384；`--ssaa 4` 在 1280×720 下是 5120×2880，合法。运行期 `X` 从
-  2× 升 4× 超限时**不换档**，终端打印原因。
+- `--ssaa` 只接受 1/2/4，默认 1；与 golden/资产入口互斥（golden 入口固定 1×、直接调
+  `renderGoldenScene*`，不走 `renderFrame` 的 resolve/HUD，静默忽略会比报错危险）。
+- 内部尺寸每轴上限 16384；`--ssaa 4` 在 1280×720 下是 5120×2880，合法。运行期 `X` 会
+  **跳过超限档**（2× 下 4× 超限 ⇒ 回 1×，不会卡在 2×）；2×/4× 都超限时保持 1×并打印原因。
 - 窗口 HUD 第一行：`BACKEND ...  SSAA nX`；离屏在 factor>1 时把 `SSAA nX` 追加到第一行
-  （1× 不添加，保护锚）。终端 `[offscreen]`/`[bench]` 行也打印实际档位与 resolve。
-- 窗口按键：`X` 循环 1×→2×→4×→1×；暂停时与其它状态键同语义（下次渲染生效）。
+  （1× 不添加，保护锚）。终端 `[window]` 启动行打印尺寸 + 实际 `SSAA nX`；
+  `[offscreen]` 行打印档位与平均时间；`[bench]` 行打印单独的 `resolve` 列。
+- 窗口按键：`X` 循环 1×→2×→4×→1×（跳过超限档）；暂停时与其它状态键同语义（下次渲染生效）。
 
 ## ⑦ golden 与 bench 脚本
 
@@ -191,7 +193,7 @@ README 效果图（展示用，不作回归锚）：
 
 ## ⑩ 验证状态（2026-12-12）
 
-- MSVC Debug **614/0**、MSVC Release **613/0**、MSYS2 g++ Debug **614/0**；ctest 两侧 100%。
+- MSVC Debug **615/0**、MSVC Release **614/0**、MSYS2 g++ Debug **615/0**；ctest 两侧 100%。
 - 默认 1× 离屏 640×360 A 的 md5 仍是 `4d988faaa4e2541e85ed5e6a2f7ee214`；B@8 同值；
   `--ssaa 1` 显式给也同值。三张 golden 的 ctest ±1 全绿（M4/M6/checker 重生成逐字节相同）。
 - `scripts/regenerate_golden.ps1` 核对模式实跑：m3 2 个 ±1 字节、m4/m6/checker identical；

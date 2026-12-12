@@ -22,6 +22,11 @@ int nextSsaaFactor(int factor);           // 1→2→4→1；非法输入返回 
 // width/height 是**输出**尺寸；两个轴乘 factor 后都不得超过内部上限。
 bool ssaaFits(int width, int height, int factor);
 
+// 窗口 X 键的"下一档"：按 nextSsaaFactor 循环，跳过 ssaaFits 失败的档位。
+// 所有档位都不可用（例如宽 8193 时 2×/4× 都超限）⇒ 返回 current。
+// 没有这个函数时，2×→4× 超限会永远停在 2×，用户无法用 X 回到 1×。
+int nextAvailableSsaaFactor(int current, int width, int height);
+
 // 线性空间 box filter：每个输出像素读 factor×factor 个 sRGB8 子采样，
 // decodeSRGB → 线性 RGB 平均 → 只 encode 一次；alpha 按字节平均。
 //
