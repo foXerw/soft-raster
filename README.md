@@ -189,8 +189,8 @@ golden 只在 MSVC 主路径判定（g++ 侧只要求编译 + 纯逻辑单测全
 | M6 | 光照：Gouraud 与 Blinn-Phong 逐像素对比、线性空间 + sRGB | ✅ [笔记](docs/notes/M6-光照与休眠接口.md) |
 | M7 | 轨道相机 + 阶段可视化 + 计时 HUD（**可演示终态**）| ✅ [笔记](docs/notes/M7-交互打磨与调试视图.md) |
 | M8 | tile 分箱 + 多线程（Backend B），验收 ≥15 fps @1280×720 | ✅ 机器项与肉眼门均通过（产品方 2026-12-12 确认）[笔记](docs/notes/M8-tile分箱与多线程.md)（Release：A 7.31 fps、B@auto 17.26 fps @1280×720，`--dense 100000`；A/B 逐字节相同） |
-| M9 | SIMD inner loop（覆盖 + 插值 + 深度掩码）| ✅ 机器项通过；肉眼门待产品方 [笔记](docs/notes/M9-SIMD与着色瓶颈.md)（C 的 flat raster ≈ B 的 1.87×；dense C≈B；AVX2 默认 OFF） |
-| M10 | SSAA（2×/4× + 线性 resolve，默认 1×）、golden/bench 脚本、M0–M10 笔记索引、README 效果图 | ✅ 机器项通过；肉眼门待产品方 [笔记](docs/notes/M10-SSAA与收尾.md)（flat B@auto：1× 34.05 ms / 2× 86.03 ms / 4× 233.73 ms；resolve 16.30/41.80 ms） |
+| M9 | SIMD inner loop（覆盖 + 插值 + 深度掩码）| ✅ 机器项与肉眼门均通过（产品方 2026-12-13 确认）[笔记](docs/notes/M9-SIMD与着色瓶颈.md)（C 的 flat raster ≈ B 的 1.87×；dense C≈B；AVX2 默认 OFF） |
+| M10 | SSAA（2×/4× + 线性 resolve，默认 1×）、golden/bench 脚本、M0–M10 笔记索引、README 效果图 | ✅ 机器项与肉眼门均通过（产品方 2026-12-13 确认）[笔记](docs/notes/M10-SSAA与收尾.md)（flat B@auto：1× 34.05 ms / 2× 86.03 ms / 4× 233.73 ms；resolve 16.30/41.80 ms） |
 
 ## 依赖策略
 

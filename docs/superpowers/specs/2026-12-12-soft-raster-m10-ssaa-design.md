@@ -226,8 +226,8 @@ dst[x,y] = packBGRA(linearToSrgb8(linear.r),
     （flat 本身是铺满屏幕的平色；线框才显示 4 层网格）。
   - 新 `m10-ssaa-compare.png`：同一相机/场景，1× 与 4× 的局部放大并排（nearest 放大，展示边缘阶梯 vs 平滑）。
   - 生成命令写进 M10 notes；图片只作为展示，不作为回归锚。
-- README 的里程碑表把 M10 标为“机器项通过；肉眼门待产品方”，与 M9 的诚实状态一致；
-  产品方确认后再改 ✅。
+- README 的里程碑表在 2026-12-12 标为“机器项通过；肉眼门待产品方”；产品方 2026-12-13
+  确认后已改 ✅。
 
 ### 3.8 失败/边界处置（D8）
 
@@ -316,7 +316,7 @@ dst[x,y] = packBGRA(linearToSrgb8(linear.r),
 - HUD 不参与 SSAA（这是设计目标，不是遗漏）。
 - 运行时 `X` 切换会重新分配内部缓冲，切换瞬间有一次性分配/清空成本；不保证无卡顿。
 
-## 7. 验收状态（2026-12-12）
+## 7. 验收状态（2026-12-12 机器项 / 2026-12-13 肉眼门）
 
 - 机器项通过：MSVC Debug **620/0**、MSVC Release **619/0**、MSYS2 g++ Debug **620/0**；
   ctest 两侧 100%。默认离屏 640×360 A/B md5 均为 `4d988faaa4e2541e85ed5e6a2f7ee214`；
@@ -326,5 +326,5 @@ dst[x,y] = packBGRA(linearToSrgb8(linear.r),
 - `scripts/regenerate_golden.ps1` 默认核对模式、`scripts/bench.ps1 -Frames 60` 实跑通过；
   `citecheck 679 refs / 0 problems`。
 - 性能见 `docs/notes/M10-SSAA与收尾.md`；flat B@auto：1× 34.05 / 2× 86.03 / 4× 233.73 ms。
-- **肉眼门待产品方**：窗口 2×/4× 的边缘平滑、HUD 清晰、`X` 切换与 `SSAA nX` 标签；
-  本里程碑不自行宣布视觉验收通过。
+- **肉眼门通过（产品方 2026-12-13）**：窗口 2×/4× 的边缘平滑、HUD 清晰、`X` 切换与
+  `SSAA nX` 标签；flat 近白背景上的 HUD 字距背景也已填实。机器项与视觉验收均关闭。
