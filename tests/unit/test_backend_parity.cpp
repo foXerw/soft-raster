@@ -1,11 +1,26 @@
-// M8.4 Task 4.3：Backend A 与 Backend B@1 的逐字节一致性（本里程碑的第一条 parity）。
+// M8.4 Task 4.4：Backend A 与 Backend B 在 {1, 2, hardware_concurrency} 三档线程数下的
+// 逐字节一致性（本里程碑的第一条 parity，Task 4.3 只跑过 B@1）。
 //
 // 这条用例是整个 M8 的承重墙：B 的"分箱 + tile pass"必须与 A 的"整帧逐像素"产出
-// **完全相同**的三块缓冲（color/depth/overdraw）与 12 个计数字段。成立的理由（spec D3/D4）：
-// 几何阶段只跑一次、坐标永远是全帧的，tile 只用 extent∩tileRect 限制循环范围；同一像素
-// 只属于一个 tile、tile 内按提交顺序走 ⇒ 每个像素看到的深度测试序列与 A 完全一致（含 `<=`
-// 的"后画者赢"）。本任务线程数固定为 1（parallelFor 内联），所以 B@1 与 A 的差别**只有分箱
-// 与 tile 切分**，没有调度——一次只引入一个变量（spec §3.1）。Task 5.1 才扩成线程数矩阵。
+// **完全相同**的三块缓冲（color/depth/overdraw）与 12 个计数字段——不管 tile pass 由几个线程跑。
+// 成立的理由（spec D3/D4）：几何阶段只跑一次、坐标永远是全帧的，tile 只用 extent∩tileRect
+// 限制循环范围；同一像素只属于一个 tile（tile 互不重叠 ⇒ 没有两个线程会写同一像素）、tile 内
+// 按提交顺序走 ⇒ 每个像素看到的深度测试序列与 A 完全一致（含 `<=` 的"后画者赢"）。线程数只
+// 改变"哪个线程在什么时候处理哪个 tile"，不改变任何一个像素的处理序列。
+//
+// 线程数矩阵 = {1, 2, 0}：1 = parallelFor 内联（B@1 与 A 的差别只剩分箱，没有调度）；
+// 2 = 调用者线程 + 1 个 worker；0 = hardware_concurrency（与 CLI 的 `--threads 0` 同一口径，
+// 由 ThreadPool 构造归一化）。本任务是 tile pass 第一次真的并发。
+//
+// 夹具（每个都跑满三档线程数）：
+//   cube      程序立方体（applyPositionColors），golden 姿态；320×180 与 160×90
+//   bigtri    跨多 tile 的大三角形；160×90 与 100×70（两轴都不满）
+//   coplanar  两个共面四边形、后画者赢——tile 内 slot 顺序变异的唯一落点（Review Focus 2）
+//   twomats   assets/obj/twomats.obj 三组材质 ⇒ DC=3 ⇒ 三次分箱 + 三次屏障（同一个 bin 连续
+//             begin 三次、同一个池连续三次 parallelFor；FS 走 drawModel 默认的带 mip 贴图路径）
+//   dense     renderDenseScene(1600) 同心壳 ⇒ DC=8、overdraw≈8：8 次屏障 + 8 轮 per-tile 统计
+//             merge、每像素 8 层深度测试，是并发负载最重的夹具
+// 分辨率都含 160×90（tile 网格 5×3，末行 tile 高 26，**不满**，正是边界锚）。
 //
 // 假测试防线（本项目栽过 6 次）：
 //   - "B 根本没跑 tile pass（像素全空）"会红吗？会：每个夹具先断言 A、B 各自
@@ -18,21 +33,34 @@
 //     所以必须有一个"两个共面四边形、后画者赢"的夹具（coplanar_triangles_last_writer_wins
 //     的同族）：共面 ⇒ 深度相等 ⇒ `<=` 让后画者赢，反转顺序就变成先画者赢 ⇒ color 红。
 //     该夹具另断言 A 的中心像素 == 后画色、overdraw == 2，证明重叠与 tie-break 真的被行使。
+//     Task 4.4 实测（反转 tile 内 slot 顺序，8 夹具 × 3 线程数）：**仍然只有 coplanar 红**，
+//     twomats 与 dense 一样抓不到——壳层/盒面的可见三角形互不重叠，顺序无关。
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <functional>
+#include <string>
+#include <thread>
 #include <vector>
 
 #include "harness.h"
+#include "loader/model.h"
 #include "math/mat.h"
 #include "render/backend_b.h"
 #include "render/builtin_shaders.h"
 #include "render/color.h"
 #include "render/render_backend.h"
 #include "render/stats.h"
+#include "scene/dense_scene.h"
 #include "scene/golden_scene.h"
 #include "scene/mesh.h"
 #include "test_util.h"
+
+#ifndef SR_SOURCE_DIR
+#define SR_SOURCE_DIR "."
+#endif
 
 namespace {
 
@@ -56,9 +84,10 @@ sr::VertexUniforms goldenVu(int w, int h) {
     return vu;
 }
 
-sr::PipelineState makeParityState(Canvas& c, sr::FrameStats& s, const sr::VertexUniforms& vu) {
+sr::PipelineState makeParityState(sr::RenderTarget& rt, sr::FrameStats& s,
+                                  const sr::VertexUniforms& vu) {
     sr::PipelineState st;
-    st.target = &c.rt;
+    st.target = &rt;
     st.stats = &s;
     st.vertexShader = sr::transformVS;
     st.fragmentShader = sr::vertexColorFS;
@@ -102,6 +131,20 @@ sr::Mesh coplanarQuads() {
     return m;
 }
 
+// 一个"场景"= 往给定的 target/stats 上提交若干 draw call。A 与 B 拿到的是**同一个**函数，
+// 唯一的差别是传进去的后端引用（dense 夹具直接就是生产函数 renderDenseScene，与"测试与 CLI
+// 调同一个函数"的 Ruling 39 同形；其余夹具是 lambda）。
+using SceneFn = std::function<void(sr::RenderBackend&, sr::RenderTarget&, sr::FrameStats&)>;
+
+// 单 mesh + 单状态的一次 draw（立方体/大三角形/共面四边形）。引用捕获：mesh 与 vu 必须活到
+// 场景被调用完（都在用例的栈上）。
+SceneFn meshScene(const sr::Mesh& m, const sr::VertexUniforms& vu) {
+    return [&m, &vu](sr::RenderBackend& be, sr::RenderTarget& rt, sr::FrameStats& s) {
+        const sr::PipelineState st = makeParityState(rt, s, vu);
+        be.draw(m, st);
+    };
+}
+
 // 逐字节比较一块缓冲；不等时报出**首差像素坐标**（变异取证要它）。elemSize：color/depth=4、
 // overdraw=1。走调用方自己的裸内存（不是视图读法），钉的是"增量落在了这块内存"。
 void compareBytes(const void* a, const void* b, size_t bytes, size_t elemSize, int w,
@@ -122,8 +165,40 @@ void compareBytes(const void* a, const void* b, size_t bytes, size_t elemSize, i
     }
 }
 
-// 同一 mesh + 同一状态配置，分别跑 A 与 B@1，比较三块缓冲与 12 个计数字段。
-void expectParity(const sr::Mesh& m, const sr::VertexUniforms& vu, int w, int h, const char* label) {
+// 12 个计数字段逐个相等（7 三角形 + 4 片元 + interpClampedCount）。计时字段不参与。
+// 用一张带名字的表而不是 12 行 SR_ASSERT_EQ：参数化成"8 夹具 × 3 线程数 = 24 次运行"之后，
+// 只印表达式与两个值的红行定位不到是哪一档线程数、哪个夹具（Task 4.3 只有 6 次运行且固定
+// B@1，用不着）。消息格式与 compareBytes 同一房风（reportFailure + 自带标签的整句）。
+void expectCountsEqual(const sr::FrameStats& sa, const sr::FrameStats& sb, const std::string& tag) {
+    const struct Field {
+        const char* name;
+        int64_t a;
+        int64_t b;
+    } fields[] = {
+        {"drawCalls", sa.drawCalls, sb.drawCalls},
+        {"trianglesSubmitted", sa.trianglesSubmitted, sb.trianglesSubmitted},
+        {"trianglesClippedOut", sa.trianglesClippedOut, sb.trianglesClippedOut},
+        {"trianglesDegenerate", sa.trianglesDegenerate, sb.trianglesDegenerate},
+        {"trianglesBackfaceCulled", sa.trianglesBackfaceCulled, sb.trianglesBackfaceCulled},
+        {"trianglesRasterized", sa.trianglesRasterized, sb.trianglesRasterized},
+        {"trianglesOffscreen", sa.trianglesOffscreen, sb.trianglesOffscreen},
+        {"fragmentsCovered", sa.fragmentsCovered, sb.fragmentsCovered},
+        {"fragmentsWritten", sa.fragmentsWritten, sb.fragmentsWritten},
+        {"fragmentsDepthRejected", sa.fragmentsDepthRejected, sb.fragmentsDepthRejected},
+        {"fragmentsShaded", sa.fragmentsShaded, sb.fragmentsShaded},
+        {"interpClampedCount", sa.interpClampedCount, sb.interpClampedCount},
+    };
+    for (const Field& f : fields) {
+        if (f.a == f.b) continue;
+        char msg[256];
+        std::snprintf(msg, sizeof msg, "%s %s  实际 %lld  期望 %lld", tag.c_str(), f.name, f.a, f.b);
+        srtest::reportFailure(__FILE__, __LINE__, msg);
+    }
+}
+
+// 同一场景函数，分别跑 A 与 B@threads，比较三块缓冲与 12 个计数字段。
+// threads：1 / 2 / 0（0 = hardware_concurrency，池内归一化，兜底 ≥1）。
+void expectParity(const SceneFn& scene, int w, int h, unsigned threads, const char* label) {
     Canvas ca{w, h}, cb{w, h};
     std::vector<uint8_t> oda(static_cast<size_t>(w) * h, 0), odb(static_cast<size_t>(w) * h, 0);
     ca.rt.overdraw = sr::OverdrawTarget{oda.data(), w, h};
@@ -134,18 +209,24 @@ void expectParity(const sr::Mesh& m, const sr::VertexUniforms& vu, int w, int h,
     cb.rt.depth.clear();
 
     sr::FrameStats sa, sb;
-    auto sta = makeParityState(ca, sa, vu);
-    auto stb = makeParityState(cb, sb, vu);
     sr::BackendA a;
     sr::BackendB b;
-    b.setThreads(1);   // 本任务固定 1：parallelFor 内联，B@1 与 A 只差分箱（spec §3.1）
-    a.draw(m, sta);
-    b.draw(m, stb);
+    b.setThreads(threads);
+    scene(a, ca.rt, sa);
+    scene(b, cb.rt, sb);
+    // 失败信息里的标签带上线程数：三档线程数跑的是同一条用例，红了要知道是哪一档。
+    const std::string tag =
+        std::string(label) + "@" + (threads == 0 ? std::string("all") : std::to_string(threads));
 
     // 牙齿：两侧都真的画了东西（B 全空则下面 memcmp 必红，这条把"空转"单独点名）。
     SR_ASSERT(sa.fragmentsWritten > 0);
     SR_ASSERT(sb.fragmentsWritten > 0);
-    // 分箱真的发生了：格数 == 网格 tile 数、条目总数 > 0。
+    // setThreads 的承诺：池建好后 threads() 报的是 **worker 数**（0 = auto ⇒ hardware_concurrency，
+    // 探测不到时兜底 1）。--threads 0 "用满逻辑核"这条 CLI 承诺在 backend 层就钉在这里。
+    const unsigned expectThreads =
+        threads == 0 ? std::max(1u, std::thread::hardware_concurrency()) : threads;
+    SR_ASSERT_EQ(b.threads(), expectThreads);
+    // 分箱真的发生了：格数 == 网格 tile 数、条目总数 > 0（读的是**最后一次** draw call 的分箱）。
     const int expectTiles = ((w + sr::kTileSizePx - 1) / sr::kTileSizePx) *
                             ((h + sr::kTileSizePx - 1) / sr::kTileSizePx);
     SR_ASSERT_EQ(b.lastTileEntryCounts().size(), expectTiles);
@@ -154,56 +235,52 @@ void expectParity(const sr::Mesh& m, const sr::VertexUniforms& vu, int w, int h,
     SR_ASSERT(entries > 0);
 
     // 三块缓冲逐字节。depth 用 memcmp（float 的 == 对 NaN/−0.0 有坑，memcmp 更严格）。
-    compareBytes(ca.colorMem.data(), cb.colorMem.data(), ca.colorMem.size(), 4, w, "color", label);
+    compareBytes(ca.colorMem.data(), cb.colorMem.data(), ca.colorMem.size(), 4, w, "color", tag.c_str());
     compareBytes(ca.depthMem.data(), cb.depthMem.data(), ca.depthMem.size() * sizeof(float),
-                 sizeof(float), w, "depth", label);
-    compareBytes(oda.data(), odb.data(), oda.size(), 1, w, "overdraw", label);
+                 sizeof(float), w, "depth", tag.c_str());
+    compareBytes(oda.data(), odb.data(), oda.size(), 1, w, "overdraw", tag.c_str());
 
     // 12 个计数字段完全相等（7 三角形 + 4 片元 + interpClampedCount）。计时字段不参与。
-    SR_ASSERT_EQ(sa.drawCalls, sb.drawCalls);
-    SR_ASSERT_EQ(sa.trianglesSubmitted, sb.trianglesSubmitted);
-    SR_ASSERT_EQ(sa.trianglesClippedOut, sb.trianglesClippedOut);
-    SR_ASSERT_EQ(sa.trianglesDegenerate, sb.trianglesDegenerate);
-    SR_ASSERT_EQ(sa.trianglesBackfaceCulled, sb.trianglesBackfaceCulled);
-    SR_ASSERT_EQ(sa.trianglesRasterized, sb.trianglesRasterized);
-    SR_ASSERT_EQ(sa.trianglesOffscreen, sb.trianglesOffscreen);
-    SR_ASSERT_EQ(sa.fragmentsCovered, sb.fragmentsCovered);
-    SR_ASSERT_EQ(sa.fragmentsWritten, sb.fragmentsWritten);
-    SR_ASSERT_EQ(sa.fragmentsDepthRejected, sb.fragmentsDepthRejected);
-    SR_ASSERT_EQ(sa.fragmentsShaded, sb.fragmentsShaded);
-    SR_ASSERT_EQ(sa.interpClampedCount, sb.interpClampedCount);
+    expectCountsEqual(sa, sb, tag);
 
     // spec D9 的 A 列：A 的 msRasterCpu **等于** msRaster，不是"约等于"——raster 段的同一次
     // lap 得到的同一个 double 被同时加进两个字段（两者都从 0.0 出发、加的次数与顺序相同）
     // ⇒ 逐位相同，所以这里用 == 而不是容差比较。
     SR_ASSERT(sa.msRasterCpu == sa.msRaster);
 
-    // 线程数=1 时 msRasterCpu（Σ 各 tile raster 墙钟）≈ msRaster（tile pass 墙钟）：
-    // 各 tile 的 lap 是 parallelFor 墙钟窗口内互不相交的子区间 ⇒ cpu ≤ wall；又因 tile
-    // 任务几乎占满窗口（view 构造/循环开销占比小）⇒ cpu ≥ 0.5×wall。这是"并行度口径自洽"
-    // 的可断言关系（spec D9）；N 线程下 cpu ≈ N×wall 留给 Task 4.4。
-    SR_ASSERT(sb.msRasterCpu <= sb.msRaster * 1.05 + 1e-9);
-    SR_ASSERT(sb.msRasterCpu >= sb.msRaster * 0.5);
-    std::printf("[parity] %s %dx%d msRaster=%.6f msRasterCpu=%.6f\n",
-                label, w, h, sb.msRaster, sb.msRasterCpu);
+    // 计时自洽（spec D9）：msRasterCpu = Σ 各 tile raster 墙钟，msRaster = tile pass 墙钟。
+    // 上界由线程池的**实际最大并发度**决定（读 thread_pool.h 的 parallelFor，不凭印象）：
+    // [0, tileCount) 被切成 chunks = min(tileCount, workerCount()) 块，前 chunks-1 块投给 worker
+    // （一个 worker 同时只跑一个任务），最后一块由调用者线程自己跑 ⇒ 任一时刻至多 chunks 个 tile
+    // 在跑；每个 tile 的秒表区间又整个落在 rasterWall 的窗口之内 ⇒ Σ tile 墙钟 ≤ 窗口 × chunks。
+    // 1.05 是 B@1 那条断言原有的时钟噪声余量，1e-9 兜浮点。下界只要求 > 0：Task 4.3 的
+    // `>= 0.5×msRaster`（"tile 任务几乎占满窗口"）在小夹具被抢占时会偶发翻红（4.3 评审 Minor 1），
+    // N 线程下 cpu ≈ N×wall 更没有固定比例可钉。"并行度是否被吃到"由 --bench 的 rasterCpu 列
+    // 看数字，不靠一条会闪红的断言。
+    // 夹具里每个 draw call 用的是同一个 target ⇒ 同一个网格 ⇒ chunks 逐次相同，多 draw call
+    // （twomats ×3、dense ×8）时把各次的墙钟与 Σ 各自相加后不等式仍然成立。
+    const int tiles = static_cast<int>(b.lastTileEntryCounts().size());
+    const int maxConcurrent = std::min(tiles, static_cast<int>(b.threads()));
+    SR_ASSERT(sb.msRasterCpu > 0.0);
+    SR_ASSERT(sb.msRasterCpu <= sb.msRaster * static_cast<double>(maxConcurrent) * 1.05 + 1e-9);
 }
 
 }  // namespace
 
-SR_TEST(backend_b_at_one_thread_matches_a_byte_for_byte) {
+SR_TEST(backend_b_matches_a_byte_for_byte_at_every_thread_count) {
+    // 线程数矩阵：1（内联）/ 2（调用者 + 1 worker）/ 0（auto = hardware_concurrency）。
+    const unsigned threadMatrix[] = {1u, 2u, 0u};
+
     // 夹具 1：程序立方体（applyPositionColors），golden 姿态。两个分辨率都含边界 tile 不满：
     // 320×180 ⇒ 10×6 网格、末行高 20；160×90 ⇒ 5×3 网格、末行高 26。
     sr::Mesh cube = sr::makeCube(sr::kGoldenCubeSize, true);
     sr::applyPositionColors(cube);
-    expectParity(cube, goldenVu(320, 180), 320, 180, "cube");
-    expectParity(cube, goldenVu(160, 90), 160, 90, "cube");
 
     // 夹具 2：跨多 tile 的大三角形。160×90 与 100×70（后者两轴都不满，抓 x/y 双向边界错）。
     const sr::Mesh tri = bigTriangle();
-    expectParity(tri, identityVu(), 160, 90, "bigtri");
-    expectParity(tri, identityVu(), 100, 70, "bigtri");
 
-    // 夹具 3：两个共面四边形、后画者赢——顺序变异的唯一落点（Review Focus 2）。
+    // 夹具 3：两个共面四边形、后画者赢——slot 顺序变异的唯一落点（Review Focus 2；Task 4.4
+    // 实测：8 夹具 × 3 线程数下反转 slot 顺序，只有它红）。
     // 先单独证明这个夹具真的行使了重叠与 tie-break：A 的中心像素 == 后画色（绿）、
     // overdraw == 2（两层都覆盖）、深度拒绝 == 0（共面 ⇒ `<=` 全过）。没有这条，
     // "顺序变异红"可能只是夹具恰好有差异，而不是顺序本身可观测。
@@ -215,7 +292,7 @@ SR_TEST(backend_b_at_one_thread_matches_a_byte_for_byte) {
         c.rt.color.clear(kBg);
         c.rt.depth.clear();
         sr::FrameStats s;
-        auto st = makeParityState(c, s, identityVu());
+        const sr::PipelineState st = makeParityState(c.rt, s, identityVu());
         sr::BackendA a;
         a.draw(quads, st);
         const uint32_t green = sr::encodeSRGB(sr::LinearColor{0, 1, 0});
@@ -225,6 +302,190 @@ SR_TEST(backend_b_at_one_thread_matches_a_byte_for_byte) {
         SR_ASSERT_EQ(c.rt.overdraw.read(40, 60), 2);          // 两层都覆盖 ⇒ 顺序可观测
         SR_ASSERT_EQ(s.fragmentsDepthRejected, 0);            // 共面 ⇒ 无深度拒绝
     }
-    expectParity(quads, identityVu(), 160, 90, "coplanar");
-    expectParity(quads, identityVu(), 320, 180, "coplanar");
+
+    // 夹具 4：twomats.obj（三组材质 ⇒ DC=3 ⇒ 三次分箱 + 三次屏障）。载入路径与 test_model.cpp
+    // 同一写法（SR_SOURCE_DIR 由 CMake 注入）；姿态/采样用 golden 的那一份，FS 走 drawModel
+    // 默认的 texturedFS（带 mip 的三线性采样，贴图路径也进 parity）。
+    sr::LoadedModel twomats;
+    {
+        std::string err;
+        const std::filesystem::path obj =
+            std::filesystem::path(SR_SOURCE_DIR) / "assets" / "obj" / "twomats.obj";
+        const bool ok = sr::loadModel(obj, twomats, err);
+        SR_ASSERT(ok);
+        if (!ok) {
+            std::printf("[parity] twomats 加载失败: %s\n", err.c_str());
+            return;   // 模型为空时后面的比较全是噪声，先收场
+        }
+        SR_ASSERT_EQ(twomats.model.groups.size(), 3);
+    }
+    const SceneFn objScene = [&twomats](sr::RenderBackend& be, sr::RenderTarget& rt,
+                                        sr::FrameStats& s) {
+        sr::FragmentUniforms base;
+        base.baseColor = sr::LinearColor{1, 1, 1};   // drawModel 按组覆写成线性 Kd
+        base.sampler = sr::goldenSampler();
+        sr::drawModel(be, twomats, rt, goldenVu(rt.color.width, rt.color.height), base, &s);
+        SR_ASSERT_EQ(s.drawCalls, 3);   // 夹具存在的理由：三组 ⇒ 三次分箱 + 三次屏障
+    };
+
+    // 夹具 5：密集同心壳（生产函数 renderDenseScene，DC=8、overdraw≈8）。小预算 1600：
+    // 实测提交 1568 个三角形（−2.0%，makeDenseShells 的取整锯齿，见 dense_scene.h 承诺 (1)）。
+    const SceneFn denseScene = [](sr::RenderBackend& be, sr::RenderTarget& rt, sr::FrameStats& s) {
+        sr::renderDenseScene(1600, rt, &s, be);
+        SR_ASSERT_EQ(s.drawCalls, sr::kDenseShells);   // 夹具存在的理由：8 次分箱 + 8 次屏障
+    };
+
+    for (const unsigned threads : threadMatrix) {
+        expectParity(meshScene(cube, goldenVu(320, 180)), 320, 180, threads, "cube");
+        expectParity(meshScene(cube, goldenVu(160, 90)), 160, 90, threads, "cube");
+        expectParity(meshScene(tri, identityVu()), 160, 90, threads, "bigtri");
+        expectParity(meshScene(tri, identityVu()), 100, 70, threads, "bigtri");
+        expectParity(meshScene(quads, identityVu()), 160, 90, threads, "coplanar");
+        expectParity(meshScene(quads, identityVu()), 320, 180, threads, "coplanar");
+        expectParity(objScene, 160, 90, threads, "twomats");
+        expectParity(denseScene, 160, 90, threads, "dense");
+    }
+}
+
+// R-P34：`--bench` 打印的 "bin entries N / tiles M" 描述的是**最后一次 drawRange**，早退的
+// 那次也算。这条钉住访问器的契约——早退路径（无目标 / 空索引数组）必须把分箱快照归零，
+// 否则 `runOffscreen` 打印的是**上一次** draw call 的分箱，标签就成了撒谎。
+// 三种"上一次"必须可区分：
+//   正常 draw        ⇒ entries > 0、tiles == 网格 tile 数（分箱有货）
+//   空索引区间       ⇒ entries == 0、tiles == 网格 tile 数（分箱全空——网格是真的建了的）
+//   早退（无目标/空索引数组）⇒ entries == 0、tiles == 0（根本没有分箱）
+// A 下没有分箱，--bench 打印 n/a 而不是 0（"没有分箱"与"分箱全空"不是同一个数字）。
+SR_TEST(backend_b_bin_snapshot_describes_the_last_draw_call) {
+    constexpr int kW = 160, kH = 90;   // 5×3 = 15 个 tile
+    constexpr int kExpectTiles = 15;
+    Canvas c{kW, kH};
+    c.rt.color.clear(kBg);
+    c.rt.depth.clear();
+    sr::FrameStats s;
+    sr::BackendB b;
+    b.setThreads(2);
+    const sr::Mesh tri = bigTriangle();
+    const sr::PipelineState st = makeParityState(c.rt, s, identityVu());
+    const auto sumCounts = [&b]() {
+        int64_t sum = 0;
+        for (const uint32_t n : b.lastTileEntryCounts()) sum += n;
+        return sum;
+    };
+
+    b.draw(tri, st);
+    SR_ASSERT_EQ(b.lastTileCount(), kExpectTiles);
+    SR_ASSERT_EQ(b.lastTileEntryCounts().size(), kExpectTiles);
+    SR_ASSERT(b.lastBinEntryCount() > 0);
+    // 单一真源：总数就是逐 tile 数组之和——--bench 打印的 N 读的是 entryCount()，不许在别处另算。
+    SR_ASSERT_EQ(b.lastBinEntryCount(), sumCounts());
+
+    // 空索引区间：drawRange 走的是正常路径（目标有效、索引数组非空），只是区间里有 0 个三角形
+    // ⇒ bin 照常 begin，网格有 15 个 tile、条目 0 个。
+    b.drawRange(tri, st, 0, 0);
+    SR_ASSERT_EQ(b.lastBinEntryCount(), 0);
+    SR_ASSERT_EQ(b.lastTileCount(), kExpectTiles);
+    SR_ASSERT_EQ(sumCounts(), 0);
+
+    // 再画一次：证明上面那次"空分箱"没有把容器弄坏。
+    b.draw(tri, st);
+    SR_ASSERT_EQ(b.lastTileCount(), kExpectTiles);
+    SR_ASSERT(b.lastBinEntryCount() > 0);
+
+    // 早退路径一：target == nullptr。
+    sr::PipelineState noTarget = st;
+    noTarget.target = nullptr;
+    b.drawRange(tri, noTarget, 0, 3);
+    SR_ASSERT_EQ(b.lastBinEntryCount(), 0);
+    SR_ASSERT_EQ(b.lastTileCount(), 0);
+    SR_ASSERT(b.lastTileEntryCounts().empty());
+
+    // 早退路径二：索引数组为空（draw() 整网格入口）。
+    b.draw(sr::Mesh{}, st);
+    SR_ASSERT_EQ(b.lastBinEntryCount(), 0);
+    SR_ASSERT_EQ(b.lastTileCount(), 0);
+    SR_ASSERT(b.lastTileEntryCounts().empty());
+}
+
+// setThreads 的契约（Task 4.4：真的重建池，且懒建）：改线程数之后，下一次 drawRange 用的是
+// **新**池；setThreads 本身不起线程。两个变异各自红在不同的断言：
+//   - 忘了 `pool_.reset()`（只记请求值）⇒ 池沿用旧 worker 数 ⇒ 第一次 draw 后的 4 仍绿、
+//     改成 2 之后 `threads()` 停在 4 ⇒ 红；
+//   - 退回 Task 4.3 的"setThreads 里立刻建池"⇒ `setThreads(0)` 之后、draw 之前读到的是
+//     hardware_concurrency 而不是请求值 0 ⇒ 红（懒建也是 `--backend a` 启动时那次无条件
+//     setThreads 不白起一池线程的前提）。
+SR_TEST(backend_b_set_threads_rebuilds_the_pool_on_the_next_draw) {
+    Canvas c{32, 32};   // 1 个 tile：画什么都只跑一条 tile 任务，这条只关心池
+    c.rt.color.clear(kBg);
+    c.rt.depth.clear();
+    sr::FrameStats s;
+    sr::BackendB b;
+    const sr::Mesh tri = bigTriangle();
+    const sr::PipelineState st = makeParityState(c.rt, s, identityVu());
+
+    // 池未建：threads() 报请求值。
+    b.setThreads(4);
+    SR_ASSERT_EQ(b.threads(), 4);
+    b.draw(tri, st);
+    SR_ASSERT_EQ(b.threads(), 4);   // 池已建：报 worker 数
+
+    // 改线程数：旧池被丢掉（析构 join），新池在**下一次** drawRange 才建。
+    b.setThreads(2);
+    SR_ASSERT_EQ(b.threads(), 2);
+    b.draw(tri, st);
+    SR_ASSERT_EQ(b.threads(), 2);
+
+    // 0 = auto：未建池时如实报 0，建池后才是 hardware_concurrency（探测不到时兜底 1）。
+    b.setThreads(0);
+    SR_ASSERT_EQ(b.threads(), 0);
+    b.draw(tri, st);
+    SR_ASSERT_EQ(b.threads(), std::max(1u, std::thread::hardware_concurrency()));
+}
+
+// spec D9：B 的四段仍在**同一条时间轴**上。msVertex/msClip/msSetup 是几何阶段同一只秒表的 lap，
+// msRaster 是 tile pass 的墙钟（join 前后各读一次，**不是** Σ 线程时间）⇒ 四段之和 ≤ msTotal，
+// 比值 ∈ [0.5, 1.05]——与 A 的 stage_timers_partition_the_total 同一口径。那条只构造 BackendA、
+// 不覆盖 B（Task 4.4 的 brief Step 5 变异③ 先核实了这一点），所以 B 的版本落在本文件。
+//
+// 牙齿（变异③：把 msRaster 写成 Σ per-tile）：N≥2 时 raster 段变成 N 条时间轴的和，
+// 比值 ≈ (几何 + N×墙钟) / 总 > 1.05 ⇒ 红。N=1 时各 tile 区间首尾相接、Σ ≈ 墙钟，**抓不到**
+// ——所以矩阵里必须有 N≥2，而且每次 draw 的 tile pass 要足够重，线程唤醒延迟才不会把并行重叠
+// 抹平：夹具用密集壳 320×180（60 个 tile、8 次 draw call），不用立方体 160×90（Debug 下一次
+// draw 的 raster 只有 0.1–0.2 ms，R84 的"重复到 msTotal ≥ 2.0ms"凑得够时间、凑不出重叠）。
+SR_TEST(b_stage_timers_partition_the_total) {
+    constexpr int kW = 320, kH = 180;
+    constexpr int kBudget = 1600;
+    constexpr double kMinTotalMs = 2.0;   // R84：计时断言的前提（单次 draw 的 lap 可能小于时钟分辨率）
+    for (const unsigned threads : {1u, 2u, 0u}) {
+        Canvas c{kW, kH};
+        c.rt.color.clear(kBg);
+        sr::FrameStats stats;
+        sr::BackendB b;
+        b.setThreads(threads);
+
+        // 先用一次 1×1 网格的小 draw 把池建起来，再清零统计：第一次 drawRange 懒建池，线程创建
+        // 的时间落在 msTotal 里却不属于四段中的任何一段（那是"建池"不是"分阶段"），不该进这条
+        // 用例的账。B 的池与 target 无关，所以这一步用一个顺手的小画布即可。
+        {
+            Canvas warm{1, 1};
+            warm.rt.color.clear(kBg);
+            warm.rt.depth.clear();
+            sr::FrameStats warmStats;
+            b.draw(bigTriangle(), makeParityState(warm.rt, warmStats, identityVu()));
+        }
+        stats.reset();
+
+        // 每次 renderDenseScene = 8 次 drawRange（8 层壳各一次分箱 + 一次屏障），stats 跨次累加。
+        for (int i = 0; i < 100000 && stats.msTotal < kMinTotalMs; ++i) {
+            sr::renderDenseScene(kBudget, c.rt, &stats, b);
+        }
+        SR_ASSERT(stats.msTotal >= kMinTotalMs);
+        SR_ASSERT(stats.msVertex > 0.0);
+        SR_ASSERT(stats.msClip > 0.0);
+        SR_ASSERT(stats.msSetup > 0.0);
+        SR_ASSERT(stats.msRaster > 0.0);
+        const double sum = stats.msVertex + stats.msClip + stats.msSetup + stats.msRaster;
+        const double ratio = sum / stats.msTotal;
+        SR_ASSERT(ratio >= 0.5);
+        SR_ASSERT(ratio <= 1.05);
+    }
 }

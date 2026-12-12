@@ -32,6 +32,7 @@
 #include "loader/obj_scene.h"  // renderObjGoldenScene（M5.7 锚 3 的场景函数）
 #include "loader/tga_writer.h"
 #include "math/transform.h"
+#include "render/backend_b.h"     // M8.4：BackendB（--backend b）
 #include "render/builtin_shaders.h"
 #include "render/color.h"
 #include "render/render_backend.h"
@@ -68,6 +69,19 @@ sr::DebugViewSink g_sink;       // 帧末 sink：view 每帧由 planView 写入�
 // 'V' 循环：color → depth → gray → normal → overdraw（M6.5 建循环，M7.9 的 %5 加进 OVERDRW）。
 // 状态是 ViewMode 而不是 sink.view —— normal 根本不是 sink（它是 FS 视图），旧枚举装不下它（D23）。
 app::ViewMode g_viewMode = app::ViewMode::Color;
+
+// M8.4：后端选择。默认 A（标量逐像素）——默认路径一个字节都不动；`--backend b` 选 B
+// （分箱 + tile pass），线程数由 `--threads` 给（0 = 用满逻辑核）。与 g_viewMode 同一层级：
+// **单线程应用状态**，只在 renderFrame 之前改（runOffscreen / runWindow 落初值）。
+// 窗口里运行期按键切换后端/线程数是 M8.6 的 N 键，本任务不做。
+enum class BackendKind { A, B };
+BackendKind g_backendKind = BackendKind::A;
+unsigned g_threadCount = 0;   // --threads 的值，原样交给 BackendB::setThreads（0 = auto）
+
+// 两个后端各一个实例、跨帧存活：BackendB 的线程池与分箱缓冲都要复用（每帧重建线程的代价
+// 与帧预算同量级）。renderFrame 按 g_backendKind 选一个引用去提交（每 draw call 仍只有一次虚派发）。
+sr::BackendA g_backendA;
+sr::BackendB g_backendB;
 
 // M7 的两个应用开关。默认全关：关掉的画面逐字节等于 M6（§7 的硬验收），
 // 而离屏基线帧那条锚就是它的机器证据。
@@ -156,7 +170,10 @@ void renderFrame(sr::RenderTarget& target, float phase, const std::string& statu
     }
 
     sr::FrameStats stats;
-    static sr::BackendA backend;
+    // M8.4：按 g_backendKind 选后端（默认 A）。两个实例在命名空间级（见上）。
+    sr::RenderBackend& backend = (g_backendKind == BackendKind::B)
+        ? static_cast<sr::RenderBackend&>(g_backendB)
+        : static_cast<sr::RenderBackend&>(g_backendA);
     // M6.6（Ruling 97）：uniforms 的矩阵 + 光照指针由 prepareFrameUniforms 从 scene 单一真源
     // 组装（vu.lights == fu.lights == &scene.rig，可单测）。物体不自转：旋转在轨道相机，
     // model 恒单位阵；near/far 来自 SceneState（fit 写入），fov 与 refit 同一常量（P24）。
@@ -348,6 +365,10 @@ int runOffscreen(const app::AppOptions& o) {
     g_wireframe = o.wireframe;
     g_showTiming = o.timing;
     g_showBackfaces = o.backfaces;   // 只作用 fallback-cube：drawModel 用默认 cull（设计 §8 Q2）
+    // M8.4：后端与线程数（与窗口同一套初值）。setThreads 只记下请求值，池在第一次 drawRange 懒建。
+    g_backendKind = (o.backend == "b") ? BackendKind::B : BackendKind::A;
+    g_threadCount = static_cast<unsigned>(o.threads);
+    g_backendB.setThreads(g_threadCount);
     auto surface = app::createOffscreenSurface(o.width, o.height);
     sr::RenderTarget& target = surface->target();
 
@@ -417,14 +438,27 @@ int runOffscreen(const app::AppOptions& o) {
         // ms* 字段现在由 drawRange 写入。注意口径：这里的 total 是 **drawRange 时间**
         // （四段划分它），上面 [offscreen] 行的平均是**整帧**时间（含 clear/HUD/sink）。
         // 构建配置由上一行的 buildInfoString() 归因（性能数字必须能归因到具体构建）。
+        // M8.4（spec D9）：rasterCpu = Σ 各 tile（各线程）的 raster 墙钟，是聚合 CPU 时间而不是
+        // 墙钟；rasterCpu / raster ≈ 有效并行度。
         const double n = static_cast<double>(o.frames);
-        std::printf("[bench] ms/帧: VS %.3f  clip %.3f  setup %.3f  raster %.3f  total %.3f"
-                    "  |  三角形/帧 %.0f  着色片元/帧 %.0f  DC/帧 %.0f\n",
+        std::printf("[bench] ms/帧: VS %.3f  clip %.3f  setup %.3f  raster %.3f  rasterCpu %.3f"
+                    "  total %.3f"
+                    "  |  三角形/帧 %.0f  着色片元/帧 %.0f  DC/帧 %.0f",
                     benchStats.msVertex / n, benchStats.msClip / n, benchStats.msSetup / n,
-                    benchStats.msRaster / n, benchStats.msTotal / n,
+                    benchStats.msRaster / n, benchStats.msRasterCpu / n, benchStats.msTotal / n,
                     static_cast<double>(benchStats.trianglesSubmitted) / n,
                     static_cast<double>(benchStats.fragmentsShaded) / n,
                     static_cast<double>(benchStats.drawCalls) / n);
+        // R-P4：分箱两列——读的是 BackendB 的快照（条目总数 = TileBin::entryCount()、tile 数 =
+        // TileBin::tileCount()），口径是**最后一次 draw call** 的分箱（不是整帧平均：每 draw call
+        // 一次分箱 + 一次屏障，跨 draw call 的分箱没有"平均"可言）。A 下没有分箱：打印 n/a，
+        // 不许编一个 0——那会把"没有分箱"与"分箱全空"混成同一个数字。
+        if (g_backendKind == BackendKind::B) {
+            std::printf("  |  末次 draw call: bin entries %d / tiles %d\n",
+                        g_backendB.lastBinEntryCount(), g_backendB.lastTileCount());
+        } else {
+            std::printf("  |  末次 draw call: bin entries n/a / tiles n/a（Backend A 不分箱）\n");
+        }
     }
     return 0;
 }
@@ -435,9 +469,6 @@ int runWindow(const app::AppOptions& o) {
     if (surface == nullptr) {
         std::printf("[错误] 无法创建窗口: %s\n", err.c_str());
         return 1;
-    }
-    if (o.backend == "b") {
-        std::printf("[提示] --backend b 要到 M8 才存在，现在总是用标量后端 a。\n");
     }
     std::printf("[window] %s — %dx%d\n", sr::buildInfoString(), o.width, o.height);
     std::printf("[window] P=暂停 O=单步 S=截图 V=视图 Esc=退出\n");
@@ -459,6 +490,10 @@ int runWindow(const app::AppOptions& o) {
     g_wireframe = o.wireframe;
     g_showTiming = o.timing;
     g_showBackfaces = o.backfaces;   // 只作用 fallback-cube：drawModel 用默认 cull（设计 §8 Q2）
+    // M8.4：后端与线程数（与离屏同一套初值）。
+    g_backendKind = (o.backend == "b") ? BackendKind::B : BackendKind::A;
+    g_threadCount = static_cast<unsigned>(o.threads);
+    g_backendB.setThreads(g_threadCount);
     app::SceneState scene;
     scene.camera.yaw = o.yaw;
     scene.camera.pitch = o.pitch;

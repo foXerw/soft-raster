@@ -12,7 +12,8 @@ namespace sr {
 
 void BackendB::setThreads(unsigned n) {
     requested_ = n;
-    pool_ = std::make_unique<ThreadPool>(n);   // n==0 ⇒ hardware_concurrency（池内归一化）
+    pool_.reset();   // 丢掉旧池（析构 join 全部 worker；parallelFor 是屏障，此刻没有活儿在跑）；
+                     // 新池在下次 drawRange 懒建。n==0 ⇒ hardware_concurrency（池内归一化）
 }
 
 unsigned BackendB::threads() const {
@@ -20,7 +21,17 @@ unsigned BackendB::threads() const {
 }
 
 const std::vector<uint32_t>& BackendB::lastTileEntryCounts() const {
-    return bin_.tileEntryCounts();
+    // 早退的 draw call 没有分箱：给一份空数组，而不是 bin_ 里上一次 draw call 留下的那份。
+    static const std::vector<uint32_t> kNoBins;
+    return binned_ ? bin_.tileEntryCounts() : kNoBins;
+}
+
+int BackendB::lastBinEntryCount() const {
+    return binned_ ? bin_.entryCount() : 0;
+}
+
+int BackendB::lastTileCount() const {
+    return binned_ ? bin_.tileCount() : 0;
 }
 
 void BackendB::drawRange(const Mesh& mesh, const PipelineState& state,
@@ -28,6 +39,9 @@ void BackendB::drawRange(const Mesh& mesh, const PipelineState& state,
     FrameStats* stats = state.stats;
     // drawCalls 数的是提交，放在早退之前（与 A 原位一致）：空区间/无目标也是一次 draw call。
     bump(stats, &FrameStats::drawCalls);
+    // 先把分箱快照置为"没有"：早退的这次 drawRange 也是"上一次 drawRange"（R-P34），
+    // 走到 bin_.begin 之后才置回 true。
+    binned_ = false;
     if (state.target == nullptr || mesh.indices.empty()) return;
     RenderTarget& target = *state.target;
 
@@ -46,6 +60,7 @@ void BackendB::drawRange(const Mesh& mesh, const PipelineState& state,
     // grid 只写 setup.tileRange。tile pass 不重算任何 setup 数字，只用 extent∩tileRect 限循环。
     const TileGrid grid = TileGrid::forTarget(target.color.width, target.color.height);
     bin_.begin(grid, state);
+    binned_ = true;   // 这一次 draw call 真的分箱了（哪怕区间里有 0 个三角形）
     geometryPass(mesh, state, begin, end, grid, stage,
                  [&](const TriangleSetup& setup, const PipelineState&) {
         bin_.push(setup);   // push 自己按 grid_.rangeOf(setup.extent) 分箱（R-P30，不读 tileRange）
