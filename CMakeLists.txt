@@ -58,6 +58,7 @@ add_library(soft_raster_core STATIC
   src/render/backend_b.cpp   # M8.4：tiled 后端（分箱 + tile pass）；geometry_pass.h 是 header-only，不加 .cpp 条目
   src/render/backend_c.cpp   # M9：tiled + 8×8 微 tile 的 SIMD 后端
   src/render/simd_pixel.cpp  # M9：SSE2 覆盖/深度/属性（Task 6 的 AVX2 只编译本 TU）
+  src/render/ssaa.cpp        # M10：线性 box resolve + 内部/输出双目标（无 Win32）
 )
 target_include_directories(soft_raster_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(soft_raster_core PUBLIC Threads::Threads)
@@ -180,6 +181,7 @@ if(SR_BUILD_TESTS)
     tests/unit/test_tile_bin.cpp   # M8.4：分箱容器的保序/不漏/不重（同样必须手工列，理由同上）
     tests/unit/test_flat_scene.cpp   # M9：--flat 分层四边形夹具（同样必须手工列，理由同上）
     tests/unit/test_simd_pixel.cpp   # M9：SSE2 覆盖/深度 vs 标量（同样必须手工列，理由同上）
+    tests/unit/test_ssaa.cpp         # M10：线性 resolve / SsaaTarget 尺寸与别名（同样必须手工列）
     tests/unit/test_backend_parity.cpp   # M8.4：A vs B@1 逐字节 parity（漏列 ⇒ 静默 0 条，Step 4 用 --only 确认真跑）
   )
   target_link_libraries(soft_raster_tests PRIVATE soft_raster_core soft_raster_loader)
