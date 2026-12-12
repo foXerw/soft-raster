@@ -197,7 +197,7 @@ template <class Fn> inline int forEachCoveredPixel(const TriangleGeom& g, Fn&& p
 | 8 | M7 ⑥.4 | tile bin 可视化推后 | D14：M8.6 做 TILEBIN 视图 |
 | 9 | M7 开工前 #1 | `overdraw_target_addresses_by_stride_not_width` 写死 `i < 24` 与两处裸 `2*6+2` | **M8.0 修**：界取 `mem.size()`，下标提成具名常量 |
 | 10 | M7 开工前 #2 | `whollyOutside` 只测两侧 + 防御分支无用例 | 与 #7 同一任务 |
-| 11 | M7 开工前 #3 | overdraw 色阶用例画布写死 16、与 `kOverdrawRampTop` 潜在耦合 | **M8.0 修**：画布宽取 `max(16, kOverdrawRampTop + 2)`，并加一条 `static_assert` 说明耦合方向 |
+| 11 | M7 开工前 #3 | overdraw 色阶用例画布写死 16、与 `kOverdrawRampTop` 潜在耦合 | **M8.0 修**：画布宽取 `max(16, kOverdrawRampTop + 8)`，并加一条 `static_assert` 说明耦合方向 |
 | 12 | M7 顺带 #4 | `pan` 的退化守卫不挡 `+inf` | **M8.6 修**：`camera.h`/`fit.h`/`transform.h` 三处一起换成 `isfinite` 形状（房风一致，不独改一处） |
 | 13 | M7 顺带 #5 | `%5` 魔数 | D14：M8.6（与第 6 档视图同一任务） |
 | 14 | M7 顺带 #6 | 左右键共用单条 `SetCapture` | **M8.6 修**：`ReleaseCapture` 前查 `GetCapture()`，或按键各持捕获；肉眼门复现步骤已在 M7 notes ⑤ |
@@ -224,7 +224,7 @@ template <class Fn> inline int forEachCoveredPixel(const TriangleGeom& g, Fn&& p
 - 每 draw call 一个屏障：DC 很大时退化（D3 已记边界）。
 - 相邻 tile 的 overdraw 计数共享 cache line（32 px 的 uint8 行 = 32 字节 < 64 字节 cache line）⇒ false sharing。形式上无竞争（不同字节 = 不同内存位置），性能上 OVERDRW 是调试路径、不进验收数字。
 - 分箱容器是 `vector<vector<uint32_t>>`（920 个小 vector，跨 draw call 保留 capacity）。counting sort（一遍计数 + 前缀和 + 一遍填充）在 40 万条目下更快，归 M9。
-- `--threads` 大于物理核时不设上限（`hardware_concurrency` 已经含超线程）；超订的后果由表里的数字说话，不加夹取。
+- `--threads` 不按物理核数夹取（`hardware_concurrency` 已经含超线程，超订是刻意保留的测量项），但有 **256** 的硬上限：线程创建失败会让只构造了一半的线程池在析构时 `std::terminate`，而 `--threads 100000` 是一个可达的 CLI 输入 ⇒ 在解析边界拒绝；超订的后果仍由表里的数字说话。
 
 ## 7. 文档交付
 

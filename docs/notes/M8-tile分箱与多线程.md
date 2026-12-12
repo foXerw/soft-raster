@@ -1,8 +1,11 @@
 # M8 — tile 分箱与多线程（进行中）
 
 这一篇的每条数字都是**命令输出的粘贴**（M7 引用计数教训：数字是快照，判据是命令）。
-测量时的树 = `be6af55`（本文件随该树之后的第一个提交入库，其间无代码改动）。
-后续小节（分箱形状、A/B 一致性、观察者效应）由 M8 计划（一）/（二）填入，见文末待补清单。
+§① 基线表的测量树 = `be6af55`（当时本文件随该树之后的第一个提交入库，其间无代码改动）；
+R-P24 的背景整改重测与 ②③ 是同一分支上更晚的提交补入的，各自的数字都带复现命令，别混读成
+一个树的快照。
+②（分箱形状）与 ③（A/B 一致性）已由计划（一）填入；只剩余观察者效应一节留给计划（二），
+见文末待补清单。
 
 ---
 
@@ -497,7 +500,9 @@ tile 局部坐标。它证明的是"局部坐标一旦进了插值/判定，pari
   `msRasterCpu / msRaster ≈ 有效并行度`（`stats.h:52-60`）。A 侧两者**逐位相同**（同一次 lap 的
   同一个 double 加进两个字段，`render_backend.cpp:58-62`）。
 - 消费者：`--bench` 的 `rasterCpu` 列（`src/app/main.cpp:441-444`）；B 下另打末次 draw call 的
-  `bin entries N / tiles M`（`main.cpp:456-460`）。
+  `bin entries N / tiles M`（`main.cpp:456-460`）；**HUD 第 4 行也打印 `CPU` 字段**（M8.5 终审
+  Important 3：`src/app/scene.cpp` 的 `timingHudLine`，与 `--bench` 的 `rasterCpu` 同口径——
+  spec D9 要求它出现在窗口里，而不只在离屏表里）。
 
 ### 唯一一份：`geometry_pass.h` / `pixel_pass.h`
 
@@ -1121,6 +1126,20 @@ e3b881c12c47aa8fc61d045152af3862 *assets/golden/m3_cube.bmp
 7ffdeca771d7cc41a4c60fbb7a347bfc *assets/golden/m6_lit_sphere.bmp
 ```
 
+### 终审修复波后的终值
+
+终审修复波（2026-12-12；`--threads` 256 / `--dense` 2000000 上限、golden 写盘接 B、HUD 第 4 行的
+`CPU` 字段）之后重跑三侧全套与锚，数字如下（命令与逐字输出见
+`.superpowers/sdd/2026-11-30-soft-raster-m8-tiled-mt-core/final-fix-report.md`）：
+
+- 用例数 **MSVC Debug 567 / MSVC Release 566 / g++ 567，失败 0**（相对 564/563/564 各 +3）。
+- 默认离屏帧与 `--backend b --threads 8`（640×360）：都是
+  `4d988faaa4e2541e85ed5e6a2f7ee214`。
+- `--backend a --golden-write-textured` 与 `--backend b --threads 4 --golden-write-textured`
+  都写出 `1f767a114a49d38c454448eec4465d51`；`[golden]` 行分别打印 `后端 a（scalar）` 与
+  `后端 tiled`（这条打印是"写盘路径真的接了后端"的可观察证据）。
+- 三张参考图 md5 与上面只读复核相同，`git status --short assets/` 为空。
+
 ---
 
 ## 交接账分工（spec §4 的 14 行）
@@ -1159,7 +1178,8 @@ e3b881c12c47aa8fc61d045152af3862 *assets/golden/m3_cube.bmp
 
 - **④ 观察者效应重测**：stats 聚合改"每线程一份 + merge"后（`stats.h:9-10` 的预告），
   热路径读时钟次数与 fps 的复测。
-- **⑤ 交接账关闭情况**：spec §10.1 各门与 R-P15/P17/P18/P19/P21a 的逐条销账。
+- **⑤ 交接账关闭情况**：M8 spec §4 的 14 行交接账表逐条销账（R-P15/P17/P18/P19/P21a 是
+  本 spec 的内部编号；上游设计文档的 §10.1 是另一篇的章节，不是这里的账本）。
 
 ②、③ 已在本文件里，不再是待补；spec §4 留给计划（二）的五条（#4、#8、#12、#13、#14）见上面
 "交接账分工"一节。

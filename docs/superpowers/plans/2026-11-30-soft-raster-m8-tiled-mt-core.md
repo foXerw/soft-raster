@@ -34,11 +34,11 @@
 
 规格里隐含、但没有一条快乐路径测试会抓到的六类失败。每行有归属任务与具名测试：
 
-1. **按 tile 局部原点重算 setup ⇒ 边缘像素与 A 差一个**。真 GPU 就是这么做的（M9 的微 tile 也要），但 `f(x,y)=a·x+b·y+c` 平移后 c 变、大坐标下舍入不同，症状是"偶尔一个像素不对"，几乎不可能定位。合理期待：几何只跑一次、坐标永远是全帧的，tile 只限制循环范围。⇒ **Task 4.3 的 `backend_b_at_one_thread_matches_a_byte_for_byte`** + 变异"把插值坐标改成 `lx/ly`"。
+1. **按 tile 局部原点重算 setup ⇒ 边缘像素与 A 差一个**。真 GPU 就是这么做的（M9 的微 tile 也要），但 `f(x,y)=a·x+b·y+c` 平移后 c 变、大坐标下舍入不同，症状是"偶尔一个像素不对"，几乎不可能定位。合理期待：几何只跑一次、坐标永远是全帧的，tile 只限制循环范围。⇒ **Task 4.3 起、Task 4.4 扩成矩阵的 `backend_b_matches_a_byte_for_byte_at_every_thread_count`（矩阵含 B@1）** + 变异"把插值坐标改成 `lx/ly`"。
 2. **bin 顺序不保 ⇒ 深度 `<=` 的"后画者赢"翻转**。症状只在**有重叠**的场景出现（单三角形、无 overdraw 的场景全绿）。合理期待：每个 tile 的 bin 按提交顺序追加、按同序遍历。⇒ **Task 4.2 的 `tile_bin_preserves_submission_order_within_a_tile`** + **Task 5.1 用 8 层同心壳当夹具**（overdraw≈8）+ 变异"反转 bin 遍历顺序"。
 3. **子矩形寻址 off-by-one（global vs local）**。症状是画面被切成错位的方块，或邻居 tile 被啃。合理期待：`x - tileX0` 的减法只写在一处，且有"经 view 写 → 经父缓冲读"的 round-trip 锚。⇒ **Task 2.1 的三条 `*_view_round_trips_into_the_parent_buffer`** + Task 4.3 的整帧 parity。
 4. **per-thread `FrameStats` 漏 merge 或 merge 两次**。症状是 HUD/`--bench` 的计数变成 A 的 1/N 或 N 倍，而**像素全对**——只看图永远抓不到。合理期待：12 个计数字段与 A **完全相等**。⇒ **Task 5.1 的 `parity_counters_match_exactly_across_backends_and_thread_counts`** + 变异"最后一个 tile 的 stats 不 merge"。
-5. **`--dense` 变成休眠旗标，或夹具根本没让 A 失败**。症状是 A/B 表里 A 也过了 15 fps，M8 的验收沦为自说自话（spec §3.8 的算术：单层铺满屏 ≈ 177 ns × 40 万片元 ≈ 16 fps，A 自己就过门）。合理期待：夹具的 overdraw 层级是**机器可查的**，且 A 的 fps 被实测记录。⇒ **Task 1.1 的 `dense_shells_overlap_by_the_shell_count`**（断言 `fragmentsCovered ≈ kDenseShells × 轮廓像素`）+ **Task 1.3 的实测记录进 notes**。
+5. **`--dense` 变成休眠旗标，或夹具根本没让 A 失败**。症状是 A/B 表里 A 也过了 15 fps，M8 的验收沦为自说自话（spec §3.8 的算术：单层铺满屏 ≈ 177 ns × 40 万片元 ≈ 16 fps，A 自己就过门）。合理期待：夹具的 overdraw 层级是**机器可查的**，且 A 的 fps 被实测记录。⇒ **Task 1.2 的 `dense_scene_covers_the_silhouette_about_shell_count_times`**（断言 `fragmentsCovered ≈ kDenseShells × 轮廓像素`）+ **`dense_shells_*` 的字面量锚**（`dense_shells_spec_identity_values_are_anchored` 等）+ **notes §① 的 A fps 实测**。
 6. **线程池挂住不退出 / 任务丢失**。症状是 `ctest` 全绿但二进制不结束（被记成 Timeout），或者 `parallelFor` 提前返回导致画面只画了一半——后者在 1 线程下不可见（Task 3.1 的 `n==1` 内联执行会掩盖它）。合理期待：析构 join；`parallelFor` 返回时所有任务**已完成**（不是已提交）。⇒ **Task 3.1 的 `parallel_for_completes_every_index_exactly_once`**（用 per-index 计数数组断言每格恰好 1）+ `parallel_for_returns_only_after_all_work_is_done`（在 fn 里 sleep，返回后立刻断言计数已满）。
 
 ---
@@ -513,7 +513,7 @@ static sr::BackendB backendB;
 sr::RenderBackend& backend = (g_backendKind == app::BackendKind::B)
     ? static_cast<sr::RenderBackend&>(backendB) : static_cast<sr::RenderBackend&>(backendA);
 ```
-  `g_backendKind` / `g_threadCount` 是 main.cpp 的命名空间级应用状态（与 `g_viewMode` 同层级、同注释房风：**单线程应用状态**，只在 renderFrame 之前改）。`runOffscreen` 与 `runWindow` 都从 `opts` 落初值（M7.11 的"离屏与窗口同一套初值"规矩）。
+  `g_backendKind` / `g_threadCount` 是 main.cpp 的命名空间级应用状态（与 `g_viewMode` 同层级、同注释房风：**单线程应用状态**，只在 renderFrame 之前改）。`runOffscreen` 与 `runWindow` 都从 `opts` 落初值（M7.11 的"离屏与窗口同一套初值"规矩）。**同一 Step 还改 HUD 第 4 行**：`src/app/scene.cpp` 的 `timingHudLine` 在既有五段后追加 `CPU`（= `stats.msRasterCpu`，spec D9；`rasterCpu / R` ≈ 有效并行度），`scene.h` 的格式注释与两条精确串用例同步更新——精确串里的 CPU 取与 R **不同**的值，否则"读了但读错字段"抓不到。
 - [ ] **Step 3: 跑通过 + 全套** — Expected: 条数按实际（参数化后可能不增条数，只增断言；如实记录）；`ctest --test-dir build -C Debug --timeout 60` 全绿；g++ 侧同样全绿（parity 测试**两侧都跑**，spec D17）。
 - [ ] **Step 4: 三个锚 + 一次多线程真跑** —
   - 默认离屏帧 md5 `4d988faaa4e2541e85ed5e6a2f7ee214`、三条 golden md5 不变。
@@ -551,7 +551,7 @@ SR_TEST(golden_lit_under_backend_b_is_byte_identical_to_a)
 SR_TEST(obj_golden_under_backend_b_is_byte_identical_to_a)
 ```
   **不写盘、不比参考图**：比的是"同一函数、两个后端"的输出。参考图的 md5 由既有 golden 测试守（它们走 `nullptr` 默认参 ⇒ 仍是 A）。
-- [ ] **Step 3: 实现尾参** — 四个函数各改两处（签名 + 内部 `BackendA backend;` → `RenderBackend* be = backend ? backend : &fallbackA();`，`fallbackA()` 声明在 `scene/golden_scene.h`、定义在 `golden_scene.cpp`（函数内 static 的 `BackendA`，进程内唯一一份））。**直接调用点一行不改；取函数地址的六个调用点各包一层两参 lambda（R-P36）**。
+- [ ] **Step 3: 实现尾参** — 四个函数各改两处（签名 + 内部 `BackendA backend;` → `RenderBackend* be = backend ? backend : &fallbackA();`，`fallbackA()` 声明在 `scene/golden_scene.h`、定义在 `golden_scene.cpp`（函数内 static 的 `BackendA`，进程内唯一一份））。**直接调用点一行不改；取函数地址的六个调用点各包一层两参 lambda（R-P36）**。**终审 Important 2 追加**：`main.cpp` 的四个 `--golden-write*` 写盘路径也要把所选后端传进 `writeGolden` 与场景函数（A = `nullptr`、B = `g_backendB` 并在写盘前 `setThreads`），否则 spec §5.3 的 `--backend b --golden-write-textured` 与 A 是同一张图、验收空转；`[golden]` 行打印**实际传给场景函数的**后端名（`a（scalar）` / `tiled`）作为可观察证据。
 - [ ] **Step 4: 跑通过 + 全套 + 锚** — Expected: 新增 4 条（矩阵 1 + golden 3），条数 551 → **555**；`ctest` 全绿；三条 golden md5 **必须不变**（`--golden-write-textured` 写盘后 md5sum 对一遍，这是"默认参没改变既有路径"的直接证据）；默认离屏帧 md5 不变。
 - [ ] **Step 5: g++ 侧** — `cmake --build build-gcc && ctest --test-dir build-gcc --timeout 60` 全绿（parity 与 golden-under-B 都要跑；golden 与**参考图**的比对仍按 C1′ 在 g++ 侧 `[skip]`，但 A-vs-B 的进程内比较不该 skip——若既有 skip 逻辑把它一起跳了，改成只跳参考图那半，并记录这个发现）。
 - [ ] **Step 6: 变异验证**（在 Task 4.3 的四条之外补两条）
@@ -590,7 +590,7 @@ M8.1 收尾时仍未关闭的条目。**全部归计划（二）**（理由：�
 |---|---|---|---|
 | C1 | **R-P22**：`--dense` 下按 `V` 键仍能进 NORMAL（`main.cpp` 的 V 循环对 dense 无感知）⇒ 画面 lit、HUD 写 `VIEW NORMAL`。R-P21a 只堵了命令行那一半。修法：抽 `scene.cpp` 可单测的 `nextViewMode(ViewMode, bool denseActive)`，dense 下跳过 Normal + 真值表用例 | Important（标签撒谎族） | Task 1.4 复审 out-of-scope；M8.1 补波复审 |
 | C2 | `main.cpp:501`：dense 下按 `B` 打印"（只作用于程序立方体）"，而 dense 根本没画立方体 ⇒ 文案偏乐观（HUD 的 `BACK` 位已压住，终端这句未压） | Minor（同族） | M8.1 补波复审 |
-| C3 | `main.cpp:190` 注释"它自清深度、**自铺 golden 背景**"已失真（Task 1.4 删掉了自铺） | Minor（假注释） | Task 1.4 复审 Minor 1 |
+| C3 | `main.cpp:190` 注释"它自清深度、**自铺 golden 背景**"已失真（Task 1.4 删掉了自铺） | **已关闭**（终审修复波改正为"自清深度、不自铺背景"，颜色底归 renderFrame 的纯色 clear） | Task 1.4 复审 Minor 1 |
 | C4 | notes §① 把 `depth.clear ×2` 概括进"每帧必需项"，与 `dense_scene.cpp` 注释（app 路径那次是重复、本任务不动）口径微抵 ⇒ 改一句"第二次是契约保留的幂等重复" | Minor | Task 1.4 复审 Minor 3 |
 | C5 | 像素闸的取证措辞可从"抽样 + 计数相等"升级为"全量 `D == S`，且旧帧底色计数 = 0"（复审员已独立证出集合级相等） | Minor | Task 1.4 复审 Minor 4 |
 | C6 | `%5` 魔数与第 6 视图（TILEBIN）绑定；`isfinite` 族；左右键各持 `SetCapture` | spec §4 #12/#13/#14 | M7 notes「M8 顺带」 |
