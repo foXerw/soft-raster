@@ -332,7 +332,7 @@ soft-raster/
 | M7 | 轨道相机 + 交互打磨 + 阶段可视化（wireframe/normal/overdraw/tile bin 图）+ 阶段计时 HUD | **终态可演示版本**：导入模型、转视角、切视图、看统计 |
 | M8 | 性能里程碑 1：tile 分箱 + **tile 局部 DepthTarget view** + 线程池（Backend B）；A/B 与线程数按键切换 | 同一场景下标量单线程 vs 多线程 tiled 的 FPS/耗时表；G3 的 15 fps 验收在此达成。**✅ 2026-12-12 机器项与肉眼门均通过（A 7.31 / B@auto 17.26 fps）** |
 | M9 | 性能里程碑 2：SIMD 覆盖判定 + 插值前向差分 + 深度比较掩码（SSE2 起步，AVX2 可选开关），与标量结果逐像素一致（§7.3 界定范围） | 三种后端组合的性能对比表 + 一篇"为什么 shading 才是瓶颈"的 notes。**✅ 2026-12-12 机器项通过（C 的 flat raster ≈ B 的 1.87×；dense C≈B；AVX2 默认 OFF）；肉眼门待产品方** |
-| M10 | 收尾：**SSAA（超采样式，见下）**、golden 全量脚本化、notes 成文、README 补效果图 | 完整可交付仓库 |
+| M10 | 收尾：**SSAA（超采样式，见下）**、golden 全量脚本化、notes 成文、README 补效果图 | 完整可交付仓库。**机器项通过 2026-12-12（默认 1×；2×/4× opt-in；三侧测试与锚全绿）；肉眼门待产品方** |
 
 依赖顺序：M0→M1→M2→M3→M4→M5→M6→M7 是功能主线，严格按序（后一阶段用前一阶段的产物）。
 M8/M9 依赖 §7.2/§7.3 的接口边界，不依赖 M7 的交互打磨，可在 M7 前后调整，但必须在 M6 之后（需要有真实 shading 才有意义）。
@@ -343,6 +343,12 @@ M10 最后。
 代价是 4× 着色量，因此默认 2×，4× 作为可关选项，且 G3 的 15 fps 验收在关闭 SSAA 下测。
 **不是** MSAA：不引入每像素多 coverage/depth sample，不改 §7.2 的 depth 布局（MSAA 属 N2/§11）。
 SSAA 在 Backend A 与 B 下都可用（它只是把 RenderTarget 换大）。
+
+> **M10 实施偏离（2026-12-12，产品方决定）**：默认改为 **1×（关闭）**，`--ssaa 2|4` 显式开启；
+> resolve 在**线性空间**（decode → box average → encode 一次）。理由：默认离屏 md5、A/B 逐字节锚、
+> golden 与 G3 性能门都建立在 1× 上；窗口里 `X` 键可运行期循环 1×/2×/4×。
+> 实现与实测见 [`2026-12-12-soft-raster-m10-ssaa-design.md`](2026-12-12-soft-raster-m10-ssaa-design.md)
+> 与 [`docs/notes/M10-SSAA与收尾.md`](../../notes/M10-SSAA与收尾.md)。
 
 ## 9. 留给实施者的决定（builder's call）
 

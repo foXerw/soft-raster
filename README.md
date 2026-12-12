@@ -8,7 +8,7 @@
 
 - 设计文档：[`docs/superpowers/specs/2026-11-21-soft-raster-design.md`](docs/superpowers/specs/2026-11-21-soft-raster-design.md)
 - 实施计划：[`docs/superpowers/plans/2026-11-21-soft-raster-m0-m3.md`](docs/superpowers/plans/2026-11-21-soft-raster-m0-m3.md)
-- 学习笔记：[`docs/notes/`](docs/notes/)（每个里程碑一篇"为什么"）
+- 学习笔记：[`docs/notes/`](docs/notes/README.md)（M0–M10 索引；每个里程碑一篇"为什么"）
 
 ## 构建
 
@@ -43,6 +43,9 @@ CTest 会把它记成 Timeout —— 没有上限时，一个误导性故障能�
 ./build/Release/soft-raster.exe --bench 60 --dense 100000 --width 1280 --height 720 --backend b --threads 0   # M8 验收夹具：A < 15 fps、B@auto ≥ 15 fps（B@4 只有 ~10.8 fps，别拿它当门）
 ./build/Release/soft-raster.exe --bench 60 --flat 50000 --width 1280 --height 720 --backend c --threads 0   # M9 SIMD：覆盖/插值主导夹具，C 的 raster 约 B 的 1.87×
 ./build/Release/soft-raster.exe --bench 60 --dense 100000 --width 1280 --height 720 --backend c --threads 0  # M9 对照：shader 主导，C ≈ B（见 docs/notes/M9）
+./build/Release/soft-raster.exe --ssaa 2                     # M10：窗口 2× SSAA；X 键循环 1×→2×→4×
+./build/Release/soft-raster.exe --offscreen --frames 1 --width 640 --height 360 --ssaa 4 --out ssaa4.bmp   # 4× 离屏；默认 1×，SSAA 是 opt-in
+./build/Release/soft-raster.exe --bench 60 --flat 50000 --width 1280 --height 720 --backend b --threads 0 --ssaa 2 --out flat2.bmp   # SSAA 成本表（见 scripts/bench.ps1）
 ./build/Release/soft-raster.exe --dense 100000 --backend b --threads 4 --width 1280 --height 720 --view tilebin --offscreen --frames 1 --out tilebin.bmp   # 看 per-tile 分箱（窗口里 V 走到 TILEBIN）
 ./build/Debug/soft-raster.exe --shade gouraud  # 着色模式：unlit | gouraud | phong（默认 phong）
 ./build/Debug/soft-raster.exe --key-color 0.5 0.5 0.5 --key-intensity 0.35 --point-intensity 0.4   # 光参数（sRGB 输入）
@@ -53,12 +56,14 @@ CTest 会把它记成 Timeout —— 没有上限时，一个误导性故障能�
 ./build/Debug/soft-raster.exe --offscreen --frames 1 --width 640 --height 360 --out shot.bmp --timing   # M7.11：计时——离屏只往 stdout 打 [timing] 行、不画进像素（带不带它离屏 BMP 逐字节相同）；窗口模式则画 HUD 第 4 行
 ./build/Debug/soft-raster.exe --help          # 完整选项表
 bash scripts/verify-m711-debug-flags.sh       # M7.11 调试旗标→全局接线的可重跑校验：只断图像间的关系（t==a、b0==a、b1==b2、o1==o2、ov0!=ov1、a 与 d/g/w 互异），不硬断绝对哈希；需已构建的 Debug exe，全 PASS 时退出码 0
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/regenerate_golden.ps1   # M10：默认核对到 build/golden-regen/，assets 不动；-Write 才覆盖（需产品方批准）
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/bench.ps1              # M10：dense/flat A/B/C + flat B 的 1×/2×/4×，写 build/bench-results/summary.md
 ```
 
 计时口径三行（真源在 [`src/render/stats.h`](src/render/stats.h) 第 31-38 行的注释，这里只搬运不复述）：
 HUD 第 4 行（或离屏 `[timing]` 行）的 `T` 段 = **drawRange 时间**，前面 V/C/S/R 四段划分它；
 尾段 `CPU` = `msRasterCpu`（各 tile raster 墙钟之和，聚合 CPU 时间；A 下等于 R，B 下 CPU/R ≈ 有效并行度）；
-HUD 第一行的 `N MS` 与 `[offscreen]` 的平均 = **整帧时间**（含 clear/HUD/sink）；`--bench` 的 `total` 同 `T` 段口径（drawRange）——前两者与它们是不同数字，别混用。
+HUD 第一行的 `N MS` 与 `[offscreen]` 的平均 = **整帧时间**（含 clear/HUD/sink/resolve）；`--bench` 的 `total` 同 `T` 段口径（drawRange），M10 起另有单独的 `resolve` 列——前两者与它们是不同数字，别混用。
 
 可用的按键：`P` 暂停、`O` 单步、`S` 截图到 `screenshots/`、`V` 循环调试视图（color → depth → gray → normal → overdraw → tilebin，六档；`--dense` 下跳过 normal）、
 `N` 切换后端与线程数（A → B@1 → B@2 → B@4 → B@auto → A；HUD 第一行的 `BACKEND/THR` 跟着变；`--backend c` 是 M9 的 SIMD 后端，CLI-only，按 N 从 C 回 A）、
@@ -66,14 +71,14 @@ HUD 第一行的 `N MS` 与 `[offscreen]` 的平均 = **整帧时间**（含 cle
 `B` 背面穿帮演示（**仅程序立方体**；`drawModel` 不读这个开关，对导入 OBJ 无效）、`T` 分阶段计时（HUD 第 4 行 `TIMING V/C/S/R/T`）、
 `1` 开关 mipmap（关掉之后斜面与远处开始闪，这是 M4 的验收）、
 `2` 循环采样模式 nearest → bilinear → trilinear、`F` 重新 fit 相机（只动 distance/near/far/target，不重置视角）、
-`R` 重载当前 OBJ（失败时保留上一份模型，错误行持续到下次成功）、`Esc` 退出。
+`R` 重载当前 OBJ（失败时保留上一份模型，错误行持续到下次成功）、`X` 循环 SSAA（1× → 2× → 4× → 1×；内部尺寸超限时保持原档并在终端说明）、`Esc` 退出。
 **M6 新增**：`3` 循环着色模式（Phong → Gouraud → Unlit）、`[`/`]` 点光强度、`-`/`=` 方向光强度
 （加法 ±0.1、夹 [0,3]，能按到 0＝关掉那盏灯）、`A` 切衰减、`0` 恢复**启动基线**（命令行给的值，不是内置默认）。
 鼠标左键拖拽 = 轨道旋转，右键拖拽 = 平移，滚轮 = 推拉；**按住任一键时自转暂停**（平移一个自转的模型不可能跟手）；把 `.obj` 文件**拖进窗口**即换模型并载入
 （非 `.obj` 后缀走 HUD 错误行，不静默忽略）。
 **M8.6 已关闭 M7 的已知限制**：左右键现在各持捕获——只有两键都松开才 `ReleaseCapture`，按住右键期间
 点按左键不会再让右键拖出窗口后丢跟手（`MouseButtons::shouldReleaseCapture`，`tests/unit/test_input.cpp` 钉住纯逻辑）。
-HUD 第一行显示当前的 `FPS/ms`、`BACKEND A|B THR n`（`N` 键梯子；B@auto 显示 `THR auto`）、`MIP ON/OFF`、过滤模式与 `WIRE`/`BACK`/`TIME`/`PAN`/`DRAG` 状态位（`BACK` 位只在无导入模型时显示——标签不许撒谎），
+HUD 第一行显示当前的 `FPS/ms`、`BACKEND A|B THR n`（`N` 键梯子；B@auto 显示 `THR auto`）、`SSAA nX`（`X` 键循环；1× 也显示）、`MIP ON/OFF`、过滤模式与 `WIRE`/`BACK`/`TIME`/`PAN`/`DRAG` 状态位（`BACK` 位只在无导入模型时显示——标签不许撒谎），
 第二行有 `DC n`（draw call 数）与 `UNRECOGNIZED n`（被忽略的未知指令数）+ `VIEW <名>`，
 **第三行（M6）显示 `SHADE <模式>` 与两盏灯的"输入值>线性值 ×强度"、`Ka`、`ATT on/off`**
 （光色被 sRGB 解码过一次，只显示输入值会让人算错期望），
@@ -110,6 +115,32 @@ M6 的样子（lit golden 参考图 `m6_lit_sphere.bmp` 的文档插图：无贴
 包括"声明了没人读的字段是把 0 读成结论的陷阱"（休眠接口）、inverse-transpose 的几何必然、
 以及"为什么第一版『Gouraud 最大亮度更小』那条断言在真实夹具上是假的"。
 
+M7 的样子（`--obj assets/obj/cube.obj --view overdraw --wireframe`）：每个像素的覆盖计数（蓝）
+加屏幕空间线框；这两条正是 M7 调试视图的产物：
+
+![M7 overdraw](docs/notes/img/m7-overdraw.png)
+
+M8 的样子（`--dense 2000 --backend b --view tilebin`；颜色 = 每个 32×32 tile 的条目数，
+所以能直接看到"哪些 tile 被提交、哪些是空的"）：
+
+![M8 TILEBIN](docs/notes/img/m8-tilebin.png)
+
+M9 的样子（`--flat 50000 --backend c --wireframe` 的中心区域 nearest 放大）：flat 夹具是
+**铺满屏幕的 4 层四边形网格**，平色本身没有纹理/光照可看；线框才显示出它的结构。M9 的真正
+成果是 A/B/C 的 raster 性能表，见笔记：
+
+![M9 flat grid](docs/notes/img/m9-flat.png)
+
+完整笔记见 [`docs/notes/M9-SIMD与着色瓶颈.md`](docs/notes/M9-SIMD与着色瓶颈.md)。
+
+M10 的样子（同一 OBJ 立方体、同一轮廓区域 nearest 放大；左 1×、右 4× SSAA）：
+
+![M10 SSAA compare](docs/notes/img/m10-ssaa-compare.png)
+
+完整笔记见 [`docs/notes/M10-SSAA与收尾.md`](docs/notes/M10-SSAA与收尾.md) ——
+包括线性空间 resolve 的推导（黑白各半 2× 得 188 而不是 128）、1× 零拷贝别名、
+resolve 耗时、golden 脚本与默认 1× 的取舍。
+
 ## 回归基准
 
 ```bash
@@ -117,6 +148,8 @@ ctest --test-dir build -C Debug --timeout 60        # 单元测试 + golden 比�
 ./build/Debug/soft-raster.exe --golden-write assets/golden/m3_cube.bmp   # 重新生成 M3 基准图
 ./build/Debug/soft-raster.exe --golden-write-textured assets/golden/m4_textured_cube.bmp   # M4
 ./build/Debug/soft-raster.exe --golden-write-lit assets/golden/m6_lit_sphere.bmp   # M6 lit（MSVC-only 门禁）
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/regenerate_golden.ps1   # M10：默认只核对到 build/golden-regen/；-Write 才覆盖 assets（需产品方批准）
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/bench.ps1              # M10：A/B/C × dense/flat + flat B 的 1×/2×/4×
 ```
 
 写图入口是**四个独立 flag**（`--golden-write` / `--golden-write-textured` / `--golden-write-obj` /
@@ -153,7 +186,7 @@ golden 只在 MSVC 主路径判定（g++ 侧只要求编译 + 纯逻辑单测全
 | M7 | 轨道相机 + 阶段可视化 + 计时 HUD（**可演示终态**）| ✅ [笔记](docs/notes/M7-交互打磨与调试视图.md) |
 | M8 | tile 分箱 + 多线程（Backend B），验收 ≥15 fps @1280×720 | ✅ 机器项与肉眼门均通过（产品方 2026-12-12 确认）[笔记](docs/notes/M8-tile分箱与多线程.md)（Release：A 7.31 fps、B@auto 17.26 fps @1280×720，`--dense 100000`；A/B 逐字节相同） |
 | M9 | SIMD inner loop（覆盖 + 插值 + 深度掩码）| ✅ 机器项通过；肉眼门待产品方 [笔记](docs/notes/M9-SIMD与着色瓶颈.md)（C 的 flat raster ≈ B 的 1.87×；dense C≈B；AVX2 默认 OFF） |
-| M10 | SSAA、golden 脚本化、笔记成文、效果图 | ☐ |
+| M10 | SSAA（2×/4× + 线性 resolve，默认 1×）、golden/bench 脚本、M0–M10 笔记索引、README 效果图 | ✅ 机器项通过；肉眼门待产品方 [笔记](docs/notes/M10-SSAA与收尾.md)（flat B@auto：1× 34.05 ms / 2× 86.03 ms / 4× 233.73 ms；resolve 16.30/41.80 ms） |
 
 ## 依赖策略
 

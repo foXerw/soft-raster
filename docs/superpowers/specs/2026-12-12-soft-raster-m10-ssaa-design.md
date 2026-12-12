@@ -215,9 +215,12 @@ dst[x,y] = packBGRA(linearToSrgb8(linear.r),
 - `docs/notes/M10-SSAA与收尾.md`：SSAA 语义、线性 resolve 推导、1×/2×/4× 性能表、HUD 顺序、
   脚本用法、已知边界（8-bit 量化、4× 成本、无 MSAA）。
 - README 效果图（PNG，放 `docs/notes/img/`）：
-  - `m7-orbit-compare.png`（已有，补进 README）。
-  - 新 `m8-tilebin.png`：`--dense 100000 --backend b --threads 4 --view tilebin --offscreen`。
-  - 新 `m9-flat.png`：`--flat 50000 --backend c --offscreen`。
+  - 新 `m7-overdraw.png`：`--obj assets/obj/cube.obj --view overdraw --wireframe --offscreen`
+    （旧 `m7-orbit-compare.png` 没有可追溯的生成命令，不拿它当 M7 效果图）。
+  - 新 `m8-tilebin.png`：`--dense 2000 --backend b --threads 4 --view tilebin --offscreen`
+    （100000 时所有 tile 条目数相同、图变成纯色，故用小预算展示分箱差异）。
+  - 新 `m9-flat.png`：`--flat 50000 --backend c --wireframe --offscreen` 的中心区域 nearest 放大
+    （flat 本身是铺满屏幕的平色；线框才显示 4 层网格）。
   - 新 `m10-ssaa-compare.png`：同一相机/场景，1× 与 4× 的局部放大并排（nearest 放大，展示边缘阶梯 vs 平滑）。
   - 生成命令写进 M10 notes；图片只作为展示，不作为回归锚。
 - README 的里程碑表把 M10 标为“机器项通过；肉眼门待产品方”，与 M9 的诚实状态一致；
@@ -302,3 +305,16 @@ dst[x,y] = packBGRA(linearToSrgb8(linear.r),
 - 不做 alpha blending、MSAA、temporal AA、HDR/tonemap。
 - HUD 不参与 SSAA（这是设计目标，不是遗漏）。
 - 运行时 `X` 切换会重新分配内部缓冲，切换瞬间有一次性分配/清空成本；不保证无卡顿。
+
+## 7. 验收状态（2026-12-12）
+
+- 机器项通过：MSVC Debug **614/0**、MSVC Release **613/0**、MSYS2 g++ Debug **614/0**；
+  ctest 两侧 100%。默认离屏 640×360 A/B md5 均为 `4d988faaa4e2541e85ed5e6a2f7ee214`；
+  三张 golden ±1 全绿；M4/M6/checker 重生成逐字节相同，M3 为已知 2 个 ±1 字节。
+- `--ssaa 1/2/4` 离屏输出均为请求尺寸，1×/2×/4× 三张 md5 两两不同；窗口 `--ssaa 2 --auto-close`
+  冒烟通过；`--ssaa 2` 与 golden 互斥退出码 2。
+- `scripts/regenerate_golden.ps1` 默认核对模式、`scripts/bench.ps1 -Frames 60` 实跑通过；
+  `citecheck 679 refs / 0 problems`。
+- 性能见 `docs/notes/M10-SSAA与收尾.md`；flat B@auto：1× 34.05 / 2× 86.03 / 4× 233.73 ms。
+- **肉眼门待产品方**：窗口 2×/4× 的边缘平滑、HUD 清晰、`X` 切换与 `SSAA nX` 标签；
+  本里程碑不自行宣布视觉验收通过。

@@ -696,7 +696,7 @@ git commit -m "chore(scripts)(M10): golden 核对/重生成与 bench 全量脚�
 **Files:**
 - Create: `docs/notes/M10-SSAA与收尾.md`
 - Create: `docs/notes/README.md`
-- Create: `docs/notes/img/m8-tilebin.png`, `m9-flat.png`, `m10-ssaa-compare.png`
+- Create: `docs/notes/img/m7-overdraw.png`, `m8-tilebin.png`, `m9-flat.png`, `m10-ssaa-compare.png`
 - Modify: `README.md`
 - Modify: `docs/superpowers/specs/2026-11-21-soft-raster-design.md`（M10 行 + 默认 1× 偏离说明）
 - Modify: `assets/golden/README.md`（脚本入口，若 Task 4 未改）
@@ -709,16 +709,20 @@ git commit -m "chore(scripts)(M10): golden 核对/重生成与 bench 全量脚�
 
 Run（Release 或 Debug 均可；优先 Release）：
 ```bash
-./build/Release/soft-raster.exe --dense 100000 --backend b --threads 4 --view tilebin \
+./build/Release/soft-raster.exe --obj assets/obj/cube.obj --view overdraw --wireframe \
+  --offscreen --frames 1 --width 640 --height 360 --out build/m7-overdraw.bmp
+./build/Release/soft-raster.exe --dense 2000 --backend b --threads 4 --view tilebin \
   --offscreen --frames 1 --width 640 --height 360 --out build/m8-tilebin.bmp
-./build/Release/soft-raster.exe --flat 50000 --backend c \
+./build/Release/soft-raster.exe --flat 50000 --backend c --wireframe \
   --offscreen --frames 1 --width 640 --height 360 --out build/m9-flat.bmp
 ./build/Release/soft-raster.exe --obj assets/obj/cube.obj --ssaa 1 \
   --offscreen --frames 1 --width 640 --height 360 --out build/m10-ssaa1.bmp
 ./build/Release/soft-raster.exe --obj assets/obj/cube.obj --ssaa 4 \
   --offscreen --frames 1 --width 640 --height 360 --out build/m10-ssaa4.bmp
 ```
-用 PowerShell `System.Drawing` 转 PNG：M8/M9 全图直接保存；M10 选同一轮廓区域（用 `Read` 查看 BMP 后定坐标，记录在笔记里），以 nearest 放大 4× 并排成 `m10-ssaa-compare.png`。图片只展示，不参与测试。
+用 PowerShell `System.Drawing` 转 PNG：M7/M8 全图直接保存；M9 取中心区域 nearest 放大（flat 平色
+本身没有可看的纹理，线框才是结构）；M10 选同一轮廓区域（用 `Read` 查看 BMP 后定坐标，记录在
+笔记里），以 nearest 放大 4× 并排成 `m10-ssaa-compare.png`。图片只展示，不参与测试。
 
 - [ ] **Step 2: 跑全量 bench 并记录数字**
 
@@ -752,7 +756,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/bench.ps1 -Frame
   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/bench.ps1
   ```
 - 按键表加 `X` 循环 SSAA；HUD 描述加 `SSAA nX`。
-- 效果图区补 M7（既有 `m7-orbit-compare.png`）、M8 tilebin、M9 flat、M10 SSAA compare，并链接 M10 笔记。
+- 效果图区补 M7 overdraw+wireframe、M8 tilebin、M9 flat 线框、M10 SSAA compare，并链接 M10 笔记。
 - 里程碑表 M10 行改成“机器项通过；肉眼门待产品方”（产品方确认后再 ✅），并链接 M10 笔记。
 - 上游 spec §8 的 SSAA 段加偏离说明：M10 实施为默认 1×、`--ssaa 2|4` opt-in；M10 行在验收后更新状态。
 - `assets/golden/README.md` 的“重新生成”改为脚本核对/`-Write` 两段，保留 M3 2 字节历史说明。
@@ -776,9 +780,9 @@ Expected: 三侧全绿；默认 md5 不变；citecheck `problems 0`。若 line �
 - [ ] **Step 6: Commit**
 
 ```bash
-git add docs/notes/M10-SSAA与收尾.md docs/notes/README.md docs/notes/img/m8-tilebin.png \
-        docs/notes/img/m9-flat.png docs/notes/img/m10-ssaa-compare.png README.md \
-        docs/superpowers/specs/2026-11-21-soft-raster-design.md assets/golden/README.md
+git add docs/notes/M10-SSAA与收尾.md docs/notes/README.md docs/notes/img/m7-overdraw.png \
+        docs/notes/img/m8-tilebin.png docs/notes/img/m9-flat.png docs/notes/img/m10-ssaa-compare.png \
+        README.md docs/superpowers/specs/2026-11-21-soft-raster-design.md assets/golden/README.md
 git commit -m "docs(M10): SSAA 笔记、notes 索引、README 效果图与最终状态"
 ```
 
