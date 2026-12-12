@@ -3,6 +3,8 @@
 // backend_b_bin_snapshot_describes_the_last_draw_call、
 // backend_b_set_threads_rebuilds_the_pool_on_the_next_draw、b_stage_timers_partition_the_total
 // （下面整段文件头讲的是第一条）。
+// M9 追加：backend_c_matches_a_within_one_color_step（深度/overdraw/计数逐位、颜色 ≤1）与
+// backend_c_color_within_one_step_on_every_fixture（cube/twomats/dense/lit/bigtri/flat 矩阵）。
 //
 // M8.4 Task 4.4：Backend A 与 Backend B 在 {1, 2, hardware_concurrency} 三档线程数下的
 // 逐字节一致性（本里程碑的第一条 parity，Task 4.3 只跑过 B@1）。

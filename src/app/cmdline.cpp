@@ -553,8 +553,9 @@ bool parseCmdline(int argc, char** argv, AppOptions& out, std::string& err) {
     }
     if (out.flatTriangles > 0 && out.viewGiven && out.view == app::ViewMode::Normal) {
         return p.fail("--flat 与 --view normal 不能同时给："
-                      "NORMAL 视图靠 FS 覆写实现，而 --flat 夹具硬编码 flatColorFS、不读视图"
-                      "计划 ⇒ 画面仍是平色 quad、标签却说 NORMAL（静默失效比报错危险）；"
+                      "NORMAL 视图靠 FS 覆写实现，而 --flat 夹具走 baseColor 路径"
+                      "（fragmentShader == nullptr）、不读视图计划 ⇒ 画面仍是平色 quad、"
+                      "标签却说 NORMAL（静默失效比报错危险）；"
                       "color/depth/gray/overdraw/tilebin 走 sink/overdraw 缓冲真实生效");
     }
 

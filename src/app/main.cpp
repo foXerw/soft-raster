@@ -406,6 +406,10 @@ int writeGolden(const std::string& label, const std::filesystem::path& path,
                 const sr::RenderBackend* backend,
                 const std::function<void(sr::RenderTarget&, sr::FrameStats*)>& scene) {
     auto surface = app::createOffscreenSurface(sr::kGoldenWidth, sr::kGoldenHeight, 1);
+    if (surface == nullptr) {
+        std::printf("[golden] 无法创建离屏表面（尺寸/SSAA 不合法）\n");
+        return 1;
+    }
     sr::FrameStats stats;
     scene(surface->renderTarget(), &stats);
     std::string err;
@@ -435,6 +439,10 @@ int runOffscreen(const app::AppOptions& o) {
     if (g_backendMode == app::BackendMode::B) g_backendB.setThreads(g_threadCount);
     if (g_backendMode == app::BackendMode::C) g_backendC.setThreads(g_threadCount);
     auto surface = app::createOffscreenSurface(o.width, o.height, o.ssaa);
+    if (surface == nullptr) {
+        std::printf("[错误] 无法创建离屏表面（尺寸/SSAA 不合法）\n");
+        return 1;
+    }
 
     app::SceneState scene;
     scene.camera.yaw = o.yaw;

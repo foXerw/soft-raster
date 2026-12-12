@@ -253,10 +253,15 @@ dst[x,y] = packBGRA(linearToSrgb8(linear.r),
 - `ssaa_resolve_4x_uses_all_sixteen_samples`：一个白样本 + 15 黑 → `linearToSrgb8(1/16)`。
 - `ssaa_resolve_respects_source_and_destination_pitch`：源/目标 padding 写入哨兵，resolve 后 target padding 不变。
 - `ssaa_resolve_channels_are_independent`：红/绿/蓝单样本位置映射正确。
+- `ssaa_resolve_alpha_averages_by_bytes`：0/255 alpha 各二 → 128。
 - `ssaa_target_1x_aliases_output_and_resolve_is_noop`：指针相等、尺寸相等、输出字节不变。
 - `ssaa_target_2x_render_target_is_doubled_and_resolves`：内部宽高 2×，写满块后输出正确。
 - `ssaa_target_factor_switch_reallocates_and_rejects_invalid`：1→2→4→1、非法不改变状态、输出指针保持稳定。
+- `ssaa_target_same_factor_preserves_internal_content`：同 factor 不重建、内部像素保持。
+- `ssaa_target_failed_reconfigure_preserves_state`：成功配置后再失败不改变 factor/指针/内部内容。
 - `ssaa_target_rejects_bad_configuration`：null 输出、pitch 不足、非法 factor 返回 false。
+- `ssaa_target_renders_scene_at_internal_resolution_and_changes_edges`：BackendA 渲染立方体到
+  64×36 输出 / 2× 内部目标，resolve 后输出非黑且与 1× 直接渲染有差异（不止 HUD 差异）。
 
 `tests/unit/test_cmdline.cpp`：
 - 默认 `ssaa == 1`；`--ssaa 2`/`4` 接受；0/3/8 与非整数报错并点名 `--ssaa`。
@@ -313,7 +318,7 @@ dst[x,y] = packBGRA(linearToSrgb8(linear.r),
 
 ## 7. 验收状态（2026-12-12）
 
-- 机器项通过：MSVC Debug **615/0**、MSVC Release **614/0**、MSYS2 g++ Debug **615/0**；
+- 机器项通过：MSVC Debug **619/0**、MSVC Release **618/0**、MSYS2 g++ Debug **619/0**；
   ctest 两侧 100%。默认离屏 640×360 A/B md5 均为 `4d988faaa4e2541e85ed5e6a2f7ee214`；
   三张 golden ±1 全绿；M4/M6/checker 重生成逐字节相同，M3 为已知 2 个 ±1 字节。
 - `--ssaa 1/2/4` 离屏输出均为请求尺寸，1×/2×/4× 三张 md5 两两不同；窗口 `--ssaa 2 --auto-close`

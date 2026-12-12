@@ -90,7 +90,9 @@ class WindowSurface final : public Surface {
 }  // namespace
 
 std::unique_ptr<Surface> createOffscreenSurface(int width, int height, int ssaa) {
-    assert(sr::ssaaFits(width, height, ssaa));
+    // 显式失败路径：CLI 已验证，但 Release 不能让未来的内部调用方拿到一个
+    // 零几何/未配置的 Surface（那会表现为"渲染成功但没有像素"）。
+    if (!sr::ssaaFits(width, height, ssaa)) return nullptr;
     return std::unique_ptr<Surface>(new OffscreenSurface(width, height, ssaa));
 }
 

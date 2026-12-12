@@ -30,8 +30,8 @@ Backend C = TiledBackend（共享 setThreads/bin 快照访问器）
 - **共享 tile pass**：B/C 的 `drawRange` 只差一个 `PixelStage` 回调；B 传 32×32 标量
   `pixelPass`，C 传 8×8 微 tile。B 的字节输出由 M8 的 parity/锚守住（Task 1 后复验）。
 - **8×8 微 tile**：只迭代 `setup.extent ∩ tileRect` 的相交 micro tile；行/列裁到真实范围；
-  满 4 列走 SSE2（AVX2 构建 8 列），尾部 <4 列/极小三角形走标量 `pixelPass`——不跑 64 lane
-  掩码空转。
+  每行按向量宽切块（SSE2 4 列、AVX2 构建 8 列），不足一个向量宽/极小三角形走标量
+  `pixelPass`——不跑 64 lane 掩码空转。
 - **覆盖**：三条 edge function 逐 lane 用与标量相同的 `n.x*p.x + n.y*p.y + c`（分离
   `_mm_mul_ps`/`_mm_add_ps`，不用 FMA）；top-left 的 `>0` / `==0` 逐 lane 生成掩码。
 - **深度**：`planeDepth` 逐 lane 求值与比较，**不走前向差分**——深度决定后续测试序列，必须
@@ -151,7 +151,10 @@ cmake -S . -B build-avx2 -DSR_SIMD_AVX2=ON && cmake --build build-avx2 --config 
 - **C 是 opt-in**；默认 A 与 B 的逐字节锚不变。C 不写 golden/资产入口（cmdline 拒绝：颜色
   契约是 ±1，不是参考图）。
 - **AVX2 默认 OFF**，且本机更慢；不做运行期 CPU 分派。
-- **8×8 微 tile** 的边界 micro tile 不满；尾部列/极小三角形走标量。
+- **8×8 微 tile** 的边界 micro tile 不满；SSE2 构建尾部 <4 列走标量，AVX2 构建尾部 <8 列走标量。
+- **flat 的“几何 < raster”不是 B/C 的普适判据**：A 的单线程 raster 墙钟通常大于几何；B/C
+  并行后 raster 墙钟可能小于几何。夹具的判据是“像素/覆盖工作量主导”，性能结论仍按整帧与
+  raster 段分别读，不能拿一条固定不等式当门。
 - **静态块切分长尾、每 draw call 一个屏障**（M8 已知边界）在 C 上同样存在。
 - **geometry 阶段仍是串行**；flat 的 C 整帧被它卡在 ~26 ms。要再快需要 SIMD 几何或不同夹具，
   归后续里程碑。

@@ -8,7 +8,7 @@ namespace sr {
 void BackendC::drawRange(const Mesh& mesh, const PipelineState& state,
                          uint32_t firstIndex, uint32_t indexCount) {
     // 公共段与 B 完全同一份（tiledDrawRange）；C 只在 32×32 tile 内用 8×8 微 tile 调像素阶段。
-    // Task 4：SIMD 覆盖/深度，属性仍标量 ⇒ C 仍与 A 逐字节相同；Task 5 换成前向差分属性。
+    // 覆盖/深度/计数与 A/B 严格相等；attr/w 前向差分使颜色允许每通道 ≤1（M9 spec D2/D4）。
     drawTiled(mesh, state, firstIndex, indexCount,
               [](const TileJob& job, RenderTarget& target) {
         ColorTarget color = target.color.view(job.tileX, job.tileY, job.tileW, job.tileH);

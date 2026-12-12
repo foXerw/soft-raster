@@ -58,7 +58,8 @@ class Surface {
     int m_height = 0;   // 输出高度
 };
 
-// 前置条件：ssaa ∈ {1,2,4} 且 ssaaFits(width,height,ssaa)。调用方（cmdline）已校验。
+// ssaa ∈ {1,2,4} 且 ssaaFits(width,height,ssaa) 是前置条件；不满足时返回 nullptr
+//（Release 下也有定义，不只靠 assert；调用方必须检查）。
 std::unique_ptr<Surface> createOffscreenSurface(int width, int height, int ssaa);
 
 // title 用 wstring：窗口标题里有中文是常见需求，标题本身是宽字符字面量（kWindowTitle）。

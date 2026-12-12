@@ -335,7 +335,7 @@ SR_TEST(simd_handles_partial_micro_tiles_and_scalar_tails) {
     // extent 只有 2 列宽、1 行高；micro tile 的 min 裁取必须不越界、不丢像素。
 }
 SR_TEST(simd_micro_tile_count_matches_extent) {
-    // 计数器/调试字段：一个 17×9 的三角形覆盖 3×2=6 个 micro tile（8×8），
+    // 计数器/调试字段：一个 19×11 的三角形覆盖 3×2=6 个 micro tile（8×8），
     // 断言实际进入的 micro tile 数与 extent 的 ceil 网格一致；这是 8×8 形状的可见消费者。
 }
 ```

@@ -3,7 +3,7 @@
 // 直接对同一个 TriangleSetup 调两条像素阶段（不经过 app/CLI），这样测试的是 SIMD 核
 // 本身，而不是 BackendC 的接线（接线由 test_backend_parity 的 C 用例覆盖）。
 // 夹具刻意包含：3×3 像素的小三角形（micro tile 的标量尾）、斜边穿过像素中心的大三角形
-//（top-left 边界）、17×9 的部分 micro tile（最后一列/行不满）。
+//（top-left 边界）、19×11 的部分 micro tile（最后一列/行不满）。
 
 #include "render/simd_pixel.h"
 
@@ -155,7 +155,7 @@ SR_TEST(simd_basecolor_path_matches_scalar_without_fs) {
 }
 
 SR_TEST(simd_micro_tile_count_matches_extent) {
-    // M9 Review Focus：8×8 micro tile 必须有可见消费者 + 断言。17×9 量级的 extent ⇒
+    // M9 Review Focus：8×8 micro tile 必须有可见消费者 + 断言。19×11 的 extent ⇒
     // 3×2 个 micro tile；计数器必须等于实际相交网格，SIMD 块数必须 >0（把 simdWidth
     // 恒置 0 或退回标量会让 simdBlocksExecuted=0，本用例红）。
     const sr::TriangleSetup wide = makeSetup(
@@ -168,6 +168,8 @@ SR_TEST(simd_micro_tile_count_matches_extent) {
                           out.canvas.rt.overdraw);
 
     const sr::Rect& e = wide.geom.extent;
+    SR_ASSERT_EQ(e.width(), 19);
+    SR_ASSERT_EQ(e.height(), 11);
     int expected = 0;
     for (int my = 0; my < 32; my += sr::kMicroTilePx) {
         for (int mx = 0; mx < 32; mx += sr::kMicroTilePx) {
@@ -183,14 +185,14 @@ SR_TEST(simd_micro_tile_count_matches_extent) {
 }
 
 SR_TEST(simd_handles_partial_micro_tiles_and_scalar_tails) {
-    // 17×9 的 extent：3×2 个 micro tile，最后一列/行不满；覆盖/深度/overdraw 必须与标量
+    // 19×11 的 extent：3×2 个 micro tile，最后一列/行不满；覆盖/深度/overdraw 必须与标量
     // 逐字节相同（丢一个像素或重复一次都会被 overdraw/计数抓到）。
     const sr::TriangleSetup wide = makeSetup(
         32, 32, screenVertex(0, 0, 0.3f, {1, 0, 0, 1}),
         screenVertex(18, 0, 0.5f, {0, 1, 0, 1}), screenVertex(0, 10, 0.7f, {0, 0, 1, 1}));
-    expectSameAsScalar(wide, 32, 32, "17x9");
-    SR_ASSERT(wide.geom.extent.width() >= 17);
-    SR_ASSERT(wide.geom.extent.height() >= 9);
+    expectSameAsScalar(wide, 32, 32, "19x11");
+    SR_ASSERT_EQ(wide.geom.extent.width(), 19);
+    SR_ASSERT_EQ(wide.geom.extent.height(), 11);
 }
 
 SR_TEST(simd_handles_a_full_8x8_micro_tile_at_the_target_edge) {

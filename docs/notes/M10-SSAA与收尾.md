@@ -76,7 +76,9 @@ resolve 只能还原到量化后的线性值；本里程碑不把它说成 HDR/t
 - **测试**：`ssaa_target_1x_aliases_output_and_resolve_is_noop`、
   `ssaa_target_2x_renders_at_double_extent_and_resolves`、
   `ssaa_target_factor_switch_reallocates_and_rejects_invalid`、
-  `ssaa_target_set_factor_rejects_over_cap`。
+  `ssaa_target_set_factor_rejects_over_cap`；收尾补了 alpha 平均、同 factor 保持内容、
+  失败 reconfigure 保持状态，以及 `ssaa_target_renders_scene_at_internal_resolution_and_changes_edges`
+  （BackendA 渲染立方体到 64×36 输出 / 2× 内部目标，resolve 后输出非黑且与 1× 场景像素不同）。
 
 ## ⑤ 性能（Release MSVC，1280×720，60 帧）
 
@@ -193,7 +195,7 @@ README 效果图（展示用，不作回归锚）：
 
 ## ⑩ 验证状态（2026-12-12）
 
-- MSVC Debug **615/0**、MSVC Release **614/0**、MSYS2 g++ Debug **615/0**；ctest 两侧 100%。
+- MSVC Debug **619/0**、MSVC Release **618/0**、MSYS2 g++ Debug **619/0**；ctest 两侧 100%。
 - 默认 1× 离屏 640×360 A 的 md5 仍是 `4d988faaa4e2541e85ed5e6a2f7ee214`；B@8 同值；
   `--ssaa 1` 显式给也同值。三张 golden 的 ctest ±1 全绿（M4/M6/checker 重生成逐字节相同）。
 - `scripts/regenerate_golden.ps1` 核对模式实跑：m3 2 个 ±1 字节、m4/m6/checker identical；

@@ -16,7 +16,7 @@ namespace app {
 struct AppOptions {
     std::string obj;      // OBJ 路径（UTF-8，见上）；空 = 用程序生成的模型
     std::string out;      // 离屏模式下写出的 BMP 路径
-    std::string backend = "a";   // "a" 标量 / "b" tile+多线程
+    std::string backend = "a";   // "a" 标量 / "b" tile+多线程 / "c" tile+多线程+SIMD
     int width = 1280;
     int height = 720;
     int frames = 1;       // 离屏模式渲染多少帧

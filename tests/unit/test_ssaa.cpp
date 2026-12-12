@@ -4,7 +4,11 @@
 #include <vector>
 
 #include "harness.h"
+#include "math/transform.h"
+#include "render/builtin_shaders.h"
 #include "render/color.h"
+#include "render/render_backend.h"
+#include "scene/mesh.h"
 
 namespace {
 
@@ -134,6 +138,18 @@ SR_TEST(ssaa_resolve_channels_are_independent) {
     SR_ASSERT_EQ(dst, sr::packBGRA(expected, expected, expected, 255));
 }
 
+SR_TEST(ssaa_resolve_alpha_averages_by_bytes) {
+    Buf src(2, 2);
+    src.at(0, 0) = sr::packBGRA(0, 0, 0, 0);
+    src.at(1, 0) = sr::packBGRA(0, 0, 0, 0);
+    src.at(0, 1) = sr::packBGRA(0, 0, 0, 255);
+    src.at(1, 1) = sr::packBGRA(0, 0, 0, 255);
+    uint32_t dst = 0;
+    sr::resolveBoxFilter(src.view(), sr::ColorTarget{&dst, 1, 1, 4}, 2);
+    SR_ASSERT_EQ((dst >> 24) & 0xFFu, 128u);   // 127.5 四舍五入；RGB 全 0
+    SR_ASSERT_EQ(dst & 0x00FFFFFFu, 0u);
+}
+
 SR_TEST(ssaa_target_1x_aliases_output_and_resolve_is_noop) {
     std::vector<uint32_t> out(4 * 3, 0xDEADBEEFu);
     sr::SsaaTarget target;
@@ -186,6 +202,32 @@ SR_TEST(ssaa_target_factor_switch_reallocates_and_rejects_invalid) {
     SR_ASSERT_EQ(target.target().color.width, 2);
 }
 
+SR_TEST(ssaa_target_same_factor_preserves_internal_content) {
+    std::vector<uint32_t> out(2 * 2, kBlack);
+    sr::SsaaTarget target;
+    SR_ASSERT(target.configure(2, 2, 2, out.data(), 2 * 4));
+    target.target().color.writePacked(0, 0, kWhite);
+    target.target().color.writePacked(3, 3, 0xFF112233u);
+    SR_ASSERT(target.setFactor(2));
+    SR_ASSERT_EQ(target.factor(), 2);
+    SR_ASSERT_EQ(target.target().color.readPacked(0, 0), kWhite);
+    SR_ASSERT_EQ(target.target().color.readPacked(3, 3), 0xFF112233u);
+}
+
+SR_TEST(ssaa_target_failed_reconfigure_preserves_state) {
+    std::vector<uint32_t> out(2 * 2, kBlack);
+    sr::SsaaTarget target;
+    SR_ASSERT(target.configure(2, 2, 2, out.data(), 2 * 4));
+    target.target().color.writePacked(0, 0, kWhite);
+
+    SR_ASSERT_FALSE(target.configure(2, 2, 3, out.data(), 2 * 4));   // 非法 factor
+    SR_ASSERT_FALSE(target.configure(2, 2, 2, nullptr, 2 * 4));     // 空输出
+    SR_ASSERT_EQ(target.factor(), 2);
+    SR_ASSERT_EQ(target.target().color.width, 4);
+    SR_ASSERT_EQ(target.target().color.readPacked(0, 0), kWhite);
+    SR_ASSERT(target.outputColor().pixels == out.data());
+}
+
 SR_TEST(ssaa_target_rejects_bad_configuration) {
     std::vector<uint32_t> out(8, kWhite);
     sr::SsaaTarget target;
@@ -194,4 +236,64 @@ SR_TEST(ssaa_target_rejects_bad_configuration) {
     SR_ASSERT_FALSE(target.configure(2, 2, 1, out.data(), 4));
     SR_ASSERT_FALSE(target.configure(0, 2, 1, out.data(), 8));
     SR_ASSERT_EQ(target.factor(), 0);
+}
+
+SR_TEST(ssaa_target_renders_scene_at_internal_resolution_and_changes_edges) {
+    constexpr int W = 64, H = 36;
+    std::vector<uint32_t> direct(W * H, kBlack);
+    std::vector<float> directDepth(W * H, 1.0f);
+    sr::RenderTarget rt1;
+    rt1.color = sr::ColorTarget{direct.data(), W, H, W * 4};
+    rt1.depth = sr::DepthTarget{directDepth.data(), W, H};
+
+    std::vector<uint32_t> ssaaOut(W * H, kBlack);
+    sr::SsaaTarget ssaa;
+    SR_ASSERT(ssaa.configure(W, H, 2, ssaaOut.data(), W * 4));
+    SR_ASSERT_EQ(ssaa.target().color.width, W * 2);
+    SR_ASSERT_EQ(ssaa.target().color.height, H * 2);
+    SR_ASSERT_EQ(ssaa.target().depth.width, W * 2);
+
+    sr::Mesh cube = sr::makeCube(2.0f, true);
+    sr::applyPositionColors(cube);
+    sr::VertexUniforms vu;
+    vu.model = sr::Mat4::identity();
+    vu.view = sr::makeLookAt({0, 0, 5}, {0, 0, 0}, {0, 1, 0});
+    vu.proj = sr::makePerspective(1.047f, static_cast<float>(W) / static_cast<float>(H), 0.1f,
+                                  100.0f);
+    vu.normalMatrix = sr::Mat4::identity();
+
+    sr::BackendA backend;
+    sr::FrameStats stats1;
+    sr::PipelineState st1;
+    st1.target = &rt1;
+    st1.vertexShader = sr::transformVS;
+    st1.fragmentShader = sr::vertexColorFS;
+    st1.vu = vu;
+    st1.stats = &stats1;
+    rt1.color.clear(kBlack);
+    rt1.depth.clear();
+    backend.draw(cube, st1);
+
+    sr::FrameStats stats2;
+    sr::PipelineState st2;
+    st2.target = &ssaa.target();
+    st2.vertexShader = sr::transformVS;
+    st2.fragmentShader = sr::vertexColorFS;
+    st2.vu = vu;
+    st2.stats = &stats2;
+    ssaa.target().color.clear(kBlack);
+    ssaa.target().depth.clear();
+    backend.draw(cube, st2);
+    ssaa.resolve();
+
+    SR_ASSERT(stats1.fragmentsWritten > 0);
+    SR_ASSERT(stats2.fragmentsWritten > 0);
+    int nonBlack = 0;
+    int different = 0;
+    for (size_t i = 0; i < direct.size(); ++i) {
+        if ((ssaaOut[i] & 0x00FFFFFFu) != 0u) ++nonBlack;
+        if (ssaaOut[i] != direct[i]) ++different;
+    }
+    SR_ASSERT(nonBlack > 0);     // resolve 不可能是 no-op（否则输出保持黑底）
+    SR_ASSERT(different > 0);    // SSAA 确实改变了 1× 的场景像素（非仅 HUD）
 }

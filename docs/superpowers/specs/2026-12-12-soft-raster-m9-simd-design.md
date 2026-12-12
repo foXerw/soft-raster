@@ -129,7 +129,10 @@
 
 ### 3.6 夹具与验收（D6）
 
-**既有 parity 矩阵**（`test_backend_parity.cpp`）扩一维后端 `C`：cube、twomats.obj、lit sphere、dense（小预算）、bigtri，各 320×180 与 160×90。断言按 D2 的表。
+**既有 parity 矩阵**（`test_backend_parity.cpp`）扩一维后端 `C`。实际覆盖是
+cube@320×180/160×90、bigtri@160×90/100×70、coplanar@160×90、twomats.obj@160×90、
+dense（小预算）@160×90、lit sphere@320×180、flat@320×180——**不是每个夹具都跑两个分辨率**；
+边界 tile 与两轴不满形状由 160×90/100×70 那组守住。断言按 D2 的表。
 
 **新夹具 `--flat <N>`**（`src/scene/flat_scene.{h,cpp}`，core，test 与 CLI 共用）：
 - **不是"大量几像素小三角形"**：那种夹具会被串行几何阶段（VS/clip/setup）主导，SIMD 只能

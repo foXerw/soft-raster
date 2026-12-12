@@ -59,7 +59,7 @@
 新增第 `13` 章（SIMD 与着色瓶颈）。片段 1 的输出 `values: -3.0 -2.0 -1.0 0.0` /
 `gt mask: 0 (0x0)  top-left mask: 8 (0x8)` 是本机 MSYS2 g++ 16.2.0 实跑；生产数字引用
 `docs/notes/M9-SIMD与着色瓶颈.md` §④（flat：B@auto 34.69 ms / C@auto 27.83 ms，raster
-11.41 → 6.09 ms；dense：B 56.82 / C 59.24 ms）。第 12 章的 `--flat` 夹具在 M9 里改成
+11.41 → 6.09 ms；dense：B 56.82 / C 59.24 ms）。第 13 章的 `--flat` 夹具在 M9 里改成
 baseColor 路径（无 FS）以隔离覆盖/插值，细节见第 13 章。
 
 ### v0.3 — 2026-12-12（批次三：08–12）
