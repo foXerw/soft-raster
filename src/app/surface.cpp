@@ -1,5 +1,6 @@
 #include "app/surface.h"
 
+#include <cassert>
 #include <vector>
 
 #include "app/dib.h"
@@ -10,16 +11,16 @@ namespace {
 
 class OffscreenSurface final : public Surface {
   public:
-    OffscreenSurface(int width, int height) {
+    OffscreenSurface(int width, int height, int ssaa) {
         m_width = width;
         m_height = height;
-        // 顺序很重要：先把内存分配到位，再让视图指向它。反过来做的话，
-        // 之后任何一次 resize 都会把 m_target 里的指针变成悬垂。
-        m_color.assign(static_cast<size_t>(width) * static_cast<size_t>(height) * 4u, 0);
-        m_depth.assign(static_cast<size_t>(width) * static_cast<size_t>(height), 1.0f);
-        m_target.color = sr::ColorTarget{reinterpret_cast<uint32_t*>(m_color.data()), width, height,
-                                         width * 4};
-        m_target.depth = sr::DepthTarget{m_depth.data(), width, height};
+        // 输出颜色先分配；SsaaTarget 在 1× 时直接别名这块内存，2×/4× 时另建内部大缓冲。
+        m_color.assign(static_cast<size_t>(width) * static_cast<size_t>(height), 0u);
+        const bool configured =
+            m_ssaa.configure(width, height, ssaa, m_color.data(), width * 4);
+        // 工厂的前置条件由 cmdline 保证；这里只把"契约被破坏"暴露成断言。
+        assert(configured);
+        (void)configured;
     }
 
     bool present(std::string&) override { return true; }  // 离屏没有屏幕可上
@@ -30,13 +31,12 @@ class OffscreenSurface final : public Surface {
     const char* kind() const override { return "offscreen"; }
 
   private:
-    std::vector<uint8_t> m_color;
-    std::vector<float> m_depth;
+    std::vector<uint32_t> m_color;
 };
 
 class WindowSurface final : public Surface {
   public:
-    bool init(int width, int height, const std::wstring& title, std::string& err) {
+    bool init(int width, int height, int ssaa, const std::wstring& title, std::string& err) {
         if (!m_window.create(width, height, title, err)) return false;
 
         HDC dc = m_window.windowDc();
@@ -57,11 +57,12 @@ class WindowSurface final : public Surface {
 
         m_width = width;
         m_height = height;
-        m_depth.assign(static_cast<size_t>(width) * static_cast<size_t>(height), 1.0f);
         // DIB 是 top-down（负 biHeight），所以核心库按 C8 写的行序可以直接 BitBlt，
         // 这里不需要任何翻转 —— 这正是 dib.h 里那条决定的兑现时刻。
-        m_target.color = sr::ColorTarget{m_dib.pixels(), width, height, m_dib.pitch()};
-        m_target.depth = sr::DepthTarget{m_depth.data(), width, height};
+        if (!m_ssaa.configure(width, height, ssaa, m_dib.pixels(), m_dib.pitch())) {
+            err = "createWindowSurface: SSAA 目标配置失败（factor/尺寸/DIB pitch 不合法）";
+            return false;
+        }
         return true;
     }
 
@@ -83,21 +84,20 @@ class WindowSurface final : public Surface {
   private:
     Window m_window;
     Dib m_dib;
-    // 深度不放 DIB 里：DIB 只是颜色。它必须由 Surface 拥有，否则 m_target.depth
-    // 会指向一块没人管的地盘。
-    std::vector<float> m_depth;
+    // 深度由基类的 SsaaTarget 拥有；DIB 只是颜色。
 };
 
 }  // namespace
 
-std::unique_ptr<Surface> createOffscreenSurface(int width, int height) {
-    return std::unique_ptr<Surface>(new OffscreenSurface(width, height));
+std::unique_ptr<Surface> createOffscreenSurface(int width, int height, int ssaa) {
+    assert(sr::ssaaFits(width, height, ssaa));
+    return std::unique_ptr<Surface>(new OffscreenSurface(width, height, ssaa));
 }
 
 std::unique_ptr<Surface> createWindowSurface(int width, int height, const std::wstring& title,
-                                             std::string& err) {
+                                             int ssaa, std::string& err) {
     auto s = std::unique_ptr<WindowSurface>(new WindowSurface());
-    if (!s->init(width, height, title, err)) return nullptr;
+    if (!s->init(width, height, ssaa, title, err)) return nullptr;
     return std::unique_ptr<Surface>(s.release());
 }
 

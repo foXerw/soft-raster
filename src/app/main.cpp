@@ -81,7 +81,7 @@ app::BackendMode g_backendMode = app::BackendMode::A;
 unsigned g_threadCount = 0;   // --threads 的值，原样交给 B/C 的 setThreads（0 = auto）
 
 // 三个后端各一个实例、跨帧存活：B/C 的线程池与分箱缓冲都要复用（每帧重建线程的代价
-// 与帧预算同量级）。renderFrame 按 g_backendMode 选一个引用去提交（每 draw call 仍只有一次虚派发）。
+// 与帧预算同量级）。renderScene 按 g_backendMode 选一个引用去提交（每 draw call 仍只有一次虚派发）。
 sr::BackendA g_backendA;
 sr::BackendB g_backendB;
 sr::BackendC g_backendC;
@@ -94,7 +94,7 @@ app::BackendMode backendModeFromCli(const std::string& b) {
 // M7 的两个应用开关。默认全关：关掉的画面逐字节等于 M6（§7 的硬验收），
 // 而离屏基线帧那条锚就是它的机器证据。
 bool g_wireframe = false;     // W：真线框。toggleWireframe 的消费者在 runWindow 的键位处理（M7.9 起），
-                              // 开着时 renderFrame 把 target.wireframe 指到 g_wireBuf，帧末描边。
+                              // 开着时 renderScene 把 target.wireframe 指到 g_wireBuf，帧末描边。
 bool g_showTiming = false;    // T：HUD 第 4 行分阶段 ms。默认关是刻意的：它是墙钟数字，
                               // 常开既糊屏、又会让离屏出图不再是确定性的（M7.9 Step 4）。
 
@@ -161,13 +161,12 @@ std::string hudAscii(const std::string& utf8) {
     return out;
 }
 
-// 渲染一整帧。M5.6 起画面内容由 SceneState 决定：model == nullptr ⇒ 程序生成的
-// 立方体（M2–M4 的老画面，逐字节不变是这条分支的回归证据）；非空 ⇒ drawModel 逐组提交。
-// statsOut（M6.7/D21）：非空时把本帧的 FrameStats merge 出去 —— --bench 的分阶段表
-// 需要跨帧累加，而 stats 本来是 renderFrame 的局部量。窗口路径不传（默认 nullptr）。
-void renderFrame(sr::RenderTarget& target, float phase, const std::string& statusLine,
-                 app::SceneState& scene, const app::AppOptions& opts,
-                 sr::FrameStats* statsOut = nullptr) {
+// 3D 场景阶段（M10 拆出）：清颜色/深度、选后端、场景/夹具、debug sink、线框。
+// 它在**渲染目标**上跑——2×/4× 时这是内部大缓冲；HUD 不在这里。
+// stats 是本帧的局部累加器，由 renderFrame 在 HUD 之后 merge 给跨帧统计。
+void renderScene(sr::RenderTarget& target, float phase, app::SceneState& scene,
+                 const app::AppOptions& opts, sr::FrameStats& stats) {
+    stats = sr::FrameStats{};
     target.depth.clear();
     // 背景从"全屏渐变填充"换成纯色 clear。
     // 渐变是 M0 的验收物（当时除了它没有别的东西可画），但它每帧要做 width*height 次
@@ -182,7 +181,6 @@ void renderFrame(sr::RenderTarget& target, float phase, const std::string& statu
         target.color.clear(sr::encodeSRGB({0.045f, 0.05f, 0.07f}));
     }
 
-    sr::FrameStats stats;
     // M8.4/M9：按 g_backendMode 选后端（默认 A）。三个实例在命名空间级（见上）。
     sr::RenderBackend& backend = (g_backendMode == app::BackendMode::B)
         ? static_cast<sr::RenderBackend&>(g_backendB)
@@ -219,10 +217,10 @@ void renderFrame(sr::RenderTarget& target, float phase, const std::string& statu
 
     if (opts.denseTriangles > 0) {
         // M8.1：--dense 验收夹具。renderDenseScene 是 core 的生产函数，与测试共用同一实现
-        //（Ruling 39 先例）：它自清深度，**不自铺背景**（R-P24：颜色底由上面 renderFrame 的
+        //（Ruling 39 先例）：它自清深度，**不自铺背景**（R-P24：颜色底由上面 renderScene 的
         // 纯色 clear 负责，渐变税不该进性能门），按半径升序提交 8 层独立 draw call。
         // 上面的 scene/plan 是为立方体/OBJ 路径准备的，夹具不读它们；而 overdraw/线框缓冲已由
-        // renderFrame 按 --view 接进 target（第 175-185 行），所以 `--dense --view overdraw` 的
+        // renderScene 按 --view 接进 target，所以 `--dense --view overdraw` 的
         // 计数与线框会照常作用在夹具帧上——这正是夹具的用途。既有 `scene.model == nullptr` 分支
         // 一字未动（brief 的硬约束：无 --dense 时一行代码都不该走到这里）。
         // 修复轮 1 · Important #1：HUD 第二行的标签要跟着画面走（"DENSE" 而不是兜底的
@@ -237,7 +235,7 @@ void renderFrame(sr::RenderTarget& target, float phase, const std::string& statu
     } else if (scene.model == nullptr) {
         // 老路径（M2–M4）：立方体 + 程序棋盘。这一分支的像素必须逐字节不变 ——
         // 无 --obj 的离屏图与 M4 golden 是它的回归证据。立方体本体在 scene.cpp
-        // （fallbackCube 单例）：renderFrame 只负责画，不持有场景内容。
+        // （fallbackCube 单例）：renderScene 只负责画，不持有场景内容。
         sr::PipelineState st;
         st.target = &target;
         // M6.6：VS 跟着色模式（unlit/phong=transformVS，gouraud=lambertVS），与 FS 同一份计划。
@@ -284,10 +282,6 @@ void renderFrame(sr::RenderTarget& target, float phase, const std::string& statu
                       plan.fragmentShader, plan.vertexShader);
     }
 
-    // HUD 文字由我们自己画（设计文档 §10.3：屏幕上不该出现一个不是我们算出来的像素）。
-    // 离屏路径也画它，这样"字体对不对"能靠一张 BMP 检查，而不必等人盯着窗口看。
-    const uint32_t fg = sr::encodeSRGB({1.0f, 1.0f, 1.0f});
-    const uint32_t bg = sr::encodeSRGB({0.015f, 0.015f, 0.02f});
     // 调试视图在文字之前应用：HUD 必须永远可读，否则切到深度视图时文字被一起冲掉。
     // sink 选择来自 plan（D23）：normal 视图的 plan.sink 是 Color（恒等），
     // 法线像素绝不被后处理改写；depth/gray 才真正改写整帧。
@@ -312,8 +306,19 @@ void renderFrame(sr::RenderTarget& target, float phase, const std::string& statu
     // ⇒ 文字永远压在线之上（"该看到什么必须在画面上"）。
     const uint32_t wireColor = sr::encodeSRGB({1.0f, 1.0f, 1.0f});   // 固定白（§4.1 子决策）
     if (target.wireframe != nullptr) sr::strokeWireframe(target, g_wireBuf, wireColor);
+}
 
-    sr::drawText(target.color, 4, 4, statusLine, fg, bg, 2);
+// HUD 阶段（M10 拆出）：在**输出分辨率**的颜色上画文字，位于 resolve 之后。
+// 2×/4× 时若把 HUD 留在内部 target，文字会被 box filter 糊掉；这是为什么它不是
+// renderScene 的一部分。
+void renderHud(sr::ColorTarget color, const std::string& statusLine, app::SceneState& scene,
+               const app::AppOptions& opts, const sr::FrameStats& stats) {
+    // HUD 文字由我们自己画（设计文档 §10.3：屏幕上不该出现一个不是我们算出来的像素）。
+    // 离屏路径也画它，这样"字体对不对"能靠一张 BMP 检查，而不必等人盯着窗口看。
+    const uint32_t fg = sr::encodeSRGB({1.0f, 1.0f, 1.0f});
+    const uint32_t bg = sr::encodeSRGB({0.015f, 0.015f, 0.02f});
+
+    sr::drawText(color, 4, 4, statusLine, fg, bg, 2);
     // 第二行：errorLine 非空 ⇒ **整行给错误**，持续到下次成功载入（"该看到什么必须
     // always 在画面上"）。否则 = 模型标签 + DC/UNRECOGNIZED 计数 + 按键提示。
     // drawText 越界静默丢弃（render_target.h），长错误行在右缘截断，不会写坏内存。
@@ -321,7 +326,7 @@ void renderFrame(sr::RenderTarget& target, float phase, const std::string& statu
     // 字形，理由见 hudAscii 注释）；终端拿完整 UTF-8。
     const int line2Y = 4 + 2 * sr::kGlyphHeightPx + 4;
     if (!scene.errorLine.empty()) {
-        sr::drawText(target.color, 4, line2Y, hudAscii(scene.errorLine),
+        sr::drawText(color, 4, line2Y, hudAscii(scene.errorLine),
                      sr::encodeSRGB({1.0f, 0.4f, 0.35f}), bg, 1);
     } else {
         char line2[256];
@@ -335,14 +340,14 @@ void renderFrame(sr::RenderTarget& target, float phase, const std::string& statu
                       "VIEW %s  %s  DC %lld  UNRECOGNIZED %d  P=PAUSE S=SHOT V=VIEW 1=MIP 2=FILT R=RELOAD F=FIT ESC=QUIT",
                       viewLabel.c_str(), hudAscii(scene.modelLabel).c_str(),
                       static_cast<long long>(stats.drawCalls), unrecognized);
-        sr::drawText(target.color, 4, line2Y, line2,
+        sr::drawText(color, 4, line2Y, line2,
                      sr::encodeSRGB({0.9f, 0.85f, 0.6f}), bg, 1);
     }
     // M6.6（D10）第三行：着色模式 + 光参数（输入值→线性值都显示）+ Ka + 衰减 + NM DEGENERATE。
     // 截图与离屏路径同样画（M0 先例：字体对不对要能靠一张 BMP 判）。字符串组装在 scene.cpp
     // 的 shadeHudLine（可单测）；这里只负责画。y 偏移 = 第二行底 + 4。
     const int line3Y = line2Y + sr::kGlyphHeightPx + 4;
-    sr::drawText(target.color, 4, line3Y, hudAscii(app::shadeHudLine(opts, scene)),
+    sr::drawText(color, 4, line3Y, hudAscii(app::shadeHudLine(opts, scene)),
                  sr::encodeSRGB({0.6f, 0.8f, 0.9f}), bg, 1);
     if (g_showTiming && !opts.offscreen) {
         // M7.9 第四行：分阶段 ms。行距递进沿用既有那条算术：4 → 24 → 36 → 48
@@ -350,17 +355,32 @@ void renderFrame(sr::RenderTarget& target, float phase, const std::string& statu
         // M7.11（W1 裁定，spec §4.1）：再加 `!opts.offscreen`——离屏画墙钟数字会破坏
         // 逐字节回归（同一命令两次跑出的 BMP 不同），离屏改由 runOffscreen 打 stdout。
         const int line4Y = line3Y + sr::kGlyphHeightPx + 4;
-        sr::drawText(target.color, 4, line4Y, hudAscii(app::timingHudLine(stats)),
+        sr::drawText(color, 4, line4Y, hudAscii(app::timingHudLine(stats)),
                      sr::encodeSRGB({0.7f, 0.9f, 0.7f}), bg, 1);
     }
-    if (statsOut != nullptr) statsOut->merge(stats);
 }
 
-int saveScreenshot(const sr::RenderTarget& target, const std::filesystem::path& path,
+// 一帧的编排（M10）：场景在 renderTarget（可能是内部大缓冲）上跑，resolve 到 outputColor，
+// 再在输出分辨率上画 HUD。返回 resolve 的墙钟毫秒；离屏 --bench 用它单列 resolve 成本。
+// statsOut（M6.7/D21）：非空时把本帧的 FrameStats merge 出去，供 --bench 跨帧累加。
+double renderFrame(app::Surface& surface, float phase, const std::string& statusLine,
+                   app::SceneState& scene, const app::AppOptions& opts,
+                   sr::FrameStats* statsOut = nullptr) {
+    sr::FrameStats stats;
+    renderScene(surface.renderTarget(), phase, scene, opts, stats);
+    sr::Timer resolveTimer;
+    surface.resolve();
+    const double resolveMs = resolveTimer.elapsedMs();
+    renderHud(surface.outputColor(), statusLine, scene, opts, stats);
+    if (statsOut != nullptr) statsOut->merge(stats);
+    return resolveMs;
+}
+
+int saveScreenshot(const sr::ColorTarget& color, const std::filesystem::path& path,
                    std::string& err) {
     // writeBmp 需要一个非常量的 ColorTarget（视图对象本身是值语义，不修改它），
     // 所以这里拷贝一份视图而不是 const_cast。
-    sr::ColorTarget copy = target.color;
+    sr::ColorTarget copy = color;
     if (!sr::writeBmp(path, copy, err)) {
         std::printf("[screenshot] 失败: %s\n", err.c_str());
         return 1;
@@ -384,11 +404,11 @@ int saveScreenshot(const sr::RenderTarget& target, const std::filesystem::path& 
 int writeGolden(const std::string& label, const std::filesystem::path& path,
                 const sr::RenderBackend* backend,
                 const std::function<void(sr::RenderTarget&, sr::FrameStats*)>& scene) {
-    auto surface = app::createOffscreenSurface(sr::kGoldenWidth, sr::kGoldenHeight);
+    auto surface = app::createOffscreenSurface(sr::kGoldenWidth, sr::kGoldenHeight, 1);
     sr::FrameStats stats;
-    scene(surface->target(), &stats);
+    scene(surface->renderTarget(), &stats);
     std::string err;
-    if (saveScreenshot(surface->target(), path, err) != 0) return 1;
+    if (saveScreenshot(surface->outputColor(), path, err) != 0) return 1;
     const std::string backendName = backend != nullptr ? backend->name() : "a（scalar）";
     const std::string line = "[golden] " + label + " → " + sr::lex::displayPath(path) + "  后端 " +
                              backendName + "  由 " + sr::buildInfoString();
@@ -413,8 +433,7 @@ int runOffscreen(const app::AppOptions& o) {
     g_threadCount = static_cast<unsigned>(o.threads);
     if (g_backendMode == app::BackendMode::B) g_backendB.setThreads(g_threadCount);
     if (g_backendMode == app::BackendMode::C) g_backendC.setThreads(g_threadCount);
-    auto surface = app::createOffscreenSurface(o.width, o.height);
-    sr::RenderTarget& target = surface->target();
+    auto surface = app::createOffscreenSurface(o.width, o.height, 1);
 
     app::SceneState scene;
     scene.camera.yaw = o.yaw;
@@ -439,7 +458,7 @@ int runOffscreen(const app::AppOptions& o) {
                                    std::to_string(o.height);
         // M7.11：--timing 也要采样 stats——离屏不画第 4 行（W1），但 stdout 那行要用。
         // M8.1：--dense 同样要采样（[dense] 行要报提交三角形数——Step 5 的"打印数 ≈ 预算"锚）。
-        renderFrame(target, static_cast<float>(i) / static_cast<float>(o.frames), status, scene, o,
+        renderFrame(*surface, static_cast<float>(i) / static_cast<float>(o.frames), status, scene, o,
                     (o.bench > 0 || o.timing || o.denseTriangles > 0 || o.flatTriangles > 0)
                         ? &benchStats
                         : nullptr);
@@ -449,7 +468,7 @@ int runOffscreen(const app::AppOptions& o) {
 
     const std::filesystem::path outPath = app::nativePath(o.out.empty() ? "out.bmp" : o.out);
     std::string err;
-    if (saveScreenshot(target, outPath, err) != 0) return 1;
+    if (saveScreenshot(surface->outputColor(), outPath, err) != 0) return 1;
 
     double sum = 0.0;
     double best = 1e30, worst = 0.0;
@@ -480,7 +499,7 @@ int runOffscreen(const app::AppOptions& o) {
                     static_cast<double>(benchStats.drawCalls) / n);
     }
     if (o.timing) {
-        // M7.11（W1）：离屏的计时信息只进 stdout、不进像素（renderFrame 第 4 行的
+        // M7.11（W1）：离屏的计时信息只进 stdout、不进像素（renderHud 的
         // `!opts.offscreen` 是同一裁定的另一半）。数字沿用 timingHudLine 的口径，帧数 >1
         // 时是跨帧累计值（FrameStats::merge），每帧均值看 --bench 的表。
         std::printf("[timing] %s（离屏只打印不画进像素；每帧均值见 --bench）\n",
@@ -527,7 +546,7 @@ int runOffscreen(const app::AppOptions& o) {
 
 int runWindow(const app::AppOptions& o) {
     std::string err;
-    auto surface = app::createWindowSurface(o.width, o.height, kWindowTitle, err);
+    auto surface = app::createWindowSurface(o.width, o.height, kWindowTitle, 1, err);
     if (surface == nullptr) {
         std::printf("[错误] 无法创建窗口: %s\n", err.c_str());
         return 1;
@@ -539,7 +558,6 @@ int runWindow(const app::AppOptions& o) {
     std::printf("[window] 3=着色模式(unlit/gouraud/phong) [/]=点光强度 -/==方向光强度 A=衰减 0=恢复启动参数\n");
     std::printf("[window] W=线框 B=背面演示（只作用程序立方体） T=分阶段计时 N=后端/线程 右键拖拽=平移\n");
 
-    sr::RenderTarget& target = surface->target();
     sr::Timer clock;
     app::InputState input;
 
@@ -663,14 +681,14 @@ int runWindow(const app::AppOptions& o) {
         if (input.stepKeyDown) app::stepIntensity(scene.rig.keyIntensity, -0.1f);
         // F = 显式重 fit：只动 distance/target/near/far，yaw/pitch 归用户（D15）。
         // 不受 --no-fit 门控：fitEnabled 只管"载入后的自动 fit"，按 F 是手动请求。
-        if (input.refit) scene.refit(target.color.width, target.color.height);
+        if (input.refit) scene.refit(surface->width(), surface->height());
         // R = 重载同一个 path（失败保留旧模型，错误行持续到下次成功）。
         // 从未请求过模型（无 --obj 无拖放）时无事可做。
         if (input.reloadModel && !scene.requested.empty()) {
             // P103：只有成功载入才重新应用 CLI 光照。失败时旧模型保留（A1），用户
             // 步进过的光强与切过的着色模式同样保留 —— 失败不该有副作用。
             // 门收在 app::reloadObjScene 一处（P110），可单测。
-            app::reloadObjScene(scene, o, scene.requested, target.color.width, target.color.height);
+            app::reloadObjScene(scene, o, scene.requested, surface->width(), surface->height());
         }
         // 拖放（M5.6）：shell 给的路径已在 win32_window.cpp 转成 UTF-8，这里经
         // nativePath 走与 --obj 完全相同的入口（后缀守卫在 SceneState::load，A4）。
@@ -678,15 +696,15 @@ int runWindow(const app::AppOptions& o) {
         // 但事件发生过 —— 仍走 load，空路径拿到自己的错误消息，不静默忽略（A4）。
         if (input.dropEvent) {
             // P103：与 R 重载同一条门 —— 失败的拖放不得复位光/模式（app::reloadObjScene，P110）。
-            app::reloadObjScene(scene, o, app::nativePath(input.droppedObj), target.color.width,
-                                target.color.height);
+            app::reloadObjScene(scene, o, app::nativePath(input.droppedObj), surface->width(),
+                                surface->height());
         }
         if (input.screenshot) {
             ++screenshotCounter;
             const std::string path = "screenshots/screenshot-" + std::to_string(screenshotCounter) + ".bmp";
             std::error_code ec;
             std::filesystem::create_directories("screenshots", ec);
-            saveScreenshot(target, path, err);
+            saveScreenshot(surface->outputColor(), path, err);
         }
 
         const bool shouldRender = !paused || input.stepFrame;
@@ -703,7 +721,7 @@ int runWindow(const app::AppOptions& o) {
                 // 模型在你手底下跑 ⇒ §7.2 的"跟手"必然失败（设计 §4.4 的 builder check 查出）。
                 scene.camera.yaw += kTurntableRadiansPerSecond * static_cast<float>(lastFrameSeconds * 1.0);
             }
-            if (panning) scene.camera.pan(input.dx, input.dy, sr::kDefaultFovYRadians, target.color.height);
+            if (panning) scene.camera.pan(input.dx, input.dy, sr::kDefaultFovYRadians, surface->height());
             if (input.wheel != 0.0f) scene.camera.dolly(input.wheel);
 
             sr::Timer frameTimer;
@@ -740,7 +758,7 @@ int runWindow(const app::AppOptions& o) {
                                         : dragging ? "  PAUSED DRAG"
                                                    : (panning ? "  PAUSED PAN" : "  PAUSED"))
                                  : dragTag);
-            renderFrame(target, phase, buf, scene, o);
+            renderFrame(*surface, phase, buf, scene, o);
             // 与帧时间相关：掉帧时动画速度不变（float 累加，所以乘的是 float）。
             phase += static_cast<float>(0.35 * lastMs * 0.001);
             lastMs = frameTimer.elapsedMs();
