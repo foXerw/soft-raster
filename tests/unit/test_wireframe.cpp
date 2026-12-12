@@ -299,6 +299,9 @@ SR_TEST(collect_polygon_edges_returns_the_outline_not_the_fan_spokes) {
     sr::WireframeBuffer buf;
     sr::collectPolygonEdges(q, 4, vp, buf);
     SR_ASSERT_EQ(static_cast<long long>(buf.size()), 4);
+    // harness 的断言非致命；size 不符时不得继续下标 segs[3]（调试迭代器会 abort，
+    // 把同一次运行后面的用例全吞掉——M7.2 评审 Minor #5）。
+    if (buf.size() != 4) return;
     // 投影落点：v0(6,4) v1(12,4) v2(14,14) v3(2,12)。四条边必须恰是轮廓 (0,1)(1,2)(2,3)(3,0)，
     // 顺序也钉住：闭合边 (3,0) 缺席（变异"去掉闭合边"）与辐条冒充轮廓都在此变红。
     expectSeg(buf.segs[0], 6, 4, 0.75, 12, 4, 0.70);
