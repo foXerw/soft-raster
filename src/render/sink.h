@@ -1,5 +1,8 @@
 #pragma once
 
+#include <cstdint>
+#include <vector>
+
 #include "render/render_target.h"
 
 namespace sr {
@@ -35,6 +38,12 @@ class DebugViewSink final : public OutputSink {
     View view = View::Color;
     float depthNear = 0.0f;   // 深度视图的归一化区间
     float depthFar = 1.0f;
+
+    // M8.6（D14）：TileBin 视图的数据 = BackendB 最后一次 drawRange 的 per-tile 条目数
+    // （app 级 g_tileCounts 的快照，与 g_overdraw 同层级）。nullptr / 空 ⇒ **没有分箱**
+    //（Backend A，或 B 的早退 draw call）：sink 保持颜色缓冲不动，画面是正常 COLOR 帧。
+    // 指针不拥有数据；调用方保证它在 present() 期间有效。
+    const std::vector<uint32_t>* tileCounts = nullptr;
 };
 
 inline constexpr int kOverdrawRampTop = 8;   // 可视化上限（不是缓冲上限 255）：真实模型的重叠

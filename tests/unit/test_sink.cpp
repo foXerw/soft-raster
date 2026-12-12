@@ -152,6 +152,65 @@ SR_TEST(overdraw_view_ramp_goes_cold_to_warm_and_plateaus_at_the_top) {
     }
 }
 
+// ---- M8.6：TILEBIN 视图（D14）——Backend B 的 per-tile 分箱快照按 tile 上色 ----
+
+SR_TEST(tilebin_view_paints_each_tile_with_its_own_bin_count) {
+    Canvas c{64, 64};
+    c.rt.color.clear(0xFF112233u);
+    std::vector<uint32_t> counts{0, 1, 8, 3};   // 2x2 tiles
+    sr::DebugViewSink sink;
+    sink.view = sr::DebugViewSink::View::TileBin;
+    sink.tileCounts = &counts;
+    sink.present(c.rt);
+
+    SR_ASSERT_EQ(c.rt.color.readPacked(0, 0), 0xFF000000u);          // 0 条 = 黑
+    const uint32_t one = c.rt.color.readPacked(32, 0);
+    const uint32_t eight = c.rt.color.readPacked(0, 32);
+    const uint32_t three = c.rt.color.readPacked(32, 32);
+    SR_ASSERT(one != eight);
+    SR_ASSERT(three != one);
+    SR_ASSERT(three != eight);
+    // 同一 tile 内逐字节相同（按 tile 涂色，不是按像素计数）。
+    SR_ASSERT_EQ(c.rt.color.readPacked(40, 40), three);
+    // 顶部 = kOverdrawRampTop ⇒ 与 overdraw 视图同色（复用色阶的唯一证据）。
+    Canvas o{1, 1};
+    std::vector<uint8_t> od{static_cast<uint8_t>(sr::kOverdrawRampTop)};
+    o.rt.overdraw = sr::OverdrawTarget{od.data(), 1, 1};
+    sr::DebugViewSink os;
+    os.view = sr::DebugViewSink::View::Overdraw;
+    os.present(o.rt);
+    SR_ASSERT_EQ(eight, o.rt.color.readPacked(0, 0));
+}
+
+SR_TEST(tilebin_view_without_counts_leaves_the_color_frame_untouched) {
+    // Backend A 没有分箱：sink 必须是恒等，标签由 viewHudLabel 说 NO BINS。
+    Canvas c{70, 40};   // 3x2 tiles，最后一个不满
+    c.rt.color.clear(0xFF445566u);
+    sr::DebugViewSink sink;
+    sink.view = sr::DebugViewSink::View::TileBin;
+    sink.tileCounts = nullptr;
+    sink.present(c.rt);
+    for (int y = 0; y < 40; ++y)
+        for (int x = 0; x < 70; ++x) SR_ASSERT_EQ(c.rt.color.readPacked(x, y), 0xFF445566u);
+
+    // 空数组也按"没有分箱"处理，而不是把整帧涂黑。
+    std::vector<uint32_t> empty;
+    sink.tileCounts = &empty;
+    sink.present(c.rt);
+    SR_ASSERT_EQ(c.rt.color.readPacked(69, 39), 0xFF445566u);
+}
+
+SR_TEST(tilebin_view_colors_the_partial_edge_tile_by_its_own_count) {
+    Canvas c{70, 40};                       // 3x2 = 6 tiles
+    std::vector<uint32_t> counts{1, 2, 3, 4, 5, 6};
+    sr::DebugViewSink sink;
+    sink.view = sr::DebugViewSink::View::TileBin;
+    sink.tileCounts = &counts;
+    sink.present(c.rt);
+    SR_ASSERT(c.rt.color.readPacked(69, 39) != 0xFF000000u);   // 右下不满 tile 也有色
+    SR_ASSERT_EQ(c.rt.color.readPacked(69, 39), c.rt.color.readPacked(64, 32));
+}
+
 SR_TEST(overdraw_view_without_a_buffer_paints_black_and_leaves_depth_alone) {
     // values == nullptr（"本帧没开计数"）⇒ read 一律 0 ⇒ 整帧黑，不崩；且 depth 缓冲一个值都没变
     // （sink 不碰深度——这条同时是 M7.2 hidden-line 在帧末仍能读到真深度的前提）。

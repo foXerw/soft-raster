@@ -92,6 +92,10 @@ bool g_showTiming = false;    // T：HUD 第 4 行分阶段 ms。默认关是刻
                               // 常开既糊屏、又会让离屏出图不再是确定性的（M7.9 Step 4）。
 
 std::vector<uint8_t> g_overdraw;   // overdraw 计数内存（仅 OVERDRW 视图那一帧被接进 target）
+// M8.6（D14）：TILEBIN 视图的 per-tile 分箱条目数快照，与 g_overdraw 同层级。
+// 数据源是 BackendB::lastTileEntryCounts()（**最后一次 drawRange**，不是整帧累计）；
+// Backend A 或空分箱时保持空 ⇒ sink 恒等、HUD 标签说 NO BINS。
+std::vector<uint32_t> g_tileCounts;
 sr::WireframeBuffer g_wireBuf;     // 每帧 clear；描边在帧末（§4.1 延迟描边）。
                                    // 与 g_sink 同一个层级：**单线程应用状态**。M8 若把 drawRange
                                    // 搬进线程池，这两个都要改成每任务一份（记进 notes 的交接节）。
@@ -272,6 +276,13 @@ void renderFrame(sr::RenderTarget& target, float phase, const std::string& statu
     // 调试视图在文字之前应用：HUD 必须永远可读，否则切到深度视图时文字被一起冲掉。
     // sink 选择来自 plan（D23）：normal 视图的 plan.sink 是 Color（恒等），
     // 法线像素绝不被后处理改写；depth/gray 才真正改写整帧。
+    // M8.6（D14）：TILEBIN 的数据在同一帧 draw 完之后才取快照（BackendB 的访问器口径
+    // 是最后一次 drawRange）；Backend A / 空分箱 ⇒ nullptr，sink 保持正常 COLOR 帧。
+    g_sink.tileCounts = nullptr;
+    if (plan.sink == sr::DebugViewSink::View::TileBin && g_backendKind == BackendKind::B) {
+        g_tileCounts = g_backendB.lastTileEntryCounts();
+        if (!g_tileCounts.empty()) g_sink.tileCounts = &g_tileCounts;
+    }
     g_sink.view = plan.sink;
     g_sink.present(target);
 
