@@ -531,10 +531,11 @@ sr::RenderBackend& backend = (g_backendKind == app::BackendKind::B)
 - Modify: `src/scene/golden_scene.h` / `.cpp`（三个函数加默认 `nullptr` 的 `RenderBackend*` 尾参：`renderGoldenScene:66`、`renderGoldenSceneTextured:100`、`renderGoldenSceneLit:166`，各自的 `BackendA backend;` 在 `:91/:131/:202`）
 - Modify: `src/loader/obj_scene.h` / `.cpp`（`renderObjGoldenScene:12`，`BackendA` 在 `:34`）
 - Test: `tests/unit/test_golden_scene_textured.cpp` / `test_obj_golden.cpp` / `test_golden_lit.cpp`（各加一条 B 版本）
+- Modify: `src/app/main.cpp` / `tests/golden/golden.cpp`（R-P36：六个**取函数地址**的调用点各包一层两参 lambda——默认实参不经过函数指针，函数类型变了就不再能转成 `void(*)(RenderTarget&, FrameStats*)`）
 
 **Interfaces:**
 ```cpp
-// backend == nullptr ⇒ 内部 static BackendA（既有调用点一行不改、输出一个字节不变）
+// backend == nullptr ⇒ 内部 static BackendA（直接调用点一行不改、输出一个字节不变；取函数地址的调用点见 R-P36）
 void renderGoldenScene(RenderTarget& target, FrameStats* stats, RenderBackend* backend = nullptr);
 ```
 - **为什么用指针默认参而不是重载**：重载要维护两份函数体（M5 的 `lex.h` 判例：逐字重复的逻辑块必须唯一一份）；默认 `nullptr` 让"谁是真源"只有一处。
@@ -550,7 +551,7 @@ SR_TEST(golden_lit_under_backend_b_is_byte_identical_to_a)
 SR_TEST(obj_golden_under_backend_b_is_byte_identical_to_a)
 ```
   **不写盘、不比参考图**：比的是"同一函数、两个后端"的输出。参考图的 md5 由既有 golden 测试守（它们走 `nullptr` 默认参 ⇒ 仍是 A）。
-- [ ] **Step 3: 实现尾参** — 四个函数各改两处（签名 + 内部 `BackendA backend;` → `RenderBackend* be = backend ? backend : &fallbackA();`，`fallbackA()` 是文件内 `static BackendA` 的函数内 static 包装）。**既有调用点一行不改**。
+- [ ] **Step 3: 实现尾参** — 四个函数各改两处（签名 + 内部 `BackendA backend;` → `RenderBackend* be = backend ? backend : &fallbackA();`，`fallbackA()` 是文件内 `static BackendA` 的函数内 static 包装）。**直接调用点一行不改；取函数地址的六个调用点各包一层两参 lambda（R-P36）**。
 - [ ] **Step 4: 跑通过 + 全套 + 锚** — Expected: 新增 4 条（矩阵 1 + golden 3），条数 551 → **555**；`ctest` 全绿；三条 golden md5 **必须不变**（`--golden-write-textured` 写盘后 md5sum 对一遍，这是"默认参没改变既有路径"的直接证据）；默认离屏帧 md5 不变。
 - [ ] **Step 5: g++ 侧** — `cmake --build build-gcc && ctest --test-dir build-gcc --timeout 60` 全绿（parity 与 golden-under-B 都要跑；golden 与**参考图**的比对仍按 C1′ 在 g++ 侧 `[skip]`，但 A-vs-B 的进程内比较不该 skip——若既有 skip 逻辑把它一起跳了，改成只跳参考图那半，并记录这个发现）。
 - [ ] **Step 6: 变异验证**（在 Task 4.3 的四条之外补两条）
