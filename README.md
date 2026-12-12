@@ -41,6 +41,8 @@ CTest 会把它记成 Timeout —— 没有上限时，一个误导性故障能�
 ./build/Debug/soft-raster.exe --offscreen --frames 1 --width 640 --height 360 --out shot.bmp   # 离屏渲染并存图
 ./build/Debug/soft-raster.exe --bench 60      # 离屏真跑 60 帧，打印每帧 + 分阶段（VS/clip/setup/raster，M8 起还有 rasterCpu）耗时
 ./build/Release/soft-raster.exe --bench 60 --dense 100000 --width 1280 --height 720 --backend b --threads 0   # M8 验收夹具：A < 15 fps、B@auto ≥ 15 fps（B@4 只有 ~10.8 fps，别拿它当门）
+./build/Release/soft-raster.exe --bench 60 --flat 50000 --width 1280 --height 720 --backend c --threads 0   # M9 SIMD：覆盖/插值主导夹具，C 的 raster 约 B 的 1.87×
+./build/Release/soft-raster.exe --bench 60 --dense 100000 --width 1280 --height 720 --backend c --threads 0  # M9 对照：shader 主导，C ≈ B（见 docs/notes/M9）
 ./build/Release/soft-raster.exe --dense 100000 --backend b --threads 4 --width 1280 --height 720 --view tilebin --offscreen --frames 1 --out tilebin.bmp   # 看 per-tile 分箱（窗口里 V 走到 TILEBIN）
 ./build/Debug/soft-raster.exe --shade gouraud  # 着色模式：unlit | gouraud | phong（默认 phong）
 ./build/Debug/soft-raster.exe --key-color 0.5 0.5 0.5 --key-intensity 0.35 --point-intensity 0.4   # 光参数（sRGB 输入）
@@ -59,7 +61,7 @@ HUD 第 4 行（或离屏 `[timing]` 行）的 `T` 段 = **drawRange 时间**，
 HUD 第一行的 `N MS` 与 `[offscreen]` 的平均 = **整帧时间**（含 clear/HUD/sink）；`--bench` 的 `total` 同 `T` 段口径（drawRange）——前两者与它们是不同数字，别混用。
 
 可用的按键：`P` 暂停、`O` 单步、`S` 截图到 `screenshots/`、`V` 循环调试视图（color → depth → gray → normal → overdraw → tilebin，六档；`--dense` 下跳过 normal）、
-`N` 切换后端与线程数（A → B@1 → B@2 → B@4 → B@auto → A；HUD 第一行的 `BACKEND/THR` 跟着变）、
+`N` 切换后端与线程数（A → B@1 → B@2 → B@4 → B@auto → A；HUD 第一行的 `BACKEND/THR` 跟着变；`--backend c` 是 M9 的 SIMD 后端，CLI-only，按 N 从 C 回 A）、
 `W` 切换真线框（延迟描边，六种视图下都叠得上）、
 `B` 背面穿帮演示（**仅程序立方体**；`drawModel` 不读这个开关，对导入 OBJ 无效）、`T` 分阶段计时（HUD 第 4 行 `TIMING V/C/S/R/T`）、
 `1` 开关 mipmap（关掉之后斜面与远处开始闪，这是 M4 的验收）、
@@ -150,7 +152,7 @@ golden 只在 MSVC 主路径判定（g++ 侧只要求编译 + 纯逻辑单测全
 | M6 | 光照：Gouraud 与 Blinn-Phong 逐像素对比、线性空间 + sRGB | ✅ [笔记](docs/notes/M6-光照与休眠接口.md) |
 | M7 | 轨道相机 + 阶段可视化 + 计时 HUD（**可演示终态**）| ✅ [笔记](docs/notes/M7-交互打磨与调试视图.md) |
 | M8 | tile 分箱 + 多线程（Backend B），验收 ≥15 fps @1280×720 | ✅ 机器项与肉眼门均通过（产品方 2026-12-12 确认）[笔记](docs/notes/M8-tile分箱与多线程.md)（Release：A 7.31 fps、B@auto 17.26 fps @1280×720，`--dense 100000`；A/B 逐字节相同） |
-| M9 | SIMD inner loop（覆盖 + 插值 + 深度掩码）| ☐ |
+| M9 | SIMD inner loop（覆盖 + 插值 + 深度掩码）| ✅ 机器项通过；肉眼门待产品方 [笔记](docs/notes/M9-SIMD与着色瓶颈.md)（C 的 flat raster ≈ B 的 1.87×；dense C≈B；AVX2 默认 OFF） |
 | M10 | SSAA、golden 脚本化、笔记成文、效果图 | ☐ |
 
 ## 依赖策略

@@ -31,7 +31,7 @@ tw = min(32, width  - tileX)
 th = min(32, height - tileY)
 ```
 
-这条现算就是 `BackendB::drawRange` 的 tile pass 开头（`src/render/backend_b.cpp:87-90`）。
+这条现算就是 `BackendB::drawRange` 的 tile pass 开头（`src/render/tiled_pass.h:49-52`）。
 漏掉 `min` 的后果不是崩溃，而是最后一列/行读写越界被 `view()` 的夹取悄悄吃掉——
 画面看着对，统计和 TILEBIN 会给出错误的 tile。
 
@@ -133,13 +133,13 @@ per-tile: 1603072 1635840 1668608 210880 4090688 4119360 4148032 520520
 | 像素阶段 | `tilePixelSum` | `pixelPass` 按 tile view + 原点 + scissor 写 | `src/render/pixel_pass.h:41-90` |
 | 线程池 | `std::thread` + join | 固定池、调用者也干活、静态切分、析构 join | `src/render/thread_pool.h:91-126`（析构 join 在 :38-40） |
 | 屏障 | `join` | `parallelFor` 末尾 `waitDone()`（返回 = 全部完成） | `thread_pool.h:22-25,126` |
-| 统计 | 一个和 | 每 tile 一份 `FrameStats`，按 **tile 索引顺序** merge | `src/render/backend_b.cpp:78-83,113-124` |
-| 视图 | 无 | TILEBIN：`lastTileEntryCounts()` → `g_tileCounts` → sink 按 tile 上色 | `backend_b.h:42-48`；`main.cpp:98,281-284`；`sink.cpp:76-102` |
+| 统计 | 一个和 | 每 tile 一份 `FrameStats`，按 **tile 索引顺序** merge | `src/render/tiled_pass.h:46-69` |
+| 视图 | 无 | TILEBIN：`lastTileEntryCounts()` → `g_tileCounts` → sink 按 tile 上色 | `tiled_backend.h:37-42`；`main.cpp:98,281-284`；`sink.cpp:76-102` |
 
 **几何阶段为什么只跑一次**（spec D4，本设计最要紧的一条）：`setupTriangle` 收的是**全帧**
 `ColorTarget`——投影用 `Viewport::fromColorTarget`、extent 用全帧宽高夹取
 （`geometry_pass.h:48,61`）。tile pass 不重算任何 setup 数字，只用
-`extent ∩ tileRect` 收窄循环界（`backend_b.cpp:91-96`）。如果给每个 tile 一个局部原点、
+`extent ∩ tileRect` 收窄循环界（`triangle_geom.h:93-97`（scissor = `job.rect`，`backend_b.cpp:24-26`））。如果给每个 tile 一个局部原点、
 在 tile 坐标系里重算 edge function 与平面方程，`f(x,y)=ax+by+c` 的 `c` 会随平移改变，
 大坐标下浮点舍入不同 ⇒ 边缘像素的覆盖判定可能与 A 差一个像素 ⇒ **A/B 逐字节相同的锚当场作废**。
 这个方案不是"没想到"，是被明确否决的（spec §3.3；notes ② 的"D4 否决方案"）。
@@ -157,7 +157,7 @@ per-tile: 1603072 1635840 1668608 210880 4090688 4119360 4148032 520520
    （`render_target.h:33-47`；`render_target.cpp:43-63,86-105,118-141`）。玩具里每个 tile
    只写自己的 vector 元素，所以没有这个问题；生产里 tile 共享整张缓冲，靠 view 的偏移正确。
 2. **per-tile stats，按索引 merge**。`BackendB` 给每个 tile 一份 `FrameStats`
-   （`backend_b.cpp:78-83`），`parallelFor` 返回后按 tile 索引顺序 merge
+   （`tiled_pass.h:46-60`），`parallelFor` 返回后按 tile 索引顺序 merge
    （`:113-124`）。用原子计数是反目标 A2；用 per-chunk 则 merge 顺序随线程数变，
    `msRasterCpu` 的求和顺序不固定，跨线程数的 parity 会红。
 3. **静态切分有长尾**。本章玩具的块按 tile 索引连续切；真实数据里 `--dense` 的壳集中在
@@ -165,7 +165,7 @@ per-tile: 1603072 1635840 1668608 210880 4090688 4119360 4148032 520520
    （10.81 vs 10.92 fps），B@auto 才到 17.26 fps（notes ④ 的表）。动态窃取归 M9+，
    M8 不改——这条性能边界是**被测出来的**，不是猜的。
 4. **TILEBIN 只显示最后一次 draw call**。`BackendB::lastTileEntryCounts()` 的口径是
-   "最后一次 `drawRange`"（`backend_b.h:42-48`），`--dense` 有 8 次 DC，所以 TILEBIN 显示的是
+   "最后一次 `drawRange`"（`tiled_backend.h:37-42`），`--dense` 有 8 次 DC，所以 TILEBIN 显示的是
    最外层壳的分箱，不是整帧累计。Backend A 下没有数据：sink 保持正常 COLOR 帧，
    HUD 第二行写 `TILEBIN (BACKEND A: NO BINS)`（`view_mode.cpp:49-52`）——不许画一张按 0
    上色的假图。

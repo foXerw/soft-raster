@@ -144,8 +144,8 @@
   路径），用来隔离覆盖/插值、不把逐像素 FS 调用混进 SIMD 的归因。dense/lit 保留完整 FS，
   两张表形成对照。与 `--obj`/`--dense`/golden/资产入口/会改变夹具状态的旗标互斥。
   窗口与离屏共用 `renderFlatScene`。
-- 验收：`--bench 60 --flat 50000` 的 A/B/C 表；C 应明显快于 B（覆盖/插值主导），而 dense
-  （shading 主导）上 C 的提升有限——这正是 notes 要讲的结论。
+- 验收：`--bench 60 --flat 50000` 的 A/B/C 表；**C 的 raster 段应明显快于 B**（覆盖/插值主导），
+  但整帧会被串行几何阶段限制；dense（shading 主导）上 C ≈ B——这正是 notes 要讲的结论。
 
 **性能表**：Release MSVC，1280×720，`--bench 60`；A、B@auto、C@auto 各 3 次；列 ms/帧、fps、`raster`、`rasterCpu`、三角形/秒、片元/秒。不设硬 fps 门；G3 仍由 M8 的 dense 15 fps 门守。
 
@@ -173,6 +173,12 @@
 
 ## 5. 验收
 
+**状态（2026-12-12）**：机器项 1–5 已通过——三侧 **597/596/597** 全绿；C 的 parity 覆盖
+cube/twomats/dense/lit/bigtri/flat × {C@1,C@2,C@all}：覆盖/深度/overdraw/12 个计数逐位相等，
+颜色最大通道差 1（差异像素 1–2 个/帧）；flat C@auto 整帧 27.83 ms vs B 34.69 ms（raster
+6.09 vs 11.41）；dense C@auto 59.24 ms vs B 56.82 ms（shader 主导，C≈B）。AVX2 构建正确
+但本机更慢（默认 OFF）。肉眼门待产品方。
+
 1. 三侧构建（MSVC Debug/Release、g++）零警告，全套测试全绿；A/B 默认锚与三张 golden 不变。
 2. `test_backend_parity` 的 C 矩阵全过：覆盖/深度/计数完全相等，颜色每通道 ≤1。
 3. AVX2 构建（若启用）同样全过；SSE2 是默认交付。
@@ -186,4 +192,7 @@
 - 前向差分的误差随微 tile 宽度增长；8 像素是选定的折中，不做 16 像素。
 - AVX2 构建不可移植到无 AVX2 的机器；不做运行期分派。
 - `--flat` 夹具是像素/覆盖主导的诊断夹具，不代表真实场景的混合比例；真实结论看 dense + flat 两张表。
+- **AVX2 在本机正确但更慢**（flat C@1 raster 41.7 → 55.8 ms），默认 OFF；不做运行期分派。
+- **几何阶段仍是串行**：flat 的 C 整帧被 VS+clip+setup ≈ 19.9 ms 卡住；要再快需要 SIMD 几何或
+  不同夹具，归后续里程碑。
 - 每 draw call 一个屏障、静态块切分长尾（M8 已知边界）在 C 上同样存在。
