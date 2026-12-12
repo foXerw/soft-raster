@@ -175,16 +175,17 @@ void setDenseFixtureLabel(SceneState& scene, const AppOptions& o);
 // "删掉 dense 排除"才可被单测抓红，而不是只靠窗口肉眼门）。main.cpp 只调它拼字符串。
 bool backfaceHudBit(bool modelLoaded, bool denseActive, bool showBackfaces);
 
-// M8.6（spec D11/G3）：窗口里 N 键的后端梯子。状态只有两个字段：是否 B、请求线程数
+// M8.6（spec D11/G3）/M9：窗口里 N 键的后端梯子。状态 = 后端模式 + 请求线程数
 //（0 = auto/all）。纯函数收在可单测的 TU；main.cpp 只负责把结果写回 globals 并调 setThreads。
-// 梯子固定 A → B@1 → B@2 → B@4 → B@auto → A（不新增第二个键，spec §3.9）。
+// 梯子固定 A → B@1 → B@2 → B@4 → B@auto → A；C 是 CLI-only，按 N 从 C 回 A（off-ladder reset，
+// 不新增第七档，M9 spec §3.5）。M9 的 C 不改变 M8 的 A/B 梯子。
 struct BackendChoice {
-    bool backendB = false;
+    BackendMode mode = BackendMode::A;
     unsigned threads = 0;
 };
 BackendChoice nextBackendChoice(BackendChoice current);
 
-// HUD 第一行的后端标签。A 下线程数无意义 ⇒ 只写 "BACKEND A"；B@0 写 "THR auto"——
+// HUD 第一行的后端标签。A 下线程数无意义 ⇒ 只写 "BACKEND A"；B/C@0 写 "THR auto"——
 // 写 "THR 0" 会让"用满逻辑核"看起来像"零线程"（标签不许撒谎）。
 std::string backendHudTag(BackendChoice choice);
 

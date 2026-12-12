@@ -207,7 +207,9 @@ bool parseCmdline(int argc, char** argv, AppOptions& out, std::string& err) {
         if (a == "--backend") {
             std::string b;
             if (!p.nextString("--backend", b)) return false;
-            if (b != "a" && b != "b") return p.fail("--backend 只接受 a 或 b，收到 '" + b + "'");
+            if (b != "a" && b != "b" && b != "c") {
+                return p.fail("--backend 只接受 a/b/c，收到 '" + b + "'");
+            }
             out.backend = b;
             continue;
         }
@@ -437,6 +439,15 @@ bool parseCmdline(int argc, char** argv, AppOptions& out, std::string& err) {
                       "（要跑密集夹具就别带 golden/资产入口；要刷基准图夹具就无效）");
     }
 
+    // M9：C 的颜色契约是每通道 ≤1（不是逐字节锚），不能写 golden/资产入口——否则
+    // "参考图"会变成"接近的图"，与 M8 的 Ruling 38 同因。放在 golden/资产互斥段之后，
+    // 让"两个 golden 入口"等更具体的报错先出。
+    if (out.backend == "c" && (goldenEntries > 0 || !out.emitCheckerTga.empty())) {
+        return p.fail("--backend c 与 --golden-write*/--emit-checker-tga 不能同时给："
+                      "C 的颜色契约是每通道 ≤1（覆盖/深度/计数严格相等，颜色不是逐字节锚），"
+                      "写出的图不能当参考图；要 golden/资产入口请用 --backend a 或 b");
+    }
+
     // R-P19（修复轮 1 评审；终审 Minor 5 改正理由）：--dense 与"会被夹具固定状态无声吞掉、
     // 或破坏性能归因"的旗标互斥。夹具钉死 phong + 三线性 + lit rig + fit 相机 + 默认剔除，
     // 所以 --shade、--no-fit、--backfaces、--yaw/pitch/distance、以及整批 --key/--point/
@@ -496,8 +507,8 @@ std::string usageString() {
            "  --frames <N>       离屏帧数，默认 1\n"
            "  --out <path.bmp>   离屏输出文件，默认 out.bmp\n"
            "  --bench <N>        离屏跑 N 帧并打印分阶段耗时（隐含 --offscreen）\n"
-           "  --backend <a|b>    a=标量逐像素，b=tile+多线程（M8 起生效）\n"
-           "  --threads <N>      Backend B 的线程数，0=用满逻辑核，上限 256（超过它的值可能\n"
+           "  --backend <a|b|c>  a=标量逐像素，b=tile+多线程（M8），c=tile+多线程+SIMD（M9）\n"
+           "  --threads <N>      Backend B/C 的线程数，0=用满逻辑核，上限 256（超过它的值可能\n"
            "                     让 std::thread 创建失败并终止进程）\n"
            "  --dense <N>        M8 验收夹具：kDenseShells 层同心壳的**总**三角形预算（不是每层；\n"
            "                     0=关，默认；上限 2000000，验收预算 100000）。层数**不写死在本帮助\n"

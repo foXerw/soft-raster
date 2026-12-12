@@ -33,6 +33,7 @@
 #include "loader/tga_writer.h"
 #include "math/transform.h"
 #include "render/backend_b.h"     // M8.4：BackendB（--backend b）
+#include "render/backend_c.h"     // M9：BackendC（--backend c）
 #include "render/builtin_shaders.h"
 #include "render/color.h"
 #include "render/render_backend.h"
@@ -75,14 +76,19 @@ app::ViewMode g_viewMode = app::ViewMode::Color;
 // （分箱 + tile pass），线程数由 `--threads` 给（0 = 用满逻辑核）。与 g_viewMode 同一层级：
 // **单线程应用状态**，只在 renderFrame 之前改（runOffscreen / runWindow 落初值）。
 // 窗口里运行期按键切换后端/线程数是 M8.6 的 N 键，本任务不做。
-enum class BackendKind { A, B };
-BackendKind g_backendKind = BackendKind::A;
-unsigned g_threadCount = 0;   // --threads 的值，原样交给 BackendB::setThreads（0 = auto）
+app::BackendMode g_backendMode = app::BackendMode::A;
+unsigned g_threadCount = 0;   // --threads 的值，原样交给 B/C 的 setThreads（0 = auto）
 
-// 两个后端各一个实例、跨帧存活：BackendB 的线程池与分箱缓冲都要复用（每帧重建线程的代价
-// 与帧预算同量级）。renderFrame 按 g_backendKind 选一个引用去提交（每 draw call 仍只有一次虚派发）。
+// 三个后端各一个实例、跨帧存活：B/C 的线程池与分箱缓冲都要复用（每帧重建线程的代价
+// 与帧预算同量级）。renderFrame 按 g_backendMode 选一个引用去提交（每 draw call 仍只有一次虚派发）。
 sr::BackendA g_backendA;
 sr::BackendB g_backendB;
+sr::BackendC g_backendC;
+
+app::BackendMode backendModeFromCli(const std::string& b) {
+    return (b == "b") ? app::BackendMode::B
+                      : (b == "c") ? app::BackendMode::C : app::BackendMode::A;
+}
 
 // M7 的两个应用开关。默认全关：关掉的画面逐字节等于 M6（§7 的硬验收），
 // 而离屏基线帧那条锚就是它的机器证据。
@@ -176,10 +182,12 @@ void renderFrame(sr::RenderTarget& target, float phase, const std::string& statu
     }
 
     sr::FrameStats stats;
-    // M8.4：按 g_backendKind 选后端（默认 A）。两个实例在命名空间级（见上）。
-    sr::RenderBackend& backend = (g_backendKind == BackendKind::B)
+    // M8.4/M9：按 g_backendMode 选后端（默认 A）。三个实例在命名空间级（见上）。
+    sr::RenderBackend& backend = (g_backendMode == app::BackendMode::B)
         ? static_cast<sr::RenderBackend&>(g_backendB)
-        : static_cast<sr::RenderBackend&>(g_backendA);
+        : (g_backendMode == app::BackendMode::C)
+              ? static_cast<sr::RenderBackend&>(g_backendC)
+              : static_cast<sr::RenderBackend&>(g_backendA);
     // M6.6（Ruling 97）：uniforms 的矩阵 + 光照指针由 prepareFrameUniforms 从 scene 单一真源
     // 组装（vu.lights == fu.lights == &scene.rig，可单测）。物体不自转：旋转在轨道相机，
     // model 恒单位阵；near/far 来自 SceneState（fit 写入），fov 与 refit 同一常量（P24）。
@@ -281,8 +289,12 @@ void renderFrame(sr::RenderTarget& target, float phase, const std::string& statu
     // 是最后一次 drawRange）；Backend A / 空分箱 ⇒ nullptr，sink 保持正常 COLOR 帧。
     g_tileCounts.clear();   // A 下不保留上次 B 的陈旧快照（注释见 g_tileCounts 声明处）
     g_sink.tileCounts = nullptr;
-    if (plan.sink == sr::DebugViewSink::View::TileBin && g_backendKind == BackendKind::B) {
-        g_tileCounts = g_backendB.lastTileEntryCounts();
+    if (plan.sink == sr::DebugViewSink::View::TileBin) {
+        if (g_backendMode == app::BackendMode::B) {
+            g_tileCounts = g_backendB.lastTileEntryCounts();
+        } else if (g_backendMode == app::BackendMode::C) {
+            g_tileCounts = g_backendC.lastTileEntryCounts();
+        }
         if (!g_tileCounts.empty()) g_sink.tileCounts = &g_tileCounts;
     }
     g_sink.view = plan.sink;
@@ -312,7 +324,7 @@ void renderFrame(sr::RenderTarget& target, float phase, const std::string& statu
         //（"该看到什么必须 always 在画面上"）。M8.6：TILEBIN 在 Backend A 下没有分箱数据，
         // viewHudLabel 会把 "BACKEND A: NO BINS" 一并写进标签，而不是只写 TILEBIN。
         const std::string viewLabel =
-            app::viewHudLabel(g_viewMode, g_backendKind == BackendKind::B);
+            app::viewHudLabel(g_viewMode, g_backendMode);
         std::snprintf(line2, sizeof(line2),
                       "VIEW %s  %s  DC %lld  UNRECOGNIZED %d  P=PAUSE S=SHOT V=VIEW 1=MIP 2=FILT R=RELOAD F=FIT ESC=QUIT",
                       viewLabel.c_str(), hudAscii(scene.modelLabel).c_str(),
@@ -391,9 +403,10 @@ int runOffscreen(const app::AppOptions& o) {
     g_showTiming = o.timing;
     g_showBackfaces = o.backfaces;   // 只作用 fallback-cube：drawModel 用默认 cull（设计 §8 Q2）
     // M8.4：后端与线程数（与窗口同一套初值）。setThreads 只记下请求值，池在第一次 drawRange 懒建。
-    g_backendKind = (o.backend == "b") ? BackendKind::B : BackendKind::A;
+    g_backendMode = backendModeFromCli(o.backend);
     g_threadCount = static_cast<unsigned>(o.threads);
-    g_backendB.setThreads(g_threadCount);
+    if (g_backendMode == app::BackendMode::B) g_backendB.setThreads(g_threadCount);
+    if (g_backendMode == app::BackendMode::C) g_backendC.setThreads(g_threadCount);
     auto surface = app::createOffscreenSurface(o.width, o.height);
     sr::RenderTarget& target = surface->target();
 
@@ -478,9 +491,12 @@ int runOffscreen(const app::AppOptions& o) {
         // TileBin::tileCount()），口径是**最后一次 draw call** 的分箱（不是整帧平均：每 draw call
         // 一次分箱 + 一次屏障，跨 draw call 的分箱没有"平均"可言）。A 下没有分箱：打印 n/a，
         // 不许编一个 0——那会把"没有分箱"与"分箱全空"混成同一个数字。
-        if (g_backendKind == BackendKind::B) {
+        if (g_backendMode == app::BackendMode::B) {
             std::printf("  |  末次 draw call: bin entries %d / tiles %d\n",
                         g_backendB.lastBinEntryCount(), g_backendB.lastTileCount());
+        } else if (g_backendMode == app::BackendMode::C) {
+            std::printf("  |  末次 draw call: bin entries %d / tiles %d\n",
+                        g_backendC.lastBinEntryCount(), g_backendC.lastTileCount());
         } else {
             std::printf("  |  末次 draw call: bin entries n/a / tiles n/a（Backend A 不分箱）\n");
         }
@@ -516,9 +532,10 @@ int runWindow(const app::AppOptions& o) {
     g_showTiming = o.timing;
     g_showBackfaces = o.backfaces;   // 只作用 fallback-cube：drawModel 用默认 cull（设计 §8 Q2）
     // M8.4：后端与线程数（与离屏同一套初值）。
-    g_backendKind = (o.backend == "b") ? BackendKind::B : BackendKind::A;
+    g_backendMode = backendModeFromCli(o.backend);
     g_threadCount = static_cast<unsigned>(o.threads);
-    g_backendB.setThreads(g_threadCount);
+    if (g_backendMode == app::BackendMode::B) g_backendB.setThreads(g_threadCount);
+    if (g_backendMode == app::BackendMode::C) g_backendC.setThreads(g_threadCount);
     app::SceneState scene;
     scene.camera.yaw = o.yaw;
     scene.camera.pitch = o.pitch;
@@ -565,11 +582,12 @@ int runWindow(const app::AppOptions& o) {
         if (input.cycleBackend) {
             // M8.6（spec D11/G3）：N 键走固定梯子。setThreads 丢旧池（析构 join），
             // 新池在下次 drawRange 懒建 —— 与 CLI 路径同一条生命周期。
-            const app::BackendChoice cur{g_backendKind == BackendKind::B, g_threadCount};
+            const app::BackendChoice cur{g_backendMode, g_threadCount};
             const app::BackendChoice next = app::nextBackendChoice(cur);
-            g_backendKind = next.backendB ? BackendKind::B : BackendKind::A;
+            g_backendMode = next.mode;
             g_threadCount = next.threads;
-            g_backendB.setThreads(g_threadCount);
+            if (next.mode == app::BackendMode::B) g_backendB.setThreads(g_threadCount);
+            else if (next.mode == app::BackendMode::C) g_backendC.setThreads(g_threadCount);
             const std::string line = "[backend] " + app::backendHudTag(next);
             std::puts(line.c_str());
         }
@@ -584,7 +602,7 @@ int runWindow(const app::AppOptions& o) {
             g_viewMode = app::nextViewMode(g_viewMode, o.denseTriangles > 0);
             // puts 自带换行，所以这里不需要转义序列（本会话里 "\\n" 被工具层吃成真实换行两次了）。
             const std::string line = std::string("[view] ") +
-                                     app::viewHudLabel(g_viewMode, g_backendKind == BackendKind::B);
+                                     app::viewHudLabel(g_viewMode, g_backendMode);
             std::puts(line.c_str());
         }
         if (input.toggleMip) {
@@ -679,7 +697,7 @@ int runWindow(const app::AppOptions& o) {
             // M8.6（G3）：后端/线程数放在 FPS 之后——状态行本来就会在 1280 宽度被截断，
             // 放在最前面才能保证 BACKEND/THR 始终可见（spec §5.8 的肉眼门要看它）。
             const std::string backendTag =
-                app::backendHudTag({g_backendKind == BackendKind::B, g_threadCount});
+                app::backendHudTag({g_backendMode, g_threadCount});
             std::snprintf(buf, sizeof(buf),
                           "FPS %.1f  %.2f MS  %s  Y %.2f P %.2f D %.1f  MIP %s  %s%s%s%s%s",
                           fpsNow, lastMs, backendTag.c_str(), static_cast<double>(scene.camera.yaw),
@@ -797,6 +815,7 @@ int main(int argc, char** argv) {
         g_backendB.setThreads(static_cast<unsigned>(o.threads));
         goldenBackend = &g_backendB;
     }
+    // --backend c 与 golden/资产入口在 cmdline 层被拒绝（C 的颜色契约是 ±1，不是逐字节锚）。
     if (!o.goldenWrite.empty()) {
         // R-P36：场景函数多了默认 nullptr 的后端尾参，函数类型跟着变，取地址不再能作为
         // writeGolden 要的 void(RenderTarget&, FrameStats*) 可调用对象（默认实参不经过函数

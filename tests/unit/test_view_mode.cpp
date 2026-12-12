@@ -520,8 +520,9 @@ SR_TEST(next_view_mode_cycles_all_six_and_skips_normal_under_dense) {
 }
 
 SR_TEST(view_hud_label_tells_the_truth_about_backend_a_tilebin) {
-    SR_ASSERT(app::viewHudLabel(app::ViewMode::TileBin, false) == "TILEBIN (BACKEND A: NO BINS)");
-    SR_ASSERT(app::viewHudLabel(app::ViewMode::TileBin, true) == "TILEBIN");
-    SR_ASSERT(app::viewHudLabel(app::ViewMode::Color, false) == "COLOR");
-    SR_ASSERT(app::viewHudLabel(app::ViewMode::Overdraw, true) == "OVERDRW");
+    SR_ASSERT(app::viewHudLabel(app::ViewMode::TileBin, app::BackendMode::A) == "TILEBIN (BACKEND A: NO BINS)");
+    SR_ASSERT(app::viewHudLabel(app::ViewMode::TileBin, app::BackendMode::B) == "TILEBIN");
+    SR_ASSERT(app::viewHudLabel(app::ViewMode::TileBin, app::BackendMode::C) == "TILEBIN");
+    SR_ASSERT(app::viewHudLabel(app::ViewMode::Color, app::BackendMode::A) == "COLOR");
+    SR_ASSERT(app::viewHudLabel(app::ViewMode::Overdraw, app::BackendMode::C) == "OVERDRW");
 }

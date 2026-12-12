@@ -282,20 +282,24 @@ bool backfaceHudBit(bool modelLoaded, bool denseActive, bool showBackfaces) {
     return !modelLoaded && !denseActive && showBackfaces;
 }
 
-// M8.6（spec D11）：N 键的后端梯子。梯子上的状态按 A→B@1→B@2→B@4→B@auto→A 前进；
-// 不在梯子上的非 A 值（CLI 给的 B@8/B@3 等）按一下回 A，之后从头开始——保证循环确定，
-// 不依赖入口状态。
+// M8.6（spec D11）/M9：N 键的后端梯子。梯子上的 A/B 状态按
+// A→B@1→B@2→B@4→B@auto→A 前进；C（CLI 选的）按一下回 A，之后从头开始；
+// 不在梯子上的 B@8/B@3 等值同样回 A——保证循环确定，不依赖入口状态。
 BackendChoice nextBackendChoice(BackendChoice current) {
-    if (!current.backendB) return {true, 1};
-    if (current.threads == 1) return {true, 2};
-    if (current.threads == 2) return {true, 4};
-    if (current.threads == 4) return {true, 0};
-    return {false, 0};
+    if (current.mode == BackendMode::A) return {BackendMode::B, 1};
+    if (current.mode == BackendMode::B) {
+        if (current.threads == 1) return {BackendMode::B, 2};
+        if (current.threads == 2) return {BackendMode::B, 4};
+        if (current.threads == 4) return {BackendMode::B, 0};
+    }
+    return {BackendMode::A, 0};   // B@auto / 任何 off-ladder B 值 / C
 }
 
 std::string backendHudTag(BackendChoice c) {
-    if (!c.backendB) return "BACKEND A";
-    return "BACKEND B THR " + (c.threads == 0 ? std::string("auto") : std::to_string(c.threads));
+    if (c.mode == BackendMode::A) return "BACKEND A";
+    const char* name = (c.mode == BackendMode::B) ? "BACKEND B" : "BACKEND C";
+    return std::string(name) + " THR " +
+           (c.threads == 0 ? std::string("auto") : std::to_string(c.threads));
 }
 
 std::string backfacesToggleMessage(bool enabled, bool denseActive) {

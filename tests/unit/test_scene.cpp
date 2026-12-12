@@ -955,22 +955,27 @@ SR_TEST(backface_hud_bit_honors_only_the_fallback_cube) {
 
 SR_TEST(next_backend_choice_walks_a_b_1_2_4_auto_a) {
     app::BackendChoice c;
-    c = app::nextBackendChoice(c); SR_ASSERT(c.backendB); SR_ASSERT_EQ(c.threads, 1u);
-    c = app::nextBackendChoice(c); SR_ASSERT(c.backendB); SR_ASSERT_EQ(c.threads, 2u);
-    c = app::nextBackendChoice(c); SR_ASSERT(c.backendB); SR_ASSERT_EQ(c.threads, 4u);
-    c = app::nextBackendChoice(c); SR_ASSERT(c.backendB); SR_ASSERT_EQ(c.threads, 0u);   // auto
-    c = app::nextBackendChoice(c); SR_ASSERT_FALSE(c.backendB); SR_ASSERT_EQ(c.threads, 0u);
-    c = app::nextBackendChoice(c); SR_ASSERT(c.backendB); SR_ASSERT_EQ(c.threads, 1u);   // 循环回起点
-    // off-ladder 的 CLI 值（B@8/B@3）按一下回 A；注释与测试一起钉住这条约定。
-    const app::BackendChoice off = app::nextBackendChoice({true, 8});
-    SR_ASSERT_FALSE(off.backendB); SR_ASSERT_EQ(off.threads, 0u);
+    c = app::nextBackendChoice(c);
+    SR_ASSERT(c.mode == app::BackendMode::B); SR_ASSERT_EQ(c.threads, 1u);
+    c = app::nextBackendChoice(c); SR_ASSERT_EQ(c.threads, 2u);
+    c = app::nextBackendChoice(c); SR_ASSERT_EQ(c.threads, 4u);
+    c = app::nextBackendChoice(c); SR_ASSERT_EQ(c.threads, 0u);   // auto
+    c = app::nextBackendChoice(c); SR_ASSERT(c.mode == app::BackendMode::A); SR_ASSERT_EQ(c.threads, 0u);
+    c = app::nextBackendChoice(c); SR_ASSERT(c.mode == app::BackendMode::B); SR_ASSERT_EQ(c.threads, 1u);
+    // off-ladder 的 CLI 值（B@8/B@3）按一下回 A；C 也按一下回 A（M9 spec §3.5）。
+    const app::BackendChoice off = app::nextBackendChoice({app::BackendMode::B, 8});
+    SR_ASSERT(off.mode == app::BackendMode::A); SR_ASSERT_EQ(off.threads, 0u);
+    const app::BackendChoice fromC = app::nextBackendChoice({app::BackendMode::C, 4});
+    SR_ASSERT(fromC.mode == app::BackendMode::A); SR_ASSERT_EQ(fromC.threads, 0u);
 }
 
 SR_TEST(backend_hud_tag_names_backend_and_threads_without_lying_about_auto) {
-    SR_ASSERT(app::backendHudTag({false, 0}) == "BACKEND A");
-    SR_ASSERT(app::backendHudTag({true, 1}) == "BACKEND B THR 1");
-    SR_ASSERT(app::backendHudTag({true, 4}) == "BACKEND B THR 4");
-    SR_ASSERT(app::backendHudTag({true, 0}) == "BACKEND B THR auto");
+    SR_ASSERT(app::backendHudTag({app::BackendMode::A, 0}) == "BACKEND A");
+    SR_ASSERT(app::backendHudTag({app::BackendMode::B, 1}) == "BACKEND B THR 1");
+    SR_ASSERT(app::backendHudTag({app::BackendMode::B, 4}) == "BACKEND B THR 4");
+    SR_ASSERT(app::backendHudTag({app::BackendMode::B, 0}) == "BACKEND B THR auto");
+    SR_ASSERT(app::backendHudTag({app::BackendMode::C, 4}) == "BACKEND C THR 4");
+    SR_ASSERT(app::backendHudTag({app::BackendMode::C, 0}) == "BACKEND C THR auto");
 }
 
 SR_TEST(backfaces_toggle_message_is_honest_under_dense) {

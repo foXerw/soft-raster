@@ -46,8 +46,10 @@ ViewMode nextViewMode(ViewMode current, bool denseActive) {
 
 // HUD 第二行的视图名（M8.6）：唯一例外是 Backend A 下的 TILEBIN——没有分箱数据时
 // 画面是正常 COLOR 帧，标签必须显式说 NO BINS，不能只写 TILEBIN 让人以为在看分箱。
-std::string viewHudLabel(ViewMode mode, bool backendB) {
-    if (mode == ViewMode::TileBin && !backendB) return "TILEBIN (BACKEND A: NO BINS)";
+std::string viewHudLabel(ViewMode mode, BackendMode backend) {
+    if (mode == ViewMode::TileBin && backend == BackendMode::A) {
+        return "TILEBIN (BACKEND A: NO BINS)";
+    }
     return planView(mode, sr::texturedFS).name;
 }
 

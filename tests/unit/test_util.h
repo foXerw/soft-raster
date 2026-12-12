@@ -2,6 +2,7 @@
 // 测试共用的极小工具。只给测试用，不进生产代码。
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -81,6 +82,27 @@ inline void compareBytes(const void* a, const void* b, size_t bytes, size_t elem
             srtest::reportFailure(__FILE__, __LINE__, msg);
             return;
         }
+    }
+}
+
+// M9：颜色缓冲按"每通道容差"比较（C 的契约是 ±1；depth/overdraw 仍用 compareBytes 逐位）。
+// elemSize = 4（packed BGRA）；逐字节算差，首差 > tolerance 时报像素坐标/字节/两值/差值。
+// 与 compareBytes 一样走调用方裸内存，钉的是"增量真的落在颜色缓冲里"。
+inline void compareColorTolerance(const void* a, const void* b, size_t bytes, size_t elemSize,
+                                  int w, int tolerance, const char* what, const char* label) {
+    const uint8_t* pa = static_cast<const uint8_t*>(a);
+    const uint8_t* pb = static_cast<const uint8_t*>(b);
+    for (size_t i = 0; i < bytes; ++i) {
+        const int delta = std::abs(static_cast<int>(pa[i]) - static_cast<int>(pb[i]));
+        if (delta <= tolerance) continue;
+        const size_t pix = i / elemSize;
+        char msg[256];
+        std::snprintf(msg, sizeof msg,
+                      "%s %s 首差像素 (x=%zu,y=%zu) 字节%zu A=0x%02X B=0x%02X delta=%d tol=%d",
+                      label, what, pix % static_cast<size_t>(w), pix / static_cast<size_t>(w), i,
+                      pa[i], pb[i], delta, tolerance);
+        srtest::reportFailure(__FILE__, __LINE__, msg);
+        return;
     }
 }
 

@@ -23,6 +23,10 @@ namespace app {
 // 不再写裸 5（M7 顺带 #5 的 %5 魔数正是在这一档变成载荷性 bug 的）。
 enum class ViewMode : uint8_t { Color, Depth, Gray, Normal, Overdraw, TileBin, kViewModeCount };
 
+// M9：后端选择（A=标量逐像素，B=tile+线程标量，C=tile+线程+SIMD）。放在本头而不是
+// scene.h，是因为 viewHudLabel 需要它，而 view_mode.h 不能反过来 include scene.h。
+enum class BackendMode : uint8_t { A, B, C };
+
 // V 键的下一档。denseActive 时跳过 Normal：--dense 夹具硬编码 blinnPhongPerPixelFS、
 // 不读视图计划 ⇒ NORMAL 的画面仍是 lit 球、标签却会写 NORMAL（C1/R-P22 的按键入口）。
 // 纯函数，真值表由 test_view_mode.cpp 钉住；main.cpp 只调它，不再自己写模数。
@@ -30,7 +34,8 @@ ViewMode nextViewMode(ViewMode current, bool denseActive);
 
 // HUD 第二行的视图名。除 TileBin + Backend A 外都等于 planView 的 name：
 // A 下 TILEBIN 没有分箱数据，必须画正常 COLOR 帧并显式写 "NO BINS"（标签不许撒谎）。
-std::string viewHudLabel(ViewMode mode, bool backendB);
+// B/C 都有分箱快照 ⇒ 显示 TILEBIN。
+std::string viewHudLabel(ViewMode mode, BackendMode backend);
 
 // fragmentShader 是**解析后的** FS，它自己携带"覆写与否"的真相（终审裁定删掉了
 // 原来的覆写开关 bool：P101 删掉它唯一的生产消费者——重述 planView 的多余三元——之后

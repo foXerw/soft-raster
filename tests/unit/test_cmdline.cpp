@@ -148,7 +148,7 @@ SR_TEST(cmdline_rejects_negative_threads_and_bad_backend) {
         SR_ASSERT_FALSE(ok);
     }
     {
-        Args a{{"--backend", "c"}};
+        Args a{{"--backend", "d"}};
         parse(a, ok, err);
         SR_ASSERT_FALSE(ok);
         SR_ASSERT(err.find("backend") != std::string::npos);
@@ -279,6 +279,41 @@ SR_TEST(cmdline_allows_backend_b_with_golden_write) {
     SR_ASSERT_EQ(o.threads, 4);
     SR_ASSERT(o.goldenWriteTextured == "sr_tmp_bmp/m4_b.bmp");
     SR_ASSERT(o.offscreen);   // golden 入口仍隐含离屏
+}
+
+SR_TEST(cmdline_parses_backend_c_and_rejects_it_with_golden_entries) {
+    // M9：C 是 opt-in 的 SIMD 后端；颜色契约是每通道 ≤1，不能写 golden/资产入口。
+    {
+        Args a{{"--backend", "c", "--threads", "4", "--dense", "4000"}};
+        bool ok = false; std::string err;
+        const auto o = parse(a, ok, err);
+        SR_ASSERT(ok); SR_ASSERT(err.empty());
+        SR_ASSERT(o.backend == "c");
+        SR_ASSERT_EQ(o.threads, 4);
+        SR_ASSERT_EQ(o.denseTriangles, 4000);
+    }
+    for (const char* entry : {"--golden-write", "--golden-write-textured", "--golden-write-lit"}) {
+        Args a{{"--backend", "c", entry, "x.bmp"}};
+        bool ok = false; std::string err;
+        parse(a, ok, err);
+        SR_ASSERT_FALSE(ok);
+        SR_ASSERT(err.find("--backend c") != std::string::npos);
+    }
+    {
+        // --golden-write-obj 的入口还要求 --obj；给一个合法占位，确保命中的是 C+golden 守卫。
+        Args a{{"--backend", "c", "--golden-write-obj", "x.bmp", "--obj", "assets/obj/cube.obj"}};
+        bool ok = false; std::string err;
+        parse(a, ok, err);
+        SR_ASSERT_FALSE(ok);
+        SR_ASSERT(err.find("--backend c") != std::string::npos);
+    }
+    {
+        Args a{{"--backend", "c", "--emit-checker-tga", "x.tga"}};
+        bool ok = false; std::string err;
+        parse(a, ok, err);
+        SR_ASSERT_FALSE(ok);
+        SR_ASSERT(err.find("--backend c") != std::string::npos);
+    }
 }
 
 SR_TEST(cmdline_rejects_two_golden_entries_together) {

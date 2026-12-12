@@ -52,6 +52,7 @@ add_library(soft_raster_core STATIC
   src/render/thread_pool.cpp   # M8.3：固定大小线程池（非模板部分；Threads::Threads 已在 R-P8 链上）
   src/render/tile_bin.cpp   # M8.4：几何产物 arena + 每 tile 提交顺序列表（新文件必须手工列，理由见 tests 侧注释）
   src/render/backend_b.cpp   # M8.4：tiled 后端（分箱 + tile pass）；geometry_pass.h 是 header-only，不加 .cpp 条目
+  src/render/backend_c.cpp   # M9：tiled + 8×8 微 tile 的 SIMD 后端（Task 2 先标量形态）
 )
 target_include_directories(soft_raster_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(soft_raster_core PUBLIC Threads::Threads)

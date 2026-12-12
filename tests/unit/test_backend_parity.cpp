@@ -60,6 +60,7 @@
 #include "loader/model.h"
 #include "math/mat.h"
 #include "render/backend_b.h"
+#include "render/backend_c.h"   // M9：C 的 parity（先标量微 tile，Task 4/5 再 SIMD）
 #include "render/builtin_shaders.h"
 #include "render/color.h"
 #include "render/render_backend.h"
@@ -313,7 +314,77 @@ void expectParity(const SceneFn& scene, int w, int h, unsigned threads, const ch
     SR_ASSERT(sb.msRasterCpu <= sb.msRaster * static_cast<double>(maxConcurrent) * 1.05 + 1e-9);
 }
 
+// M9：A 与 C@threads 的 parity。Task 2/4 的 C 是标量微 tile，逐字节等于 A；Task 5 起
+// colorTolerance=1（颜色每通道 ≤1），depth/overdraw/counts 仍逐位。与 expectParity 的差别
+// 只有后端类型与颜色比较；其余断言（分箱快照、线程数、计时自洽）逐条保留。
+void expectParityC(const SceneFn& scene, int w, int h, unsigned threads, const char* label,
+                   int colorTolerance) {
+    Canvas ca{w, h}, cc{w, h};
+    std::vector<uint8_t> oda(static_cast<size_t>(w) * h, 0), odc(static_cast<size_t>(w) * h, 0);
+    ca.rt.overdraw = sr::OverdrawTarget{oda.data(), w, h};
+    cc.rt.overdraw = sr::OverdrawTarget{odc.data(), w, h};
+    ca.rt.color.clear(kBg);
+    cc.rt.color.clear(kBg);
+    ca.rt.depth.clear();
+    cc.rt.depth.clear();
+
+    sr::FrameStats sa, sc;
+    sr::BackendA a;
+    sr::BackendC c;
+    c.setThreads(threads);
+    scene(a, ca.rt, sa);
+    scene(c, cc.rt, sc);
+    const std::string tag =
+        std::string(label) + "@C" + (threads == 0 ? std::string("all") : std::to_string(threads));
+
+    SR_ASSERT(sa.fragmentsWritten > 0);
+    SR_ASSERT(sc.fragmentsWritten > 0);
+    const unsigned expectThreads =
+        threads == 0 ? std::max(1u, std::thread::hardware_concurrency()) : threads;
+    SR_ASSERT_EQ(c.threads(), expectThreads);
+    const int expectTiles = ((w + sr::kTileSizePx - 1) / sr::kTileSizePx) *
+                            ((h + sr::kTileSizePx - 1) / sr::kTileSizePx);
+    SR_ASSERT_EQ(c.lastTileEntryCounts().size(), expectTiles);
+    int64_t entries = 0;
+    for (uint32_t n : c.lastTileEntryCounts()) entries += n;
+    SR_ASSERT(entries > 0);
+
+    // depth/overdraw 必须逐字节；color 按契约（Task 2/4 = 0，Task 5 = 1）。
+    compareBytes(ca.depthMem.data(), cc.depthMem.data(), ca.depthMem.size() * sizeof(float),
+                 sizeof(float), w, "depth", tag.c_str());
+    compareBytes(oda.data(), odc.data(), oda.size(), 1, w, "overdraw", tag.c_str());
+    if (colorTolerance == 0) {
+        compareBytes(ca.colorMem.data(), cc.colorMem.data(), ca.colorMem.size(), 4, w, "color",
+                     tag.c_str());
+    } else {
+        compareColorTolerance(ca.colorMem.data(), cc.colorMem.data(), ca.colorMem.size(), 4, w,
+                              colorTolerance, "color", tag.c_str());
+    }
+    expectCountsEqual(sa, sc, tag);
+    SR_ASSERT(sa.msRasterCpu == sa.msRaster);   // A 的 D9 口径
+    const int tiles = static_cast<int>(c.lastTileEntryCounts().size());
+    const int maxConcurrent = std::min(tiles, static_cast<int>(c.threads()));
+    SR_ASSERT(sc.msRasterCpu > 0.0);
+    SR_ASSERT(sc.msRasterCpu <= sc.msRaster * static_cast<double>(maxConcurrent) * 1.05 + 1e-9);
+}
+
 }  // namespace
+
+SR_TEST(backend_c_scalar_micro_tiles_match_a_byte_for_byte) {
+    // Task 2：C 先以标量微 tile 形态与 A 逐字节相同；Task 4 换成 SIMD 覆盖/深度后仍逐字节；
+    // Task 5 把 color 放宽到 ≤1（本用例的 colorTolerance 在 Task 5 改成 1）。
+    const unsigned threadMatrix[] = {1u, 2u, 0u};
+    sr::Mesh cube = sr::makeCube(sr::kGoldenCubeSize, true);
+    sr::applyPositionColors(cube);
+    const sr::Mesh tri = bigTriangle();
+    const sr::Mesh quads = coplanarQuads();
+    for (const unsigned threads : threadMatrix) {
+        expectParityC(meshScene(cube, goldenVu(160, 90)), 160, 90, threads, "cube", 0);
+        expectParityC(meshScene(tri, identityVu()), 160, 90, threads, "bigtri", 0);
+        expectParityC(meshScene(tri, identityVu()), 100, 70, threads, "bigtri", 0);
+        expectParityC(meshScene(quads, identityVu()), 160, 90, threads, "coplanar", 0);
+    }
+}
 
 SR_TEST(backend_b_matches_a_byte_for_byte_at_every_thread_count) {
     // 线程数矩阵：1（内联）/ 2（调用者 + 1 worker）/ 0（auto = hardware_concurrency）。
@@ -416,6 +487,62 @@ SR_TEST(parity_counters_match_exactly_across_backends_and_thread_counts) {
         expectParity(meshScene(tri, identityVu()), 320, 180, threads, "bigtri 320x180");
         expectParity(meshScene(tri, identityVu()), 160, 90, threads, "bigtri 160x90");
     }
+}
+
+// M9：C 自己的分箱快照访问器（TILEBIN 与 --bench 的 bin 列消费）。与 B 同契约：
+// 正常 draw 有货、空区间分箱全空、早退报"没有分箱"。
+SR_TEST(backend_c_exposes_its_own_bin_snapshot) {
+    constexpr int kW = 160, kH = 90;
+    constexpr int kExpectTiles = 15;
+    Canvas c{kW, kH};
+    c.rt.color.clear(kBg);
+    c.rt.depth.clear();
+    sr::FrameStats s;
+    sr::BackendC backend;
+    backend.setThreads(2);
+    const sr::Mesh tri = bigTriangle();
+    const sr::PipelineState st = makeParityState(c.rt, s, identityVu());
+
+    backend.draw(tri, st);
+    SR_ASSERT_EQ(backend.lastTileCount(), kExpectTiles);
+    SR_ASSERT_EQ(backend.lastTileEntryCounts().size(), kExpectTiles);
+    SR_ASSERT(backend.lastBinEntryCount() > 0);
+    int64_t sum = 0;
+    for (uint32_t n : backend.lastTileEntryCounts()) sum += n;
+    SR_ASSERT_EQ(backend.lastBinEntryCount(), sum);
+
+    backend.drawRange(tri, st, 0, 0);
+    SR_ASSERT_EQ(backend.lastBinEntryCount(), 0);
+    SR_ASSERT_EQ(backend.lastTileCount(), kExpectTiles);
+    sr::PipelineState noTarget = st;
+    noTarget.target = nullptr;
+    backend.drawRange(tri, noTarget, 0, 3);
+    SR_ASSERT_EQ(backend.lastBinEntryCount(), 0);
+    SR_ASSERT_EQ(backend.lastTileCount(), 0);
+    SR_ASSERT(backend.lastTileEntryCounts().empty());
+}
+
+// setThreads 的 C 版本：懒建、改线程数重建池（与 B 的语义同一份 TiledBackend）。
+SR_TEST(backend_c_set_threads_rebuilds_the_pool_on_the_next_draw) {
+    Canvas c{32, 32};
+    c.rt.color.clear(kBg);
+    c.rt.depth.clear();
+    sr::FrameStats s;
+    sr::BackendC backend;
+    const sr::Mesh tri = bigTriangle();
+    const sr::PipelineState st = makeParityState(c.rt, s, identityVu());
+    backend.setThreads(4);
+    SR_ASSERT_EQ(backend.threads(), 4);
+    backend.draw(tri, st);
+    SR_ASSERT_EQ(backend.threads(), 4);
+    backend.setThreads(2);
+    SR_ASSERT_EQ(backend.threads(), 2);
+    backend.draw(tri, st);
+    SR_ASSERT_EQ(backend.threads(), 2);
+    backend.setThreads(0);
+    SR_ASSERT_EQ(backend.threads(), 0);
+    backend.draw(tri, st);
+    SR_ASSERT_EQ(backend.threads(), std::max(1u, std::thread::hardware_concurrency()));
 }
 
 // R-P34：`--bench` 打印的 "bin entries N / tiles M" 描述的是**最后一次 drawRange**，早退的
