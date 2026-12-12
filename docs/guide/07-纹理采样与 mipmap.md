@@ -307,7 +307,7 @@ float（内存 ×4，链再 ×4/3）；数据纹理（uv 调试图、法线贴�
 
 **LOD 的导数从哪来。** 公式是 `rhoX=|(∂u/∂x·W, ∂v/∂x·H)|`、`rhoY` 同理、`rho=max(rhoX,rhoY)`（`src/render/texture.cpp:120-124`）——max 取在**两个屏幕方向**上，
 每个方向是 uv 两分量的合长度；几何平均会让高压缩方向欠采样，症状是一条方向闪、另一条正常。导数由 Setup 在三角形重心处用商法则从 `uv/w` 与 `1/w` 两个平面求出
-（`src/render/triangle_setup.cpp:73-84`），光栅循环填进 `gradU=(∂u/∂x,∂u/∂y)`、`gradV` 同形（`src/render/render_backend.cpp:111-112`、`src/render/pipeline.h:89-95`）；
+（`src/render/triangle_setup.cpp:73-84`），光栅循环填进 `gradU=(∂u/∂x,∂u/∂y)`、`gradV` 同形（`src/render/pixel_pass.h:78-79`、`src/render/pipeline.h:89-95`）；
 Vec2 入口的转置只发生在 `sampler.cpp:159-163` 一行。**单位是归一化 UV/像素**，乘纹理尺寸在函数内部做（Ruling 25）：上一版测试按纹素/像素传值，四条断言整齐差
 log2(256)=8 级——"差一个固定常数"就是单位错的指纹（`tests/unit/test_texture.cpp:121-147`：256 纹素铺 64 像素 ⇒ level 2；x 跨 16、y 跨 1 ⇒ level 4）。
 梯度接反（gradU/gradV 转置）不崩不黑，只让 mip 选错；方形屏幕足迹下两式恒等、永远测不出，所以端到端守卫用 400×100 的宽扁四边形（`tests/unit/test_texture_pipeline.cpp:149-188`）。
@@ -318,7 +318,7 @@ nearest→bilinear→trilinear**（`src/app/win32_window.cpp:248-249`、`src/app
 `MIP ON/OFF`（`main.cpp:498、587`）。golden 立方体用 ClampEdge：每面 uv 正好铺满 [0,1]，Repeat 会让右边缘回绕抄到第 0 列的颜色（`src/scene/golden_scene.cpp:35-45`）；
 导入模型则用 Repeat（外部 uv 常越界，`main.cpp:224-229`）。
 
-**单一编码点，与 188。** 颜色目标的每次写入恰好在写那一刻编码一次：光栅出口 `encodeSRGB(fo.color)`（`src/render/render_backend.cpp:119`），FS 输出永远是线性
+**单一编码点，与 188。** 颜色目标的每次写入恰好在写那一刻编码一次：光栅出口 `encodeSRGB(fo.color)`（`src/render/pixel_pass.h:86`），FS 输出永远是线性
 （`builtin_shaders.cpp:48-59`）。于是两种症状可以算出来（片段 2 实测）：解码是压缩，0.5 解一次 0.2140、解两次 0.0376 ⇒ 暗部死黑；编码是膨胀，0.5 编一次得字节 **188**、
 编两次 223 ⇒ 整体发白。188 来自 IEC 61966-2-1 分段曲线（`src/render/color.cpp:10-14`）：0.5 高于接缝 0.0031308，走幂段 `1.055·0.5^(1/2.4)−0.055≈0.7354`，
 ×255=187.516 ⇒ lround=188。这是单一编码点的**正确后果**（法线视图因此是粉彩的），**不是** `srgb=false` 那件事——后者管输入侧解不解码，两件事别混

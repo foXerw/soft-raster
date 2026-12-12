@@ -50,7 +50,9 @@ struct FramePlan {
     sr::VertexShaderFn vertexShader;        // 着色模式的 VS
     sr::FragmentShaderFn fragmentShader;    // 视图覆写后的 FS（无覆写 = 着色默认 FS）
     sr::DebugViewSink::View sink;           // 帧末 sink（M6.5）
-    const char* viewName;                   // HUD 第二行 "VIEW %s"（视图名）
+    // M8.6：旧字段 viewName 删除。HUD 第二行的视图名现在由 app::viewHudLabel(view, backendB)
+    // 产生——TILEBIN 在 Backend A 下要追加 "NO BINS"，这不是 planFrame 知道的输入；
+    // 保留一个只有测试读的副本正是 P101 删除"休眠覆写 bool"时消灭的失效类别。
 };
 FramePlan planFrame(ShadeMode shade, ViewMode view);
 

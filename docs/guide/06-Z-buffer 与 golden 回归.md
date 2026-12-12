@@ -15,21 +15,21 @@
 |---|---|---|
 | 非 reverse-Z：`ndcZ*0.5+0.5`，[−1,1]→[0,1]，**近小远大** | `src/render/viewport.cpp:15` | 所有遮挡反过来 |
 | clear 到 **1.0**（最远），float32 | `render_target.h:45` | 清成 0 ⇒ 判据变成 `depth ≤ 0`，连**首个**片段都被拒（画面近乎全空） |
-| 比较用 **`<=`** | `src/render/render_backend.cpp:97` | 共面平局换赢家（见下） |
+| 比较用 **`<=`** | `src/render/pixel_pass.h:64` | 共面平局换赢家（见下） |
 
 深度值是非线性 `z/w`（近高远密）；方向由 `depth_values_are_written_and_monotonic_with_distance` 钉住：近处中心 <
 远处边缘，都在 [0,1]（`tests/unit/test_depth.cpp:200-212`）。**"哪个面赢"是行为，"数值方向"是另一件事**，分开红。
 
 ## 为什么是 `<=`，不是 `<`
 
-生产代码（`render_backend.cpp:94-104`）：读旧值，`if (!(ip.depth <= d))` 则拒并计数。两个细节：**共面平局**——
+生产代码（`src/render/pixel_pass.h:60-70`）：读旧值，`if (!(ip.depth <= d))` 则拒并计数。两个细节：**共面平局**——
 深度相等时 `<=` 让**后画者赢**，Z-fighting 的取舍被 pin 住而不是假装不存在
 （`coplanar_triangles_last_writer_wins_because_comparison_is_less_or_equal`，`test_depth.cpp:93-129`：同几何同深度
 只换颜色，断言第二个画进去了）；`<` 则先画者赢，共面的后画细节（贴花、同深度覆盖层）永远出不来。两种选择都在
 平局上依赖绘制顺序，设计文档拍板 `<=` 且两后端必须一致（设计文档 :167）。**否定形式顺带挡 NaN**：`!(NaN <= d)` 为真
 ⇒ NaN 被拒，写成 `if (ip.depth > d) reject` 会放 NaN 进去。`depthTest` 与 `depthWrite` **互相独立**
 （`src/render/pipeline.h:120-121`）：write=false 既不遮挡也不污染深度
-（`render_backend.cpp:121`；`depth_write_false_does_not_occlude_and_does_not_pollute`，`test_depth.cpp:131-167`）。
+（`pixel_pass.h:88`；`depth_write_false_does_not_occlude_and_does_not_pollute`，`test_depth.cpp:131-167`）。
 绑在一起是容易犯的错，所以有专门测试分开失败。
 
 ### 最小片段 1：两种提交顺序 × 两种比较
@@ -137,7 +137,7 @@ coplanar   <     covered=12 written= 6 rejected= 6  probe(0,0)=FFFF0000 depth=0.
 
 `FrameStats` 分 `fragmentsCovered`（过覆盖判定）、`fragmentsWritten`（实际落色）、`fragmentsDepthRejected`（被深度拒）
 （`src/render/stats.h:22-27`）。无 FS discard 时 **covered − written = depthRejected**；有 discard 时差里还含被丢弃的
-片段（`render_backend.cpp:114` 的 `return` 在深度通过之后、深度写入之前 ⇒ discard 也不污染深度）。为什么要三个：
+片段（`pixel_pass.h:81` 的 `return` 在深度通过之后、深度写入之前 ⇒ discard 也不污染深度）。为什么要三个：
 written 少，可能没覆盖、可能被深度拒、可能被 FS 丢——**比值定位阶段**：`covered=0` 查绕向/剔除（第 03 章），
 `covered≫written` 且 `rejected≈0` 查 FS，该遮挡的场景 `rejected=0` 查开关与绘制顺序（M8 后端一致性靠它们对账，`stats.h:23`）。
 

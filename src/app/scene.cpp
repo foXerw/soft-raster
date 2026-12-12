@@ -179,7 +179,7 @@ FramePlan planFrame(ShadeMode shade, ViewMode view) {
     // 着色默认）。M6.5 的 planView 原样调用，不改其机制。提交点只消费这一份 ⇒ VS/FS 成对。
     const ShadePlan sp = planShade(shade);
     const ViewPlan vp = planView(view, sp.fragmentShader);
-    return {sp.vertexShader, vp.fragmentShader, vp.sink, vp.name};
+    return {sp.vertexShader, vp.fragmentShader, vp.sink};
 }
 
 void prepareFrameUniforms(SceneState& scene, int width, int height,

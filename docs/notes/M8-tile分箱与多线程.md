@@ -72,7 +72,7 @@ README `计时口径三行`（`README.md:56-59`，真源 `src/render/stats.h:29-
 - `[offscreen]` 的 `平均 ms/帧` = **整帧时间**（`frameTimer` 包住整个 `renderFrame`：
   两次全屏底色 + HUD + sink + 夹具绘制，`src/app/main.cpp:160-338`）；
 - **fps 一律用整帧口径换算**；drawRange 口径只用于阶段分解。写图（`out.bmp`）在
-  `total.elapsedMs()` 取完之后才发生（:431-434`），**两个口径都不含写图**。
+  `total.elapsedMs()` 取完之后才发生（`:427-429`），**两个口径都不含写图**。
 
 ### 原始命令与输出（四次跑，未删一行）
 

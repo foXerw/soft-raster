@@ -40,7 +40,7 @@ CTest 会把它记成 Timeout —— 没有上限时，一个误导性故障能�
 ./build/Debug/soft-raster.exe --width 640 --height 360
 ./build/Debug/soft-raster.exe --offscreen --frames 1 --width 640 --height 360 --out shot.bmp   # 离屏渲染并存图
 ./build/Debug/soft-raster.exe --bench 60      # 离屏真跑 60 帧，打印每帧 + 分阶段（VS/clip/setup/raster，M8 起还有 rasterCpu）耗时
-./build/Release/soft-raster.exe --bench 60 --dense 100000 --width 1280 --height 720 --backend b --threads 4   # M8 验收夹具：A < 15 fps、B@auto ≥ 15 fps
+./build/Release/soft-raster.exe --bench 60 --dense 100000 --width 1280 --height 720 --backend b --threads 0   # M8 验收夹具：A < 15 fps、B@auto ≥ 15 fps（B@4 只有 ~10.8 fps，别拿它当门）
 ./build/Release/soft-raster.exe --dense 100000 --backend b --threads 4 --width 1280 --height 720 --view tilebin --offscreen --frames 1 --out tilebin.bmp   # 看 per-tile 分箱（窗口里 V 走到 TILEBIN）
 ./build/Debug/soft-raster.exe --shade gouraud  # 着色模式：unlit | gouraud | phong（默认 phong）
 ./build/Debug/soft-raster.exe --key-color 0.5 0.5 0.5 --key-intensity 0.35 --point-intensity 0.4   # 光参数（sRGB 输入）
@@ -149,7 +149,7 @@ golden 只在 MSVC 主路径判定（g++ 侧只要求编译 + 纯逻辑单测全
 | M5 | OBJ/MTL 导入 + 多材质 + 包围球自动 fit | ✅ [笔记](docs/notes/M5-OBJ导入与三次翻转.md) |
 | M6 | 光照：Gouraud 与 Blinn-Phong 逐像素对比、线性空间 + sRGB | ✅ [笔记](docs/notes/M6-光照与休眠接口.md) |
 | M7 | 轨道相机 + 阶段可视化 + 计时 HUD（**可演示终态**）| ✅ [笔记](docs/notes/M7-交互打磨与调试视图.md) |
-| M8 | tile 分箱 + 多线程（Backend B），验收 ≥15 fps @1280×720 | ✅ [笔记](docs/notes/M8-tile分箱与多线程.md)（Release：A 7.31 fps、B@auto 17.26 fps @1280×720，`--dense 100000`；A/B 逐字节相同） |
+| M8 | tile 分箱 + 多线程（Backend B），验收 ≥15 fps @1280×720 | ✅ 机器项通过；肉眼门待产品方 [笔记](docs/notes/M8-tile分箱与多线程.md)（Release：A 7.31 fps、B@auto 17.26 fps @1280×720，`--dense 100000`；A/B 逐字节相同） |
 | M9 | SIMD inner loop（覆盖 + 插值 + 深度掩码）| ☐ |
 | M10 | SSAA、golden 脚本化、笔记成文、效果图 | ☐ |
 

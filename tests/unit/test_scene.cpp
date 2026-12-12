@@ -663,7 +663,6 @@ SR_TEST(planFrame_pairs_vs_and_fs_from_one_plan) {
     SR_ASSERT(pc.vertexShader == sr::transformVS);
     SR_ASSERT(pc.fragmentShader == sr::blinnPhongPerPixelFS);
     SR_ASSERT(pc.sink == sr::DebugViewSink::View::Color);
-    SR_ASSERT(std::string(pc.viewName) == "COLOR");
     const app::FramePlan gc = app::planFrame(app::ShadeMode::Gouraud, app::ViewMode::Color);
     SR_ASSERT(gc.vertexShader == sr::lambertVS);
     SR_ASSERT(gc.fragmentShader == sr::lambertPerVertexFS);
@@ -675,7 +674,6 @@ SR_TEST(planFrame_pairs_vs_and_fs_from_one_plan) {
     SR_ASSERT(gn.vertexShader == sr::lambertVS);
     SR_ASSERT(gn.fragmentShader == sr::debugNormalFS);
     SR_ASSERT(gn.sink == sr::DebugViewSink::View::Color);   // 法线视图恒等 sink（D23）
-    SR_ASSERT(std::string(gn.viewName) == "NORMAL");
     // DEPTH 视图：FS 原样（着色默认），sink 改 Depth。
     const app::FramePlan pd = app::planFrame(app::ShadeMode::Phong, app::ViewMode::Depth);
     SR_ASSERT(pd.fragmentShader == sr::blinnPhongPerPixelFS);

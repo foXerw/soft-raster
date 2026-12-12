@@ -341,7 +341,7 @@ OBJ 多材质分组要按同一单位喂子区间。坏区间**只许少画，�
 `FrameStats` 分 `fragmentsCovered`（通过覆盖判定）、`fragmentsWritten`（实际落色）、
 `fragmentsDepthRejected`（被深度拒）（`stats.h:22-27`）。**差就是诊断**：无 discard 时
 `covered − written = depthRejected`。深度比较用 `<=`（共面后画者赢，Z-fighting 的取舍，
-`render_backend.cpp:91-101`；设计文档 §7.1 166-167 行：top-left、`<=`、clear 1.0、float32，两后端必须一致）。
+`pixel_pass.h:60-70`；设计文档 §7.1 166-167 行：top-left、`<=`、clear 1.0、float32，两后端必须一致）。
 片段 1 的 flat 路径没有深度，所以 `covered==written`；`RasterStats` 只有
 `pixelsCovered/pixelsWritten/trianglesRejected`（`raster_scalar.h:14-18`）。计数用 `int64_t`，
 几何求值用 `float`——这是项目各处的选择（`stats.h:14-27` vs `plane_eq.h:40-41`）。
