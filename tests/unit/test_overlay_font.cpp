@@ -137,6 +137,28 @@ SR_TEST(drawText_with_opaque_background_fills_the_cell) {
     SR_ASSERT_EQ(c.rt.color.readPacked(2, 7), bg);   // 第 8 行是行距，也要填
 }
 
+SR_TEST(drawText_can_fill_the_inter_glyph_advance_gap_for_bright_scenes) {
+    const uint32_t fg = sr::encodeSRGB({1, 1, 1});
+    const uint32_t bg = sr::encodeSRGB({0, 0, 1});
+    Canvas c{64, 16};
+    c.rt.color.clear(0xFFFFFFFFu);
+
+    // 两个 I：字形占 x=0..4 与 6..10；字距列 x=5/11 默认透明，开启后必须是 bg。
+    sr::drawText(c.rt.color, 0, 0, "II", fg, bg, 1, true);
+    for (int y = 0; y < sr::kGlyphHeightPx; ++y) {
+        SR_ASSERT_EQ(c.rt.color.readPacked(5, y), bg);
+        SR_ASSERT_EQ(c.rt.color.readPacked(11, y), bg);
+    }
+    SR_ASSERT_EQ(c.rt.color.readPacked(20, 0), 0xFFFFFFFFu);   // 文本之外仍是场景
+
+    // 默认参数必须保持旧行为：字距列不写，场景像素原样保留。
+    Canvas d{64, 16};
+    d.rt.color.clear(0xFFFFFFFFu);
+    sr::drawText(d.rt.color, 0, 0, "II", fg, bg, 1, false);
+    SR_ASSERT_EQ(d.rt.color.readPacked(5, 0), 0xFFFFFFFFu);
+    SR_ASSERT_EQ(d.rt.color.readPacked(11, 0), 0xFFFFFFFFu);
+}
+
 SR_TEST(drawText_scale_multiplies_every_pixel_block) {
     Canvas c{64, 32};
     c.rt.color.clear(0xFF000000u);

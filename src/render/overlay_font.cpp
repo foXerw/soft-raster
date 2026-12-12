@@ -111,7 +111,7 @@ const Glyph& glyphFor(char c) {
 }
 
 void drawText(ColorTarget& target, int x, int y, const std::string& text, uint32_t fgPacked,
-              uint32_t bgPacked, int scale) {
+              uint32_t bgPacked, int scale, bool fillAdvanceGaps) {
     if (scale < 1) scale = 1;
     const bool opaqueBg = (bgPacked != 0u);
 
@@ -127,6 +127,20 @@ void drawText(ColorTarget& target, int x, int y, const std::string& text, uint32
                 for (int sy = 0; sy < scale; ++sy) {
                     for (int sx = 0; sx < scale; ++sx) {
                         target.writePacked(penX + col * scale + sx, y + row * scale + sy, packed);
+                    }
+                }
+            }
+        }
+        // 字距列（5）默认透明；近白场景上它会变成白色竖缝，把文字切碎。flat 夹具显式
+        // 要求把它填成 bg，形成连续暗底；默认 false 保持历史像素。
+        if (opaqueBg && fillAdvanceGaps) {
+            for (int row = 0; row < kGlyphHeightPx; ++row) {
+                for (int col = kGlyphWidthPx; col < kGlyphAdvancePx; ++col) {
+                    for (int sy = 0; sy < scale; ++sy) {
+                        for (int sx = 0; sx < scale; ++sx) {
+                            target.writePacked(penX + col * scale + sx, y + row * scale + sy,
+                                               bgPacked);
+                        }
                     }
                 }
             }

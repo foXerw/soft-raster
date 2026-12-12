@@ -152,6 +152,9 @@ cmake -S . -B build-avx2 -DSR_SIMD_AVX2=ON && cmake --build build-avx2 --config 
   契约是 ±1，不是参考图）。
 - **AVX2 默认 OFF**，且本机更慢；不做运行期 CPU 分派。
 - **8×8 微 tile** 的边界 micro tile 不满；SSE2 构建尾部 <4 列走标量，AVX2 构建尾部 <8 列走标量。
+- **flat 近白背景的 HUD 可读性**：近层 0.85 线性（≈237 灰）覆盖全屏，字体默认的 1px 透明字距
+  在它上面会变成白色竖缝；M10 收尾给 `drawText` 加了 `fillAdvanceGaps`，**只在 `--flat`**
+  填实字距背景，形成连续暗底条。默认场景/A-B 锚/golden 像素不变。
 - **flat 的“几何 < raster”不是 B/C 的普适判据**：A 的单线程 raster 墙钟通常大于几何；B/C
   并行后 raster 墙钟可能小于几何。夹具的判据是“像素/覆盖工作量主导”，性能结论仍按整帧与
   raster 段分别读，不能拿一条固定不等式当门。

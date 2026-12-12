@@ -318,7 +318,7 @@ dst[x,y] = packBGRA(linearToSrgb8(linear.r),
 
 ## 7. 验收状态（2026-12-12）
 
-- 机器项通过：MSVC Debug **619/0**、MSVC Release **618/0**、MSYS2 g++ Debug **619/0**；
+- 机器项通过：MSVC Debug **620/0**、MSVC Release **619/0**、MSYS2 g++ Debug **620/0**；
   ctest 两侧 100%。默认离屏 640×360 A/B md5 均为 `4d988faaa4e2541e85ed5e6a2f7ee214`；
   三张 golden ±1 全绿；M4/M6/checker 重生成逐字节相同，M3 为已知 2 个 ±1 字节。
 - `--ssaa 1/2/4` 离屏输出均为请求尺寸，1×/2×/4× 三张 md5 两两不同；窗口 `--ssaa 2 --auto-close`

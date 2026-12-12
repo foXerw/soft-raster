@@ -318,8 +318,11 @@ void renderHud(sr::ColorTarget color, const std::string& statusLine, app::SceneS
     // 离屏路径也画它，这样"字体对不对"能靠一张 BMP 检查，而不必等人盯着窗口看。
     const uint32_t fg = sr::encodeSRGB({1.0f, 1.0f, 1.0f});
     const uint32_t bg = sr::encodeSRGB({0.015f, 0.015f, 0.02f});
+    // flat 夹具的近层是 0.85 线性（约 237 灰），字距列若透明会变成白色竖缝、把 HUD 切碎。
+    // 只给它填实字距背景；默认场景/A-B 锚/golden 的像素一个都不变。
+    const bool flatHud = opts.flatTriangles > 0;
 
-    sr::drawText(color, 4, 4, statusLine, fg, bg, 2);
+    sr::drawText(color, 4, 4, statusLine, fg, bg, 2, flatHud);
     // 第二行：errorLine 非空 ⇒ **整行给错误**，持续到下次成功载入（"该看到什么必须
     // always 在画面上"）。否则 = 模型标签 + DC/UNRECOGNIZED 计数 + 按键提示。
     // drawText 越界静默丢弃（render_target.h），长错误行在右缘截断，不会写坏内存。
@@ -328,7 +331,7 @@ void renderHud(sr::ColorTarget color, const std::string& statusLine, app::SceneS
     const int line2Y = 4 + 2 * sr::kGlyphHeightPx + 4;
     if (!scene.errorLine.empty()) {
         sr::drawText(color, 4, line2Y, hudAscii(scene.errorLine),
-                     sr::encodeSRGB({1.0f, 0.4f, 0.35f}), bg, 1);
+                     sr::encodeSRGB({1.0f, 0.4f, 0.35f}), bg, 1, flatHud);
     } else {
         char line2[256];
         const int unrecognized = scene.model ? scene.model->stats.unrecognized : 0;
@@ -342,14 +345,14 @@ void renderHud(sr::ColorTarget color, const std::string& statusLine, app::SceneS
                       viewLabel.c_str(), hudAscii(scene.modelLabel).c_str(),
                       static_cast<long long>(stats.drawCalls), unrecognized);
         sr::drawText(color, 4, line2Y, line2,
-                     sr::encodeSRGB({0.9f, 0.85f, 0.6f}), bg, 1);
+                     sr::encodeSRGB({0.9f, 0.85f, 0.6f}), bg, 1, flatHud);
     }
     // M6.6（D10）第三行：着色模式 + 光参数（输入值→线性值都显示）+ Ka + 衰减 + NM DEGENERATE。
     // 截图与离屏路径同样画（M0 先例：字体对不对要能靠一张 BMP 判）。字符串组装在 scene.cpp
     // 的 shadeHudLine（可单测）；这里只负责画。y 偏移 = 第二行底 + 4。
     const int line3Y = line2Y + sr::kGlyphHeightPx + 4;
     sr::drawText(color, 4, line3Y, hudAscii(app::shadeHudLine(opts, scene)),
-                 sr::encodeSRGB({0.6f, 0.8f, 0.9f}), bg, 1);
+                 sr::encodeSRGB({0.6f, 0.8f, 0.9f}), bg, 1, flatHud);
     if (g_showTiming && !opts.offscreen) {
         // M7.9 第四行：分阶段 ms。行距递进沿用既有那条算术：4 → 24 → 36 → 48
         //（kGlyphHeightPx == 8，overlay_font.h:21）。只在 T 开时画：默认关才有离屏锚。
@@ -357,7 +360,7 @@ void renderHud(sr::ColorTarget color, const std::string& statusLine, app::SceneS
         // 逐字节回归（同一命令两次跑出的 BMP 不同），离屏改由 runOffscreen 打 stdout。
         const int line4Y = line3Y + sr::kGlyphHeightPx + 4;
         sr::drawText(color, 4, line4Y, hudAscii(app::timingHudLine(stats)),
-                     sr::encodeSRGB({0.7f, 0.9f, 0.7f}), bg, 1);
+                     sr::encodeSRGB({0.7f, 0.9f, 0.7f}), bg, 1, flatHud);
     }
 }
 

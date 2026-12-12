@@ -195,7 +195,7 @@ README 效果图（展示用，不作回归锚）：
 
 ## ⑩ 验证状态（2026-12-12）
 
-- MSVC Debug **619/0**、MSVC Release **618/0**、MSYS2 g++ Debug **619/0**；ctest 两侧 100%。
+- MSVC Debug **620/0**、MSVC Release **619/0**、MSYS2 g++ Debug **620/0**；ctest 两侧 100%。
 - 默认 1× 离屏 640×360 A 的 md5 仍是 `4d988faaa4e2541e85ed5e6a2f7ee214`；B@8 同值；
   `--ssaa 1` 显式给也同值。三张 golden 的 ctest ±1 全绿（M4/M6/checker 重生成逐字节相同）。
 - `scripts/regenerate_golden.ps1` 核对模式实跑：m3 2 个 ±1 字节、m4/m6/checker identical；

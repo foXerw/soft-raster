@@ -60,6 +60,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/regenerate_golden.ps
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/bench.ps1              # M10：dense/flat A/B/C + flat B 的 1×/2×/4×，写 build/bench-results/summary.md
 ```
 
+`--flat` 的画面是一整片近白（近层 0.85 线性 ≈ 237 灰），因为 4 层四边形都铺满屏幕、最近层获胜；
+这本来就是覆盖/插值性能夹具，不是视觉场景。看 HUD 的 FPS 比较，线框才显示网格；窗口/离屏的
+HUD 在 flat 下会填实字距背景，避免白底上的白色竖缝。
+
 计时口径三行（真源在 [`src/render/stats.h`](src/render/stats.h) 第 31-38 行的注释，这里只搬运不复述）：
 HUD 第 4 行（或离屏 `[timing]` 行）的 `T` 段 = **drawRange 时间**，前面 V/C/S/R 四段划分它；
 尾段 `CPU` = `msRasterCpu`（各 tile raster 墙钟之和，聚合 CPU 时间；A 下等于 R，B 下 CPU/R ≈ 有效并行度）；

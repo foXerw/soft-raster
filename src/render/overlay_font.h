@@ -31,8 +31,11 @@ const Glyph& glyphFor(char c);
 
 // bgPacked == 0 表示"背景透明"。用 0 作哨兵是安全的：0x00000000 是"A=0 且全黑"，
 // 我们的颜色出口从不产生它（encodeSRGB 的 alpha 默认 1.0）。
+// fillAdvanceGaps：默认 false 保持历史像素（字距列透明，露出场景）。设 true 时把每个字形
+// 的 1 列（scale 后 1*scale 列）字距也填成 bgPacked，使一行文字成为连续的暗底条。
+// 只有 flat 夹具在近白背景上需要它；默认路径的锚/ golden 像素不受影响。
 void drawText(ColorTarget& target, int x, int y, const std::string& text, uint32_t fgPacked,
-              uint32_t bgPacked = 0u, int scale = 1);
+              uint32_t bgPacked = 0u, int scale = 1, bool fillAdvanceGaps = false);
 
 int textWidthPx(const std::string& text, int scale = 1);
 
