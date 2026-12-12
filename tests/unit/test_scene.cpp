@@ -984,7 +984,7 @@ SR_TEST(backfaces_toggle_message_is_honest_under_dense) {
     SR_ASSERT(cube.find("dense") == std::string::npos);
     const std::string dense = app::backfacesToggleMessage(true, true);
     SR_ASSERT(dense.find("只作用于程序立方体") != std::string::npos);
-    SR_ASSERT(dense.find("dense") != std::string::npos);
+    SR_ASSERT(dense.find("dense") != std::string::npos);   // 文案仍点名 dense（flat 同族）
     SR_ASSERT(dense.find("不受影响") != std::string::npos || dense.find("不一致") != std::string::npos);
     SR_ASSERT(app::backfacesToggleMessage(false, true).find("关") != std::string::npos);
 }

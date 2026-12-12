@@ -49,6 +49,7 @@ add_library(soft_raster_core STATIC
   src/scene/golden_scene.cpp
   src/render/wireframe.cpp   # M7.1：屏幕空间线步进器（新文件必须手工列，core 不用 GLOB）
   src/scene/dense_scene.cpp   # M8.1：密集 overdraw 夹具几何（纯 std，无 Win32，守 C4）
+  src/scene/flat_scene.cpp    # M9：--flat 分层四边形夹具（像素/覆盖主导）
   src/render/thread_pool.cpp   # M8.3：固定大小线程池（非模板部分；Threads::Threads 已在 R-P8 链上）
   src/render/tile_bin.cpp   # M8.4：几何产物 arena + 每 tile 提交顺序列表（新文件必须手工列，理由见 tests 侧注释）
   src/render/backend_b.cpp   # M8.4：tiled 后端（分箱 + tile pass）；geometry_pass.h 是 header-only，不加 .cpp 条目
@@ -162,6 +163,7 @@ if(SR_BUILD_TESTS)
     tests/unit/test_dense_scene.cpp   # M8.1：密集夹具几何（同样必须手工列，理由同上）
     tests/unit/test_thread_pool.cpp   # M8.3：线程池行为契约（同样必须手工列，理由同上）
     tests/unit/test_tile_bin.cpp   # M8.4：分箱容器的保序/不漏/不重（同样必须手工列，理由同上）
+    tests/unit/test_flat_scene.cpp   # M9：--flat 分层四边形夹具（同样必须手工列，理由同上）
     tests/unit/test_backend_parity.cpp   # M8.4：A vs B@1 逐字节 parity（漏列 ⇒ 静默 0 条，Step 4 用 --only 确认真跑）
   )
   target_link_libraries(soft_raster_tests PRIVATE soft_raster_core soft_raster_loader)

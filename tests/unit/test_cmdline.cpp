@@ -1145,3 +1145,42 @@ SR_TEST(cmdline_rejects_dense_with_view_normal) {
         SR_ASSERT(err.empty());
     }
 }
+
+SR_TEST(cmdline_parses_flat_and_combines_with_backend_and_view) {
+    // M9：--flat 与 --backend/--threads/--view（normal 除外）/--wireframe/--timing 可组合。
+    Args a{{"--flat", "50000", "--backend", "c", "--threads", "4", "--view", "overdraw",
+            "--wireframe", "--timing"}};
+    bool ok = false; std::string err;
+    const auto o = parse(a, ok, err);
+    SR_ASSERT(ok); SR_ASSERT(err.empty());
+    SR_ASSERT_EQ(o.flatTriangles, 50000);
+    SR_ASSERT(o.backend == "c");
+    SR_ASSERT_EQ(o.threads, 4);
+    SR_ASSERT_EQ(static_cast<int>(o.view), static_cast<int>(app::ViewMode::Overdraw));
+    SR_ASSERT(o.wireframe); SR_ASSERT(o.timing);
+}
+
+SR_TEST(cmdline_rejects_flat_with_conflicting_fixtures_and_flags) {
+    // 两个夹具来源、OBJ、golden/资产入口、会被 flat 硬编码状态吞掉的旗标、--view normal。
+    struct Case { std::vector<std::string> toks; const char* needle; };
+    const Case cases[] = {
+        {{"--flat", "4000", "--dense", "4000"}, "--dense 与 --flat"},
+        {{"--flat", "4000", "--obj", "assets/obj/cube.obj"}, "--flat 与 --obj"},
+        {{"--flat", "4000", "--golden-write", "x.bmp"}, "--flat 与 --golden-write"},
+        {{"--flat", "4000", "--shade", "gouraud"}, "--flat 与 --shade"},
+        {{"--flat", "4000", "--gradient"}, "--flat 与 --gradient"},
+        {{"--flat", "4000", "--view", "normal"}, "--flat 与 --view normal"},
+    };
+    for (const Case& c : cases) {
+        Args a{c.toks};
+        bool ok = false; std::string err;
+        parse(a, ok, err);
+        SR_ASSERT_FALSE(ok);
+        SR_ASSERT(err.find(c.needle) != std::string::npos);
+    }
+    // 反面对照：--flat 0 = 关，不触发任何夹具守卫。
+    Args off{{"--flat", "0", "--view", "normal"}};
+    bool ok = false; std::string err;
+    parse(off, ok, err);
+    SR_ASSERT(ok); SR_ASSERT(err.empty());
+}

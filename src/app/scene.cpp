@@ -273,6 +273,10 @@ void setDenseFixtureLabel(SceneState& scene, const AppOptions& o) {
     if (o.denseTriangles > 0) scene.modelLabel = "DENSE";
 }
 
+void setFlatFixtureLabel(SceneState& scene, const AppOptions& o) {
+    if (o.flatTriangles > 0) scene.modelLabel = "FLAT";
+}
+
 // R-P21b（声明处有完整理由）：BACK 位只承诺"按 B 画面真的动"。三个入口里只有程序立方体
 // 动——--obj 时 drawModel 用默认 cull（设计 §8 Q2 判例），--dense 时夹具硬编
 // backfaceCull=true（dense_scene.cpp:69），两者都必须压住这个位，否则标签撒谎。
@@ -304,7 +308,7 @@ std::string backendHudTag(BackendChoice c) {
 
 std::string backfacesToggleMessage(bool enabled, bool denseActive) {
     std::string s = enabled ? "[backfaces] 开（只作用于程序立方体" : "[backfaces] 关（只作用于程序立方体";
-    s += denseActive ? "；--dense 夹具不受影响，按了画面也不会变）" : "）";
+    s += denseActive ? "；当前夹具（--dense/--flat）不受影响，按了画面也不会变）" : "）";
     return s;
 }
 

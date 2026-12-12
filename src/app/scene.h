@@ -167,6 +167,9 @@ void reloadObjScene(SceneState& scene, const AppOptions& o, const std::filesyste
 // 守门人。denseTriangles==0 时一个字段都不碰（立方体/OBJ 路径的标签归各自管）。
 void setDenseFixtureLabel(SceneState& scene, const AppOptions& o);
 
+// M9：`--flat` 在画时 HUD 第二行的模型标签 = "FLAT"（理由与 setDenseFixtureLabel 同）。
+void setFlatFixtureLabel(SceneState& scene, const AppOptions& o);
+
 // R-P21b（M8.1 补波，评审）：HUD 第一行的 BACK 位 = "B 键真的改了画面"。只有程序立方体
 // 兑现这个承诺：drawModel 自建 PipelineState 用默认 cull、不读 g_showBackfaces（设计 §8 Q2，
 // 带 --obj 不亮的既有判例）；--dense 夹具同样硬编 backfaceCull=true（dense_scene.cpp）⇒

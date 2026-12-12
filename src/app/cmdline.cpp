@@ -282,6 +282,19 @@ bool parseCmdline(int argc, char** argv, AppOptions& out, std::string& err) {
             out.denseTriangles = v;
             continue;
         }
+        // M9：--flat 分层四边形夹具的总三角形预算。0 合法 = 关；上限与 --dense 同一族。
+        if (a == "--flat") {
+            int v = 0;
+            if (!p.nextInt("--flat", v)) return false;
+            if (v < 0) return p.fail("--flat 不能为负，收到 " + std::to_string(v));
+            if (v > kMaxDenseTriangles) {
+                return p.fail("--flat 上限是 " + std::to_string(kMaxDenseTriangles) +
+                              " 个三角形（验收预算 50000）；没有上限的巨大预算会请求数十 GB "
+                              "内存并以未捕获的分配失败终止进程，收到 " + std::to_string(v));
+            }
+            out.flatTriangles = v;
+            continue;
+        }
         if (a == "--bench") {
             int v = 0;
             if (!p.nextInt("--bench", v)) return false;
@@ -491,6 +504,39 @@ bool parseCmdline(int argc, char** argv, AppOptions& out, std::string& err) {
                       "（要用 normal 就别带 --dense）");
     }
 
+    // M9：--flat 的互斥族。flat 是屏幕空间、unlit、identity 变换的固定状态夹具；与 dense
+    // 的规则同形：两个夹具来源不能同时生效；与 OBJ/golden/资产入口互斥；会被夹具硬编码状态
+    // 吞掉的旗标（含 --shade/光照批/姿态/--gradient）与 --view normal 全部报错，点名冲突旗标。
+    if (out.denseTriangles > 0 && out.flatTriangles > 0) {
+        return p.fail("--dense 与 --flat 不能同时给：两个夹具来源不能同时生效"
+                      "（dense 是 shading 主导、flat 是覆盖/插值主导；一次只跑一个）");
+    }
+    if (out.flatTriangles > 0 && !out.obj.empty()) {
+        return p.fail("--flat 与 --obj 不能同时给：--flat 画屏幕空间分层四边形、"
+                      "--obj 画外部模型，两个模型来源不能同时生效");
+    }
+    if (out.flatTriangles > 0 && (goldenEntries > 0 || !out.emitCheckerTga.empty())) {
+        return p.fail("--flat 与 --golden-write*/--emit-checker-tga 不能同时给："
+                      "golden 路径走 renderGoldenScene*，不读 --flat 夹具 ⇒ 会被静默忽略");
+    }
+    if (out.flatTriangles > 0 && !denseOverridden.empty()) {
+        std::string names;
+        for (size_t i = 0; i < denseOverridden.size(); ++i) {
+            if (i != 0) names += " / ";
+            names += denseOverridden[i];
+        }
+        return p.fail("--flat 与 " + names + " 不能同时给："
+                      "--flat 夹具硬编码 unlit/identity/无光照/无贴图，上面这些旗标与夹具的"
+                      "固定状态冲突（--gradient 还会重新引入全屏渐变税、破坏像素阶段归因）；"
+                      "要跑夹具就别带这些旋钮，要用它们就别带 --flat");
+    }
+    if (out.flatTriangles > 0 && out.viewGiven && out.view == app::ViewMode::Normal) {
+        return p.fail("--flat 与 --view normal 不能同时给："
+                      "NORMAL 视图靠 FS 覆写实现，而 --flat 夹具硬编码 flatColorFS、不读视图"
+                      "计划 ⇒ 画面仍是平色 quad、标签却说 NORMAL（静默失效比报错危险）；"
+                      "color/depth/gray/overdraw/tilebin 走 sink/overdraw 缓冲真实生效");
+    }
+
     // 离屏模式没给 --out 时给一个默认名：这样 `--bench 60` 这类纯测量的调用
     // 不会因为没有输出文件而报错，也不会有人误以为"没写 --out 就会弹窗"。
     if (out.offscreen && out.out.empty()) out.out = "out.bmp";
@@ -526,6 +572,10 @@ std::string usageString() {
            "                     与 --backend/--threads/--view（normal 除外）/--wireframe/--timing/\n"
            "                     --offscreen/--frames/--width/--height/--out 可组合\n"
            "                     （fps 对照与 OVERDRW 视图就是它的用途）\n"
+           "  --flat <N>         M9 像素/覆盖主导夹具：kFlatLayers 层屏幕空间四边形，N=总三角形预算；\n"
+           "                     0=关，默认；上限 2000000，验收预算 50000。unlit/identity/无贴图；\n"
+           "                     与 --dense/--obj/golden/资产入口/--view normal/夹具吞掉的旗标互斥，\n"
+           "                     与 --backend/--threads/--view（normal 除外）/--wireframe/--timing 可组合\n"
            "  --gradient         背景用全屏渐变（默认纯色；渐变每帧要吃 width*height 次编码）"
            "\n"
            "  --no-fit           载入模型后不自动调整相机\n"

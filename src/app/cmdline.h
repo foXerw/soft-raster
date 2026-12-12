@@ -27,6 +27,10 @@ struct AppOptions {
     // 理由同 Ruling 38）；与 --backend/--threads/--view/--wireframe/--timing 可组合
     //（那正是它的用途）。校验在 parseCmdline 循环之后成文，两条都点名冲突旗标。
     int denseTriangles = 0;
+    // M9：`--flat` 分层四边形夹具的总三角形预算（像素/覆盖主导，与 dense 的 shading 主导
+    // 分工）。0 = 关；与 --dense/--obj/golden/资产入口互斥；与 --backend/--threads/--view
+    // （normal 除外）/--wireframe/--timing 可组合。
+    int flatTriangles = 0;
     int bench = 0;        // >0 = 跑 N 帧并打印分阶段耗时（隐含 offscreen）
     int autoClose = 0;    // >0 = 窗口模式渲染这么多帧后自动关闭（冒烟测试用，见 M0 notes）
     bool offscreen = false;

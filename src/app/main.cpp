@@ -44,6 +44,7 @@
 #include "scene/golden_scene.h"
 #include "scene/camera.h"
 #include "scene/dense_scene.h"   // M8.1：renderDenseScene（--dense 验收夹具）
+#include "scene/flat_scene.h"    // M9：renderFlatScene（--flat 像素/覆盖主导夹具）
 #include "scene/fit.h"   // kDefaultFovYRadians（P24：投影与 fit 同一个角）
 #include "scene/mesh.h"
 #include "render/raster_scalar.h"
@@ -228,6 +229,11 @@ void renderFrame(sr::RenderTarget& target, float phase, const std::string& statu
         // "CUBE"）。赋值本身在 scene.cpp（可被单测链接），理由与守门用例见那里与 scene.h。
         app::setDenseFixtureLabel(scene, opts);
         sr::renderDenseScene(opts.denseTriangles, target, &stats, backend);
+    } else if (opts.flatTriangles > 0) {
+        // M9：--flat 夹具。与 dense 同一形状：生产函数、自清深度、不自铺背景；只清深度，
+        // 颜色底归上面的纯色 clear。每层一次 draw call（DC=kFlatLayers），unlit/identity。
+        app::setFlatFixtureLabel(scene, opts);
+        sr::renderFlatScene(opts.flatTriangles, target, &stats, backend);
     } else if (scene.model == nullptr) {
         // 老路径（M2–M4）：立方体 + 程序棋盘。这一分支的像素必须逐字节不变 ——
         // 无 --obj 的离屏图与 M4 golden 是它的回归证据。立方体本体在 scene.cpp
@@ -434,7 +440,9 @@ int runOffscreen(const app::AppOptions& o) {
         // M7.11：--timing 也要采样 stats——离屏不画第 4 行（W1），但 stdout 那行要用。
         // M8.1：--dense 同样要采样（[dense] 行要报提交三角形数——Step 5 的"打印数 ≈ 预算"锚）。
         renderFrame(target, static_cast<float>(i) / static_cast<float>(o.frames), status, scene, o,
-                    (o.bench > 0 || o.timing || o.denseTriangles > 0) ? &benchStats : nullptr);
+                    (o.bench > 0 || o.timing || o.denseTriangles > 0 || o.flatTriangles > 0)
+                        ? &benchStats
+                        : nullptr);
         frameMs.push_back(frameTimer.elapsedMs());
     }
     const double ms = total.elapsedMs();
@@ -461,6 +469,13 @@ int runOffscreen(const app::AppOptions& o) {
         const double n = static_cast<double>(o.frames);
         std::printf("[dense] 预算 %d → 提交三角形/帧 %.0f  着色片元/帧 %.0f  DC/帧 %.0f\n",
                     o.denseTriangles, static_cast<double>(benchStats.trianglesSubmitted) / n,
+                    static_cast<double>(benchStats.fragmentsShaded) / n,
+                    static_cast<double>(benchStats.drawCalls) / n);
+    }
+    if (o.flatTriangles > 0) {
+        const double n = static_cast<double>(o.frames);
+        std::printf("[flat] 预算 %d → 提交三角形/帧 %.0f  着色片元/帧 %.0f  DC/帧 %.0f\n",
+                    o.flatTriangles, static_cast<double>(benchStats.trianglesSubmitted) / n,
                     static_cast<double>(benchStats.fragmentsShaded) / n,
                     static_cast<double>(benchStats.drawCalls) / n);
     }
@@ -576,7 +591,8 @@ int runWindow(const app::AppOptions& o) {
             // 括号那句是刻意中的作用域声明（设计 §8 Q2 裁定）：drawModel 不读这个开关，
             // 带 --obj 时画面不动、HUD 的 BACK 位也不亮（标签不许撒谎）⇒ 终端必须说实话。
             // M8.6/C2：--dense 夹具同样不读它，文案由 backfacesToggleMessage 按是否 dense 分支。
-            const std::string msg = app::backfacesToggleMessage(g_showBackfaces, o.denseTriangles > 0);
+            const std::string msg = app::backfacesToggleMessage(
+                g_showBackfaces, o.denseTriangles > 0 || o.flatTriangles > 0);
             std::puts(msg.c_str());
         }
         if (input.cycleBackend) {
@@ -599,7 +615,7 @@ int runWindow(const app::AppOptions& o) {
             // M8.6（C1/#13）：模数绑 kViewModeCount（不再有裸 5），dense 下跳过 Normal
             //（夹具不读视图计划，进入 NORMAL 会让画面是 lit 球、标签却写 NORMAL）。
             // 名字从 viewHudLabel 取（单一真源 + A 下 TILEBIN 的 NO BINS 例外）。
-            g_viewMode = app::nextViewMode(g_viewMode, o.denseTriangles > 0);
+            g_viewMode = app::nextViewMode(g_viewMode, o.denseTriangles > 0 || o.flatTriangles > 0);
             // puts 自带换行，所以这里不需要转义序列（本会话里 "\\n" 被工具层吃成真实换行两次了）。
             const std::string line = std::string("[view] ") +
                                      app::viewHudLabel(g_viewMode, g_backendMode);
@@ -710,7 +726,8 @@ int runWindow(const app::AppOptions& o) {
                           // R-P21b（M8.1 补波）：--dense 夹具同样硬编 backfaceCull=true，按 B 画面
                           // 不动 ⇒ dense 在跑时这个位也必须压住。判定收进 app::backfaceHudBit
                           // （scene.cpp，可单测；理由见 scene.h 声明处）。
-                          app::backfaceHudBit(scene.model != nullptr, o.denseTriangles > 0,
+                          app::backfaceHudBit(scene.model != nullptr,
+                                              o.denseTriangles > 0 || o.flatTriangles > 0,
                                               g_showBackfaces) ? "  BACK" : "",
                           g_showTiming ? "  TIME" : "",
                           paused ? (dragging && panning ? "  PAUSED DRAG+PAN"
