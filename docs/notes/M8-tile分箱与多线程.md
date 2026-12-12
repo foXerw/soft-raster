@@ -1,11 +1,11 @@
-# M8 — tile 分箱与多线程（进行中）
+# M8 — tile 分箱与多线程（完成）
 
 这一篇的每条数字都是**命令输出的粘贴**（M7 引用计数教训：数字是快照，判据是命令）。
 §① 基线表的测量树 = `be6af55`（当时本文件随该树之后的第一个提交入库，其间无代码改动）；
 R-P24 的背景整改重测与 ②③ 是同一分支上更晚的提交补入的，各自的数字都带复现命令，别混读成
 一个树的快照。
-②（分箱形状）与 ③（A/B 一致性）已由计划（一）填入；只剩余观察者效应一节留给计划（二），
-见文末待补清单。
+②（分箱形状）与 ③（A/B 一致性）由计划（一）填入；④（观察者效应）与交接账销账由计划（二）
+于 2026-12-12 补入。本文件不再有待补小节。
 
 ---
 
@@ -1168,44 +1168,101 @@ e3b881c12c47aa8fc61d045152af3862 *assets/golden/m3_cube.bmp
 
 ---
 
-## 交接账分工（spec §4 的 14 行）
+## ④ 性能矩阵与观察者效应（spec §5.5 / #4、C7）
 
-**本计划（一）只关了 8 条**（#1、#2、#5、#6、#7、#9、#10、#11）；#3 无需改动；**#4、#8、#12、
-#13、#14 留给计划（二）**——别把 M8 读成"交接账全清"（计划"收尾"的"交接账对账"条）。行标题
-取自 spec §4 的表；"落点"一列是这一轮在代码里抽查到的位置（只列亲眼确认存在的）。
+### A/B × 线程数（Release MSVC，`a701eed`，`--bench 60 --dense 100000` @1280×720）
 
-| # | 来源 | 内容（spec §4 原文） | 计划（一）的处置 | 落点（抽查） |
+命令模板（每条只换后端参数）：
+
+```bash
+./build/Release/soft-raster.exe --bench 60 --dense 100000 --width 1280 --height 720 --out sr_tmp_bmp/m86_a.bmp
+```
+
+| 后端/线程 | 整帧 ms/帧 | **fps（整帧）** | VS | clip | setup | raster | rasterCpu | total | bin entries / tiles |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| A | 136.858 | **7.31** | 6.367 | 10.925 | 12.756 | 102.817 | 102.817 | 132.865 | n/a |
+| B@1 | 139.695 | 7.16 | 7.329 | 10.873 | 12.459 | 104.841 | 104.558 | 135.614 | 6376 / 920 |
+| B@2 | 91.535 | 10.93 | 7.551 | 11.547 | 12.345 | 55.806 | 103.702 | 87.365 | 6376 / 920 |
+| B@4 | 92.517 | 10.81 | 9.803 | 11.069 | 12.550 | 54.838 | 104.613 | 88.374 | 6376 / 920 |
+| B@auto（12 逻辑核） | 57.924 | **17.26** | 7.553 | 11.826 | 12.459 | 21.752 | 107.024 | 53.694 | 6376 / 920 |
+
+- **门**：A 7.31 < 15 fps；B@auto 17.26 ≥ 15 fps——spec §5.6 的 G3 在验收夹具上成立。
+- B@1 比 A 略慢（+2.8 ms）：分箱 + tile 切分的固定成本；同口径 `rasterCpu ≈ raster`。
+- **B@4 不比 B@2 快**（10.81 vs 10.93）：静态块切分按 tile 索引连续分段，4 段里上下两段
+  大部分是空 tile、中间两段承担主要工作 ⇒ 有效并行度只有 ~2。这正是 spec §6 记录的
+  "静态块切分在 tile 工作量极不均匀时有长尾"的实测；动态窃取归 M9+，M8 不改。
+- B@auto 的 `rasterCpu / raster = 107.024 / 21.752 ≈ 4.9`：12 逻辑核没有线性扩展，
+  瓶颈在几何阶段（单线程 ~32 ms）与内存/调度；这个比值就是"并行度被吃到多少"的直接读数。
+
+### 观察者效应重测
+
+M6 的结论是"在 12–24 三角形/帧下计时开销可忽略（−0.1%）"，但它同时写明"结论随三角形数线性
+失效，M8 必须重测"。本节用**同一棵树**（`a701eed`）的 Release 构建测两组：正常构建，以及把
+render 侧分阶段/每 tile 计时编译出去的临时构建（`SR_TIMING_OFF`；app 的帧秒表仍是真 `Timer`，
+所以 `[offscreen]` 平均仍是墙钟）。临时工作树测完即删，未提交回主树。
+
+命令（A；B@auto 把后端参数换成 `--backend b --threads 0`，每档跑 3 次取平均）：
+
+```bash
+./build/Release/soft-raster.exe --bench 60 --dense 100000 --width 1280 --height 720 --out sr_tmp_bmp/obs_on_a_1.bmp
+```
+
+| 配置 | 计时 ON 平均（3 次，ms/帧） | 计时 OFF 平均（3 次，ms/帧） | Δ | Δ 占 ON |
 |---|---|---|---|---|
-| 1 | M6 #1 | `Texture::outOfRangeTexelSamples` 非原子 `mutable` | **已关闭** | `src/render/texture.h:53`（`std::atomic<int64_t>`） |
-| 2 | M6 #2 | 逐三角形 `FrameStats` 写入 | **已关闭**（每 tile 一份 + merge） | `src/render/backend_b.cpp:84, 113-124` |
-| 3 | M6 #3 | `goldenLitRig`/`litDefaultMaterialShade` 可直接共享 | 无需改动 | — |
-| 4 | M6 #4 | 观察者效应结论随三角形数失效 | **留给计划（二）** | 待补 ④ |
-| 5 | M7 ⑥.1 | `g_overdraw`/`g_wireBuf` 单线程应用状态 | **已关闭** | `src/render/geometry_pass.h:105`；`src/app/main.cpp:196-203` |
-| 6 | M7 ⑥.2 | `OverdrawTarget` 没有 `view()` | **已关闭** | `src/render/render_target.cpp:118-141` |
-| 7 | M7 ⑥.3 | `whollyOutside` 忽略 `Viewport::x/y` 偏移 | **已关闭** | `src/render/wireframe.cpp:31`；用例段 `tests/unit/test_wireframe.cpp:496` |
-| 8 | M7 ⑥.4 | tile bin 可视化推后 | **留给计划（二）**（TILEBIN 视图） | — |
-| 9 | M7 开工前 #1 | `overdraw_target_addresses_by_stride_not_width` 写死 `i < 24` 与两处裸 `2*6+2` | **已关闭** | `tests/unit/test_render_target.cpp:276`（`kStride` 具名常量） |
-| 10 | M7 开工前 #2 | `whollyOutside` 只测两侧 + 防御分支无用例 | **已关闭**（与 #7 同一任务） | 同 #7 |
-| 11 | M7 开工前 #3 | overdraw 色阶用例画布写死 16、与 `kOverdrawRampTop` 潜在耦合 | **已关闭** | `tests/unit/test_sink.cpp:119, 140` |
-| 12 | M7 顺带 #4 | `pan` 的退化守卫不挡 `+inf` | **留给计划（二）** | — |
-| 13 | M7 顺带 #5 | `%5` 魔数 | **留给计划（二）** | — |
-| 14 | M7 顺带 #6 | 左右键共用单条 `SetCapture` | **留给计划（二）** | — |
+| A @ `--dense 100000` | **137.505**（136.712–138.847） | **132.002**（130.053–135.634） | 5.503 ms | **4.0%** |
+| B@auto 同夹具 | **56.809**（56.742–56.924） | **51.749**（51.475–52.275） | 5.060 ms | **8.9%** |
 
-计划里另有一张"计划（二）必须携带的账"表（C1–C9，
-`docs/superpowers/plans/2026-11-30-soft-raster-m8-tiled-mt-core.md:585-601`）：C6 就是 spec §4 的
-#12/#13/#14，C7 是性能表（A/B × 线程数 × 场景）、观察者效应重测、肉眼门与 `docs/guide` / README
-的重锚。计划（二）的任务表必须逐条认领。
+- **结论**：在高密度夹具上，观察者效应**不再可忽略**——A 约 4%，B 约 9%。`--bench` 的交货数字
+  包含这部分开销；15 fps 门是在计时 ON 下过的（B@auto 17.26 fps），所以门本身是保守的。
+- **量级对账**：A 每帧约 10 万个三角形 × 4 次 lap（VS/clip/setup/raster）= 40 万次读时钟；
+  B 的几何阶段每三角形 3 次 lap = 30 万次，再乘 920 tile × 8 DC 的每 tile 2 次读
+  （14 720 次/帧）。按 QPC 约 20–30 ns/次估算，量级正好落在 5–10 ms；与实测差值一致。
+- **B 的百分比更高**不是噪声的方向性错误：B 的墙钟基数小（~57 ms vs A ~137 ms），同样的
+  5 ms 绝对开销占比自然翻倍。
+- **未做**：没有把计时改成运行时开关（那会把 spec A4 的"休眠旗标"请回来）；对照构建只在
+  临时工作树存在，可复现步骤已写在本节与 Task 7 报告。
+
+---
+
+## 交接账销账（spec §4 的 14 行，M8 最终）
+
+**计划（一）关闭 8 条**（#1、#2、#5、#6、#7、#9、#10、#11）；#3 无需改动；**计划（二）关闭
+#4、#8、#12、#13、#14**。行标题取自 spec §4 的表；"落点"列只列当前树亲眼确认存在的代码/用例。
+
+| # | 来源 | 内容（spec §4 原文） | 最终处置 | 落点 |
+|---|---|---|---|---|
+| 1 | M6 #1 | `Texture::outOfRangeTexelSamples` 非原子 `mutable` | **已关闭**（计划一） | `src/render/texture.h:53`（`std::atomic<int64_t>`） |
+| 2 | M6 #2 | 逐三角形 `FrameStats` 写入 | **已关闭**（计划一） | `src/render/backend_b.cpp`（每 tile 一份 + 按索引 merge） |
+| 3 | M6 #3 | `goldenLitRig`/`litDefaultMaterialShade` 可直接共享 | 无需改动 | — |
+| 4 | M6 #4 | 观察者效应结论随三角形数失效 | **已关闭**（计划二 ④） | 本节 ④；A 4.0% / B 8.9% |
+| 5 | M7 ⑥.1 | `g_overdraw`/`g_wireBuf` 单线程应用状态 | **已关闭**（计划一） | `src/render/geometry_pass.h:105`；`src/app/main.cpp` 的 g_overdraw/g_tileCounts |
+| 6 | M7 ⑥.2 | `OverdrawTarget` 没有 `view()` | **已关闭**（计划一） | `src/render/render_target.cpp:118-141` |
+| 7 | M7 ⑥.3 | `whollyOutside` 忽略 `Viewport::x/y` 偏移 | **已关闭**（计划一） | `src/render/wireframe.cpp:31`；`tests/unit/test_wireframe.cpp:496` |
+| 8 | M7 ⑥.4 | tile bin 可视化推后 | **已关闭**（计划二） | `src/app/view_mode.h:24`；`src/render/sink.cpp:76`；`tests/unit/test_sink.cpp` 的 tilebin_* 三条 |
+| 9 | M7 开工前 #1 | `overdraw_target_addresses_by_stride_not_width` 写死 `i < 24` 与两处裸 `2*6+2` | **已关闭**（计划一） | `tests/unit/test_render_target.cpp:276` |
+| 10 | M7 开工前 #2 | `whollyOutside` 只测两侧 + 防御分支无用例 | **已关闭**（计划一） | 同 #7 |
+| 11 | M7 开工前 #3 | overdraw 色阶用例画布写死 16、与 `kOverdrawRampTop` 潜在耦合 | **已关闭**（计划一） | `tests/unit/test_sink.cpp:119, 140` |
+| 12 | M7 顺带 #4 | `pan` 的退化守卫不挡 `+inf` | **已关闭**（计划二） | `src/scene/camera.h:81`；`fit.h:47`；`transform.h:20`；用例 `pan_with_infinite_fov_does_nothing` 等 3 条 |
+| 13 | M7 顺带 #5 | `%5` 魔数 | **已关闭**（计划二） | `src/app/view_mode.h:24` 的 `kViewModeCount`；`nextViewMode`（`view_mode.cpp:39`）；用例 `next_view_mode_cycles_all_six_and_skips_normal_under_dense` |
+| 14 | M7 顺带 #6 | 左右键共用单条 `SetCapture` | **已关闭**（计划二） | `src/app/input.h:26`；`win32_window.cpp:171,184`；用例 `capture_is_released_only_when_both_buttons_are_up` |
+
+### 计划（二）的 C1–C9 表
+
+| # | 条目 | 状态 | 落点/证据 |
+|---|---|---|---|
+| C1 | `--dense` 下 V 仍进 NORMAL | **已关闭** | `nextViewMode`（`view_mode.cpp:39`）；`next_view_mode_cycles_all_six_and_skips_normal_under_dense` |
+| C2 | dense 下 B 键文案偏乐观 | **已关闭** | `backfacesToggleMessage`（`scene.cpp:300`）；`backfaces_toggle_message_is_honest_under_dense` |
+| C3 | `main.cpp` "自铺 golden 背景"假注释 | **已关闭**（计划一终审修复波） | 现有注释"自清深度、不自铺背景" |
+| C4 | notes §① `depth.clear ×2` 口径 | **已关闭** | 本节上方 R-P24 段：第二次是契约保留的幂等重复 |
+| C5 | 像素闸"抽样+计数"措辞 | **已关闭** | §① 像素级取证：全量 `D == S`，旧帧底色计数 0 |
+| C6 | = spec #12/#13/#14 | **已关闭** | 见上表 12/13/14 |
+| C7 | 性能表、观察者效应、肉眼门、文档重锚 | **机器项已关闭；肉眼门待产品方** | 本节 + Task 8 的 README/guide/spec；肉眼门四项见最终消息 |
+| C8 | 用例 4 的"跨度膨胀族会先越界写"假注释 | **已关闭** | `tests/unit/test_render_target.cpp:196-199`（算术改正：165/210 < 280，界内错误像素） |
+| C9 | 变异取证是压缩转写 | **已关闭** | ② 末尾的当前树逐字输出（`color_view`/`overdraw_target`） |
 
 ---
 
 ## 待补
 
-以下小节留给 M8 计划（二），数字同样必须带可整行粘贴的复现命令：
-
-- **④ 观察者效应重测**：stats 聚合改"每线程一份 + merge"后（`stats.h:9-10` 的预告），
-  热路径读时钟次数与 fps 的复测。
-- **⑤ 交接账关闭情况**：M8 spec §4 的 14 行交接账表逐条销账（R-P15/P17/P18/P19/P21a 是
-  本 spec 的内部编号；上游设计文档的 §10.1 是另一篇的章节，不是这里的账本）。
-
-②、③ 已在本文件里，不再是待补；spec §4 留给计划（二）的五条（#4、#8、#12、#13、#14）见上面
-"交接账分工"一节。
+无。②、③、④ 与交接账销账均已在计划（一）/（二）落地；肉眼门四项由产品方按最终消息操作，
+不计入"待补"（它们是验收，不是未完成的实现）。
