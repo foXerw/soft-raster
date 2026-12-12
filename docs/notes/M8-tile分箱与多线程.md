@@ -293,8 +293,10 @@ fps 就加壳数/预算、不改门"的分支没有触发**——渐变税 ≈38
 **验收口径（G3 那条 15 fps 到底怎么判，这里一次说死）**：15 fps 按**整帧**判——分母是
 `[offscreen] 平均 ms/帧`（`frameTimer` 包住整个 `renderFrame`）；`--bench` 表的 `total`
 是 **drawRange 时间**（Backend B 的 `drawRange` 是唯一被并行的段）。两者之差就是表注里
-那个常数：改前 ≈40.2–42.2 ms，改后 ≈2.1–3.3 ms（余下的是纯色 clear + `depth.clear` ×2 +
-HUD/统计这些每帧必需项，`renderFrame` 的 clear **仍在**、不是冗余）。常数税对预算不敏感：
+那个常数：改前 ≈40.2–42.2 ms，改后 ≈2.1–3.3 ms（余下的是纯色 clear + `depth.clear`
+——`renderFrame` 一次、`renderDenseScene` 内部再一次幂等重复；第二次是函数契约保留的
+重复，不是遗漏——再加 HUD/统计这些每帧必需项，`renderFrame` 的 clear **仍在**、不是冗余）。
+常数税对预算不敏感：
 40k→100k 的整帧增量（改前 26.3/21.7、改后 21.8/21.5 ms）与 total 增量（25.0/20.1、
 20.7/20.4 ms）只差 1.1–1.6 ms——与运行间抖动同量级，不再归因（改前侧非 draw 随预算
 微涨 1.3/1.6 ms、改后侧 1.1/1.2 ms，成因未取证，写在这里供下一个人参考而不是当结论）。**背景税在整帧口径、
@@ -331,9 +333,10 @@ A=C:/Users/User/AppData/Local/Temp/t14_dbg_new2.bmp B=C:/Users/User/AppData/Loca
   elsewhere diffs where A==SOLID: 36375 / 36375
 ```
 
-- 差异像素数 **42263 = 改后帧中底色像素的精确计数**（直方图 top `((60,63,75), 42263)`，
-  命令 `python -I /tmp/hist.py h ...` 可见）——即差异**恰好**是背景像素的集合。
-- 每个差异像素在改后帧里都等于纯色底 `(60,63,75)` ⇒ 没有任何球面/文字像素被改动。
+- **全量集合等式（不是抽样）**：差异像素数 **42263 = 改后帧中底色像素的精确计数**（直方图
+  top `((60,63,75), 42263)`，命令 `python -I /tmp/hist.py h ...` 可见），且每个差异像素在
+  改后帧里都等于纯色底 `(60,63,75)`、旧帧对应像素均不等于它（旧帧该色计数 = 0）
+  ⇒ 差异集合 D **等于**改后背景集合 S，`D == S`；没有任何球面/文字像素被改动。
 - 球体与 HUD 逐字节相同：中心像素两帧同为 `(158,159,162)`；`distinct=822`（改后）vs
   `1053`（改前），少的 231 色就是渐变的行颜色。
 - 肉眼（纪律④，Read 工具实看两帧 PNG）：改后仍是"贴着棋盘的球"——黑白棋盘四象限、
@@ -481,6 +484,29 @@ tile 局部坐标。它证明的是"局部坐标一旦进了插值/判定，pari
 - tile pass 的三个 view 是**局部变量**，`state` 里的 `target` 指针不换成 view（几何阶段已经
   用完它，`backend_b.cpp:91-96`）；边界 tile 不满由 `tw = min(32, width − tileX)`、
   `th = min(32, height − tileY)` 决定（`backend_b.cpp:87-90`）。
+
+**C9 关闭（M8.6）**：Task 2.1 的压缩转写只存在于 gitignored 任务报告；本节改为当前树
+`--only color_view` / `--only overdraw_target` 的逐字输出，用例名与条数可直接复核
+（`[skip]` 是 Debug 下越界夹取取证的分支，证据按 Task 0.1 先例在 Release 取）：
+```text
+[run] 6/583 个用例（过滤: color_view）
+[case] color_view_round_trips_into_the_parent_buffer
+[case] color_view_inherits_pitch_not_width
+[case] color_view_clamps_out_of_range_requests
+[skip] 越界 view 的夹取在 Debug 下被 assert 先行拦截，证据在 Release 取（Task 0.1 先例）
+[case] color_view_clear_only_touches_its_own_pixels
+[case] color_view_is_the_identity
+[case] planView_falls_back_to_the_default_FS_for_color_view
+[done] 6 个用例，失败 0 个
+```
+```text
+[run] 4/583 个用例（过滤: overdraw_target）
+[case] overdraw_target_add_saturates_at_255_and_does_not_touch_neighbours
+[case] overdraw_target_addresses_by_stride_not_width
+[case] overdraw_target_with_null_values_is_a_noop_not_a_crash
+[case] overdraw_target_clear_zeroes_the_view_rect_only
+[done] 4 个用例，失败 0 个
+```
 
 ### D8/D9：每 tile 一份 FrameStats，按 tile 索引顺序 merge
 

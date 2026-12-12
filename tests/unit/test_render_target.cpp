@@ -193,8 +193,10 @@ SR_TEST(color_view_clear_only_touches_its_own_pixels) {
     // 夹具：pitch/4(20) != width(18)；view = 父 18x14 上的 (5,2)+6x3 ⇒ view 同行的右侧还有
     // 7 列父像素、每行尾部还有 2 个 padding 元素。"按整行 memset 到 pitch/4"或
     // "clear 的跨度写错成 width"都会在这里红（OverdrawTarget::clear 注释的同一条纪律）。
-    // 取证边界同 inherits_pitch_not_width（M2）：本夹具无 slack，跨度**缩小族**落点界内、
-    // 可断言；跨度**膨胀族**（基址按字节乘）会先越界写，取证请去带 slack 的夹具。
+    // 取证边界同 inherits_pitch_not_width（M2）：本夹具下"基址按字节乘"的错误落点
+    // = 2*80+5 = 165，clear 最远写 = 165 + 2*20 + 5 = 210，二者都 < 280 元素（**界内**）；
+    // 它不会先越界，而是写到视图外的错误像素——本用例的全缓冲区断言仍能抓到它。
+    // 要取证"越界写"本身请去带 slack 的夹具（C8 改正：旧注释说它会先越界，未核算术）。
     constexpr int kW = 18, kH = 14, kPitchBytes = kW * 4 + 8;  // 80 字节 = 20 元素
     constexpr int kElt = kPitchBytes / 4;
     std::vector<uint8_t> mem(static_cast<size_t>(kPitchBytes) * kH, 0x11);  // 0x11 填充 ⇒ 每元素 0x11111111
