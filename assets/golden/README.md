@@ -51,15 +51,23 @@ ctest 对三张图都用 ±1/255/通道判，但**额外的要求不同**：
 
 ## 重新生成
 
+M10 起用脚本统一驱动。默认是**核对模式**：三张图与 checker 重生成到 `build/golden-regen/`，
+逐字节比较 SHA256/首个差异偏移，**不覆盖工作树**；随后跑 ctest（±1 门）：
+
 ```bash
-cmake --build build --config Debug
-./build/Debug/soft-raster.exe --golden-write assets/golden/m3_cube.bmp
-./build/Debug/soft-raster.exe --golden-write-textured assets/golden/m4_textured_cube.bmp
-./build/Debug/soft-raster.exe --golden-write-lit assets/golden/m6_lit_sphere.bmp
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/regenerate_golden.ps1
+```
+
+只有产品方肉眼批准后，才用 `-Write` 覆盖 `assets/golden/` 与 `assets/tga/checker.tga`：
+
+```bash
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/regenerate_golden.ps1 -Write
 ```
 
 然后**肉眼看一次**再提交：错位的 golden 会把之后每个里程碑都锁死。
 重新生成必须在这里补一行说明原因（数值/算法变更？还是仅仅分辨率变了？）。
+核对模式会报告 M3 的已知 2 个 ±1 字节差异（参考图停在 `3f8cc2a` 之后的历史漂移），
+这不是脚本失败；ctest 的 ±1 门才是判定。
 
 ## 为什么参考图进仓库
 
