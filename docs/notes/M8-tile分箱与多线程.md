@@ -1240,6 +1240,10 @@ render 侧分阶段/每 tile 计时编译出去的临时构建（`SR_TIMING_OFF`
 - **性能门**：Release `--bench 60 --dense 100000` @1280×720：A **7.31 fps** < 15；B@auto
   **17.26 fps** ≥ 15；A/B × {1,2,4,auto} 与观察者效应见 §④。窗口冒烟
   `--dense 100000 --backend b --threads 4 --auto-close 120` 退出 0。
+- **TILEBIN 的机器可测半边**（2026-12-12 实测，Debug，640×360，默认立方体）：
+  A 下 `--view tilebin` 与 `--view color` 在 HUD 以下（y ≥ 60）逐像素相同（639 种颜色、diff = 0
+  ⇒ sink 确实是恒等，没有画假图）；B@4 下同一视图只有 3 种颜色（黑 + 两档色阶），说明 tile
+  网格真的按 bin 密度上色。标签文字与 N 键肉眼门仍由产品方确认。
 - **未由实施者代签**：spec §5.8 的肉眼门四项（N 键梯子、TILEBIN 的 A 下 `NO BINS`、dense 下
   B 键文案、右键捕获）仍需产品方在窗口里确认；本节只记录机器可测项。
 
