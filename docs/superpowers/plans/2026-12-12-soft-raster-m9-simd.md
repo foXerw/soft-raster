@@ -231,7 +231,7 @@ git commit -m "feat(render+app)+test(M9): Backend C 标量微 tile 与 app 接�
 - Test: `tests/unit/test_flat_scene.cpp`, `test_cmdline.cpp`, `test_scene.cpp`
 
 **Interfaces:**
-- Consumes: `RenderBackend`、`Mesh`、`FrameStats`、`flatColorFS`、`transformVS`。
+- Consumes: `RenderBackend`、`Mesh`、`FrameStats`、`transformVS`（无 FS 时管线 baseColor 路径）。
 - Produces:
   ```cpp
   inline constexpr int kFlatLayers = 4;
