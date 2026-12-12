@@ -909,12 +909,15 @@ SR_TEST(reload_gate_failed_load_does_not_reset_lights_or_shade_mode) {
 }
 
 SR_TEST(timing_hud_line_prints_the_five_stage_breakdown) {
-    // 五个数都取**二进制精确**的值：%.3f 对 0.5/0.25/0.125 这类数是跨编译器逐位稳定的，
+    // 五个阶段数 + CPU 都取**二进制精确**的值：%.3f 对 0.5/0.25/0.125 这类数是跨编译器逐位稳定的，
     // 而 0.1 那种写不出来的值会让"精确等于"变成 g++ 侧假红（C1′）。
+    // M8.5（终审 Important 3）：CPU 取与 R 不同的 6.000（R = 2.000）——若实现把
+    // msRasterCpu 误读成 msRaster，这个精确串会当场变红（"读了但读错字段"的抓法）。
     sr::FrameStats s;
     s.msVertex = 1.5; s.msClip = 0.25; s.msSetup = 0.125; s.msRaster = 2.0; s.msTotal = 4.0;
+    s.msRasterCpu = 6.0;
     SR_ASSERT(app::timingHudLine(s) ==
-              std::string("TIMING V 1.500  C 0.250  S 0.125  R 2.000  T 4.000 ms"));
+              std::string("TIMING V 1.500  C 0.250  S 0.125  R 2.000  T 4.000 ms  CPU 6.000 ms"));
 }
 
 SR_TEST(timing_hud_line_labels_every_field_so_a_swap_is_visible) {
@@ -928,7 +931,7 @@ SR_TEST(timing_hud_line_labels_every_field_so_a_swap_is_visible) {
     SR_ASSERT(sa.find("V 1.000") != std::string::npos && sa.find("R 4.000") != std::string::npos);
     SR_ASSERT(sb.find("V 4.000") != std::string::npos && sb.find("R 1.000") != std::string::npos);
     SR_ASSERT(app::timingHudLine(sr::FrameStats{}) ==
-              std::string("TIMING V 0.000  C 0.000  S 0.000  R 0.000  T 0.000 ms"));   // 空帧也是合法输入
+              std::string("TIMING V 0.000  C 0.000  S 0.000  R 0.000  T 0.000 ms  CPU 0.000 ms"));   // 空帧也是合法输入
 }
 
 // R-P21b（M8.1 补波）：HUD 第一行 BACK 位的真值表——"按 B 画面真的动"才许亮。

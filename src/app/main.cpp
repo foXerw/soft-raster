@@ -204,7 +204,8 @@ void renderFrame(sr::RenderTarget& target, float phase, const std::string& statu
 
     if (opts.denseTriangles > 0) {
         // M8.1：--dense 验收夹具。renderDenseScene 是 core 的生产函数，与测试共用同一实现
-        //（Ruling 39 先例）：它自清深度、自铺 golden 背景、按半径升序提交 8 层独立 draw call。
+        //（Ruling 39 先例）：它自清深度，**不自铺背景**（R-P24：颜色底由上面 renderFrame 的
+        // 纯色 clear 负责，渐变税不该进性能门），按半径升序提交 8 层独立 draw call。
         // 上面的 scene/plan 是为立方体/OBJ 路径准备的，夹具不读它们；而 overdraw/线框缓冲已由
         // renderFrame 按 --view 接进 target（第 175-185 行），所以 `--dense --view overdraw` 的
         // 计数与线框会照常作用在夹具帧上——这正是夹具的用途。既有 `scene.model == nullptr` 分支
@@ -334,21 +335,28 @@ int saveScreenshot(const sr::RenderTarget& target, const std::filesystem::path& 
     return 0;
 }
 
-// 三个 golden 入口共用"建离屏面 → 渲一帧 → 存图"这一段，唯一区别是**调用哪个场景函数**。
+// 四个 golden 入口共用"建离屏面 → 渲一帧 → 存图"这一段，唯一区别是**调用哪个场景函数**。
 // 场景以可调用对象传入而不是复制两份：图必须由生产代码里的那一个函数生成，
 // 而"哪个函数生成了它"要能从打印出来的标签里读出来（标签与函数搞错的代价是一整帧白比对）。
 // M5.7：从裸函数指针放宽到 std::function，因为 OBJ 场景要携带一个已载入的模型
 // （renderObjGoldenScene(m, ...)）—— 但**没有引入带默认值的场景选择**：每个入口
 // 仍是自己的 flag（Ruling 38），缺 --obj 在 parseCmdline 就报错。
+// M8.5（终审 Important 2）：backend 是**实际传给场景函数**的那个后端（nullptr ⇒ 场景函数
+// 内部 fallbackA()，即 A）。它只用于打印归因——spec §5.3 的验收命令
+// `--backend b --golden-write-textured` 必须真的走 B，写出的图与 A 逐字节相同；
+// 若这行不打印后端名，"静默退回 A"就没有任何可观察证据。BackendA::name() == "scalar"，
+// 所以 A 侧打印 "a（scalar）"，B 侧打印 "tiled"（两者不可能混淆）。
 int writeGolden(const std::string& label, const std::filesystem::path& path,
+                const sr::RenderBackend* backend,
                 const std::function<void(sr::RenderTarget&, sr::FrameStats*)>& scene) {
     auto surface = app::createOffscreenSurface(sr::kGoldenWidth, sr::kGoldenHeight);
     sr::FrameStats stats;
     scene(surface->target(), &stats);
     std::string err;
     if (saveScreenshot(surface->target(), path, err) != 0) return 1;
-    const std::string line =
-        "[golden] " + label + " → " + sr::lex::displayPath(path) + " 由 " + sr::buildInfoString();
+    const std::string backendName = backend != nullptr ? backend->name() : "a（scalar）";
+    const std::string line = "[golden] " + label + " → " + sr::lex::displayPath(path) + "  后端 " +
+                             backendName + "  由 " + sr::buildInfoString();
     std::puts(line.c_str());
     return 0;
 }
@@ -743,17 +751,30 @@ int main(int argc, char** argv) {
                     sr::kGoldenCheckerCells, sr::kGoldenCheckerCellPx, sr::buildInfoString());
         return 0;
     }
+    // M8.5（终审 Important 2）：golden 写盘路径也接所选后端。此前四个入口都用不捕获后端的
+    // 两参 lambda，`--backend b --golden-write-textured` 解析通过却写出 A 的图 ⇒ spec §5.3
+    // 的验收命令（"`--backend b --golden-write-textured` 写出的图与 A 逐字节相同"）双方
+    // 都是 A，空转通过。A 仍用 nullptr（场景函数内部 fallbackA()，与既有调用点同一份 static
+    // 实例、输出逐字节不变）；B 指向跨帧存活的 g_backendB，线程数在这里落一次（与
+    // runOffscreen/runWindow 的初值同规）。两者**不做互斥**——验收要的就是同给。
+    sr::RenderBackend* goldenBackend = nullptr;
+    if (o.backend == "b") {
+        g_backendB.setThreads(static_cast<unsigned>(o.threads));
+        goldenBackend = &g_backendB;
+    }
     if (!o.goldenWrite.empty()) {
         // R-P36：场景函数多了默认 nullptr 的后端尾参，函数类型跟着变，取地址不再能作为
         // writeGolden 要的 void(RenderTarget&, FrameStats*) 可调用对象（默认实参不经过函数
-        // 指针）⇒ 包一层两参 lambda。
-        return writeGolden("m3_cube", app::nativePath(o.goldenWrite),
-                           [](sr::RenderTarget& t, sr::FrameStats* s) { sr::renderGoldenScene(t, s); });
+        // 指针）⇒ 包一层两参 lambda；后端指针经 capture 显式传尾参（M8.5）。
+        return writeGolden("m3_cube", app::nativePath(o.goldenWrite), goldenBackend,
+                           [goldenBackend](sr::RenderTarget& t, sr::FrameStats* s) {
+                               sr::renderGoldenScene(t, s, goldenBackend);
+                           });
     }
     if (!o.goldenWriteTextured.empty()) {
         return writeGolden("m4_textured_cube", app::nativePath(o.goldenWriteTextured),
-                           [](sr::RenderTarget& t, sr::FrameStats* s) {
-                               sr::renderGoldenSceneTextured(t, s);
+                           goldenBackend, [goldenBackend](sr::RenderTarget& t, sr::FrameStats* s) {
+                               sr::renderGoldenSceneTextured(t, s, goldenBackend);
                            });
     }
     if (!o.goldenWriteObj.empty()) {
@@ -766,17 +787,17 @@ int main(int argc, char** argv) {
             std::printf("[golden-obj] 载入失败: %s\n", loadErr.c_str());
             return 1;
         }
-        return writeGolden("m5_obj_cube", app::nativePath(o.goldenWriteObj),
-                           [&model](sr::RenderTarget& t, sr::FrameStats* s) {
-                               sr::renderObjGoldenScene(model, t, s);
+        return writeGolden("m5_obj_cube", app::nativePath(o.goldenWriteObj), goldenBackend,
+                           [&model, goldenBackend](sr::RenderTarget& t, sr::FrameStats* s) {
+                               sr::renderObjGoldenScene(model, t, s, goldenBackend);
                            });
     }
     if (!o.goldenWriteLit.empty()) {
         // M6.8：与 M3/M4 入口同形 —— 两参 lambda 即可（无 LoadedModel 要携带；R-P36）。
         // 参考图由生产函数 renderGoldenSceneLit 生成（Ruling 39），互斥已在 parseCmdline 拒绝。
-        return writeGolden("m6_lit_sphere", app::nativePath(o.goldenWriteLit),
-                           [](sr::RenderTarget& t, sr::FrameStats* s) {
-                               sr::renderGoldenSceneLit(t, s);
+        return writeGolden("m6_lit_sphere", app::nativePath(o.goldenWriteLit), goldenBackend,
+                           [goldenBackend](sr::RenderTarget& t, sr::FrameStats* s) {
+                               sr::renderGoldenSceneLit(t, s, goldenBackend);
                            });
     }
     if (o.offscreen) return runOffscreen(o);

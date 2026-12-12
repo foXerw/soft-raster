@@ -173,9 +173,11 @@ void setDenseFixtureLabel(SceneState& scene, const AppOptions& o);
 // "删掉 dense 排除"才可被单测抓红，而不是只靠窗口肉眼门）。main.cpp 只调它拼字符串。
 bool backfaceHudBit(bool modelLoaded, bool denseActive, bool showBackfaces);
 
-// M7.6：分阶段耗时的 HUD 文本（"TIMING V … C … S … R … T … ms"）。纯字符串组装
-// （shadeHudLine 先例：main.cpp 只负责画），空 FrameStats 也是合法输入 —— HUD 在
-// stats 还没写时也得能画。五段口径见 scene.cpp 定义处注释（与 --bench 表一致）。
+// M7.6：分阶段耗时的 HUD 文本。M8.5 起格式为
+// "TIMING V … C … S … R … T … ms  CPU … ms"：前五段是 drawRange 的四段划分 + 总时间，
+// 尾段 CPU = msRasterCpu（spec D9 的聚合 CPU 时间，rasterCpu / R ≈ 有效并行度）。
+// 纯字符串组装（shadeHudLine 先例：main.cpp 只负责画），空 FrameStats 也是合法输入 ——
+// HUD 在 stats 还没写时也得能画。口径见 scene.cpp 定义处注释（与 --bench 表一致）。
 std::string timingHudLine(const sr::FrameStats& stats);
 
 }  // namespace app

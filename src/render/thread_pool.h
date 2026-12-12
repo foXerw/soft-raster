@@ -30,6 +30,11 @@ namespace sr {
 //      一直阻塞在 cv_ 上，被测路径里没有任何线程 hop；析构时它随 stop_ 一起被 join 掉。
 //   3. 析构置停止标志 + notify_all + join 所有 worker，**绝不 detach**。detach 会让
 //      worker 在池对象销毁后仍可能访问其成员（含 mtx_/cv_/queue_），是 use-after-free。
+//   4. 构造异常安全（终审 Critical 1）：**部分构造的池绝不让 std::thread 的析构看见
+//      joinable 线程**。reserve/建线程任一失败（bad_alloc、length_error、OS 拒绝创建
+//      线程的 system_error）时，构造函数把已建 worker join 掉再原样 rethrow；否则
+//      vector<std::thread> 成员先析构 ⇒ 对 joinable 线程 ~thread ⇒ std::terminate。
+//      这条失败路径无法在测试里确定性触发，CLI 的 --threads 上限是主防线，这里是第二道。
 //
 // 静态切分、不做工作窃取（spec §6 明确记为已知边界）：
 //   把 [0, count) 切成 chunks = min(count, workerCount()) 块，第 k 块 =

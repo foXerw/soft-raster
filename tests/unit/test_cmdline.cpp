@@ -155,6 +155,41 @@ SR_TEST(cmdline_rejects_negative_threads_and_bad_backend) {
     }
 }
 
+SR_TEST(cmdline_rejects_threads_above_the_cap) {
+    // 终审 Critical 1：--threads 有硬上限 256。没有它时 `--backend b --threads 100000`
+    // 会在第一次 B draw 时让 std::thread 构造失败 → 部分构造的池析构 → ~thread →
+    // std::terminate（无诊断、无输出文件）。0 = 自动用满逻辑核仍合法（spec §6 的
+    // 故意超订）；上限值本身必须被接受，否则"可以超订"就被过度收紧了。
+    bool ok = false;
+    std::string err;
+    {
+        Args a{{"--threads", "257"}};
+        parse(a, ok, err);
+        SR_ASSERT_FALSE(ok);
+        SR_ASSERT(err.find("--threads") != std::string::npos);
+        SR_ASSERT(err.find("256") != std::string::npos);   // 点名上限
+    }
+    {
+        Args a{{"--threads", "100000"}};
+        parse(a, ok, err);
+        SR_ASSERT_FALSE(ok);
+        SR_ASSERT(err.find("--threads") != std::string::npos);
+    }
+    {
+        Args a{{"--threads", "256"}};
+        const auto o = parse(a, ok, err);
+        SR_ASSERT(ok);
+        SR_ASSERT(err.empty());
+        SR_ASSERT_EQ(o.threads, 256);
+    }
+    {
+        Args a{{"--threads", "0"}};
+        const auto o = parse(a, ok, err);
+        SR_ASSERT(ok);
+        SR_ASSERT_EQ(o.threads, 0);   // 0 = auto，不是"越界"
+    }
+}
+
 SR_TEST(cmdline_bench_requires_frames_at_least_one) {
     bool ok = false;
     std::string err;
@@ -227,6 +262,23 @@ SR_TEST(cmdline_golden_write_textured_is_a_separate_entry) {
     SR_ASSERT(o.goldenWrite.empty());   // 没有被顺手填上
     SR_ASSERT(o.offscreen);             // 写 golden 不需要窗口（与 --golden-write 一致）
     SR_ASSERT_EQ(o.frames, 1);          // 也没有顺手改掉帧数
+}
+
+SR_TEST(cmdline_allows_backend_b_with_golden_write) {
+    // 终审 Important 2：spec §5.3 的验收命令就是 `--backend b --golden-write-textured`。
+    // 解析器不许把两者当互斥拒掉，且 backend/threads 必须原样保留 —— main 靠这两个
+    // 字段把 golden 写盘路径真的接到 B（否则命令解析通过、写出的却是 A 的图，验收空转）。
+    Args a{{"--backend", "b", "--threads", "4", "--golden-write-textured",
+            "sr_tmp_bmp/m4_b.bmp"}};
+    bool ok = false;
+    std::string err;
+    const auto o = parse(a, ok, err);
+    SR_ASSERT(ok);
+    SR_ASSERT(err.empty());
+    SR_ASSERT(o.backend == "b");
+    SR_ASSERT_EQ(o.threads, 4);
+    SR_ASSERT(o.goldenWriteTextured == "sr_tmp_bmp/m4_b.bmp");
+    SR_ASSERT(o.offscreen);   // golden 入口仍隐含离屏
 }
 
 SR_TEST(cmdline_rejects_two_golden_entries_together) {
@@ -835,6 +887,29 @@ SR_TEST(cmdline_parses_dense_and_rejects_negative) {
     }
 }
 
+SR_TEST(cmdline_rejects_dense_above_the_budget_cap) {
+    // 终审 Minor 4：--dense 有硬上限 2000000（验收预算 100000 的 20 倍）。没有它时
+    // 一个巨大预算会让 makeDenseShells 请求数十 GB 并死在未捕获的 bad_alloc 上；
+    // 边界值本身必须被接受（给"加壳数/调参"留余量，不许把合法的调参入口也拒掉）。
+    bool ok = false;
+    std::string err;
+    {
+        Args a{{"--dense", "2000001"}};
+        parse(a, ok, err);
+        SR_ASSERT_FALSE(ok);
+        SR_ASSERT(err.find("--dense") != std::string::npos);
+        SR_ASSERT(err.find("2000000") != std::string::npos);   // 点名上限
+        SR_ASSERT(err.find("100000") != std::string::npos);    // 点名验收预算
+    }
+    {
+        Args a{{"--dense", "2000000"}};
+        const auto o = parse(a, ok, err);
+        SR_ASSERT(ok);
+        SR_ASSERT(err.empty());
+        SR_ASSERT_EQ(o.denseTriangles, 2000000);
+    }
+}
+
 SR_TEST(cmdline_rejects_dense_with_obj) {
     // 两个模型来源不能同时生效：main 的场景分支只能走一个，静默忽略另一个比报错危险
     //（spec §3.8 CLI 段）。报错必须点名**是哪两个旗标**（M7.11 的先例），两个顺序都要拒。
@@ -897,11 +972,12 @@ SR_TEST(cmdline_allows_dense_with_backend_and_view_flags) {
 }
 
 SR_TEST(cmdline_rejects_dense_with_fixture_overridden_flags) {
-    // R-P19（修复轮 1 评审，控制器裁定按互斥报错而不是"注明"）：夹具硬编码
-    // phong + 三线性 + lit rig + fit 相机 + 纯色背景 + 默认剔除，下面这批旗标传进去
-    // 会被**无声吞掉**——回归的人会以为自己在测 gouraud/自定义光下的并行性能，这比
-    // HUD 标签撒谎更危险。判例同 Ruling 38 / M7.11 Review Focus 1：静默忽略必须报错，
-    // 且文案点名是哪两个旗标冲突。
+    // R-P19（修复轮 1 评审，控制器裁定按互斥报错而不是"注明"；终审 Minor 5 改正理由）：
+    // 夹具钉死 phong + 三线性 + lit rig + fit 相机 + 默认剔除，下面这批旗标多数会被夹具的
+    // 固定状态**无声吞掉**；--gradient 则会真的生效（Task 1.4 之后夹具不再自铺背景），并
+    // 重新引入全屏渐变税、破坏 fps 门的可比性。回归的人会以为自己在测 gouraud/自定义光/
+    // 渐变下的并行性能，这比 HUD 标签撒谎更危险。判例同 Ruling 38 / M7.11 Review Focus 1：
+    // 静默忽略/归因失真必须报错，且文案点名是哪两个旗标冲突。
     // **逐个**覆盖（不只测代表）：每个被拒旗标 + --dense ⇒ 红，且 err 点名 --dense 与它。
     const std::vector<std::vector<std::string>> overridden = {
         {"--shade", "gouraud"},

@@ -16,9 +16,22 @@ ThreadPool::ThreadPool(unsigned threadCount) {
     // n==1 时这唯一的 worker 在 parallelFor 里拿不到活（内联路径 0 入队，见头文件契约 2），
     // 构造协议对所有 n 保持一致，析构时随 stop_ 一起 join。
     workers_ = n;
-    pool_.reserve(n);
-    for (unsigned i = 0; i < n; ++i) {
-        pool_.emplace_back([this] { workerMain(); });
+    // 终审 Critical 1：构造必须异常安全。reserve 可能抛 bad_alloc/length_error；
+    // emplace_back 在 OS 拒绝创建线程时抛 std::system_error——此时 pool_ 里已有
+    // 若干个仍可 join 的 std::thread。若让异常直接逃出构造函数，成员 pool_ 会先析构，
+    // 对 joinable 线程调用 ~thread ⇒ std::terminate（用户连诊断都拿不到）。
+    // 失败路径：置 stop_ + join 所有已建 worker，再原样 rethrow——池"要么完整存在，
+    // 要么失败时已把已建线程收干净"，任何状态下的 pool_ 都不含 joinable 线程。
+    // 注意：这条路径无法在测试里确定性触发（要 OS 拒绝建线程），CLI 的 --threads
+    // 上限才是主防线；这里是不让"意外失败"越过 terminate 的第二道。
+    try {
+        pool_.reserve(n);
+        for (unsigned i = 0; i < n; ++i) {
+            pool_.emplace_back([this] { workerMain(); });
+        }
+    } catch (...) {
+        stopAndJoin();
+        throw;
     }
 }
 

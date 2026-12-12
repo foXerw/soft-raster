@@ -295,10 +295,16 @@ void reloadObjScene(SceneState& scene, const AppOptions& o, const std::filesyste
 
 std::string timingHudLine(const sr::FrameStats& stats) {
     char buf[160];
-    // 五段的口径：V/C/S/R 是 drawRange 内的四段划分，T 是 drawRange 总时间（**不含** clear/HUD/sink），
-    // 与 --bench 的表同一口径（main.cpp:376-388 的 [bench] 行）。整帧时间在 HUD 第一行的 "N MS"。
-    std::snprintf(buf, sizeof(buf), "TIMING V %.3f  C %.3f  S %.3f  R %.3f  T %.3f ms",
-                  stats.msVertex, stats.msClip, stats.msSetup, stats.msRaster, stats.msTotal);
+    // 口径：V/C/S/R 是 drawRange 内的四段划分，T 是 drawRange 总时间（**不含** clear/HUD/sink），
+    // 与 --bench 的表同一口径（main.cpp 的 [bench] 行）。整帧时间在 HUD 第一行的 "N MS"。
+    // CPU（M8.5 终审 Important 3，spec D9）：msRasterCpu = 各 tile（各线程）raster 墙钟之和，
+    // 是**聚合 CPU 时间**而非墙钟；rasterCpu / R ≈ 有效并行度。A 下两次 lap 是同一个 double
+    // （逐位相同），B 下 R 是 tile pass 墙钟、CPU 是 Σ 各 tile——这是"并行有没有被吃掉"
+    // 唯一直接的画面证据，spec 要求它出现在 HUD 第 4 行而不只在 --bench 表里。
+    std::snprintf(buf, sizeof(buf),
+                  "TIMING V %.3f  C %.3f  S %.3f  R %.3f  T %.3f ms  CPU %.3f ms",
+                  stats.msVertex, stats.msClip, stats.msSetup, stats.msRaster, stats.msTotal,
+                  stats.msRasterCpu);
     return std::string(buf);
 }
 
