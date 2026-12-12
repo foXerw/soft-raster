@@ -39,7 +39,9 @@ CTest 会把它记成 Timeout —— 没有上限时，一个误导性故障能�
 ./build/Debug/soft-raster.exe                       # 1280x720 窗口
 ./build/Debug/soft-raster.exe --width 640 --height 360
 ./build/Debug/soft-raster.exe --offscreen --frames 1 --width 640 --height 360 --out shot.bmp   # 离屏渲染并存图
-./build/Debug/soft-raster.exe --bench 60      # 离屏真跑 60 帧，打印每帧 + 分阶段（VS/clip/setup/raster）耗时
+./build/Debug/soft-raster.exe --bench 60      # 离屏真跑 60 帧，打印每帧 + 分阶段（VS/clip/setup/raster，M8 起还有 rasterCpu）耗时
+./build/Release/soft-raster.exe --bench 60 --dense 100000 --width 1280 --height 720 --backend b --threads 4   # M8 验收夹具：A < 15 fps、B@auto ≥ 15 fps
+./build/Release/soft-raster.exe --dense 100000 --backend b --threads 4 --width 1280 --height 720 --view tilebin --offscreen --frames 1 --out tilebin.bmp   # 看 per-tile 分箱（窗口里 V 走到 TILEBIN）
 ./build/Debug/soft-raster.exe --shade gouraud  # 着色模式：unlit | gouraud | phong（默认 phong）
 ./build/Debug/soft-raster.exe --key-color 0.5 0.5 0.5 --key-intensity 0.35 --point-intensity 0.4   # 光参数（sRGB 输入）
 ./build/Debug/soft-raster.exe --obj assets/obj/cube.obj   # 载入 OBJ（含 MTL/贴图），自动 fit 相机
@@ -53,10 +55,12 @@ bash scripts/verify-m711-debug-flags.sh       # M7.11 调试旗标→全局接�
 
 计时口径三行（真源在 [`src/render/stats.h`](src/render/stats.h) 第 31-38 行的注释，这里只搬运不复述）：
 HUD 第 4 行（或离屏 `[timing]` 行）的 `T` 段 = **drawRange 时间**，前面 V/C/S/R 四段划分它；
+尾段 `CPU` = `msRasterCpu`（各 tile raster 墙钟之和，聚合 CPU 时间；A 下等于 R，B 下 CPU/R ≈ 有效并行度）；
 HUD 第一行的 `N MS` 与 `[offscreen]` 的平均 = **整帧时间**（含 clear/HUD/sink）；`--bench` 的 `total` 同 `T` 段口径（drawRange）——前两者与它们是不同数字，别混用。
 
-可用的按键：`P` 暂停、`O` 单步、`S` 截图到 `screenshots/`、`V` 循环调试视图（color → depth → gray → normal → overdraw，五档）、
-`W` 切换真线框（延迟描边，五种视图下都叠得上）、
+可用的按键：`P` 暂停、`O` 单步、`S` 截图到 `screenshots/`、`V` 循环调试视图（color → depth → gray → normal → overdraw → tilebin，六档；`--dense` 下跳过 normal）、
+`N` 切换后端与线程数（A → B@1 → B@2 → B@4 → B@auto → A；HUD 第一行的 `BACKEND/THR` 跟着变）、
+`W` 切换真线框（延迟描边，六种视图下都叠得上）、
 `B` 背面穿帮演示（**仅程序立方体**；`drawModel` 不读这个开关，对导入 OBJ 无效）、`T` 分阶段计时（HUD 第 4 行 `TIMING V/C/S/R/T`）、
 `1` 开关 mipmap（关掉之后斜面与远处开始闪，这是 M4 的验收）、
 `2` 循环采样模式 nearest → bilinear → trilinear、`F` 重新 fit 相机（只动 distance/near/far/target，不重置视角）、
@@ -65,8 +69,9 @@ HUD 第一行的 `N MS` 与 `[offscreen]` 的平均 = **整帧时间**（含 cle
 （加法 ±0.1、夹 [0,3]，能按到 0＝关掉那盏灯）、`A` 切衰减、`0` 恢复**启动基线**（命令行给的值，不是内置默认）。
 鼠标左键拖拽 = 轨道旋转，右键拖拽 = 平移，滚轮 = 推拉；**按住任一键时自转暂停**（平移一个自转的模型不可能跟手）；把 `.obj` 文件**拖进窗口**即换模型并载入
 （非 `.obj` 后缀走 HUD 错误行，不静默忽略）。
-**已知限制（M7）**：左右键共用单条 `SetCapture`——按住右键期间按下再放开左键会解除右键捕获，此时若右键仍按着并拖出窗口边界会丢失跟手（M7.7 评审实测的设计后果；按键各持捕获或鼠标 tracking 的修法归 M8）。
-HUD 第一行显示当前的 `MIP ON/OFF`、过滤模式与 `WIRE`/`BACK`/`TIME`/`PAN`/`DRAG` 状态位（`BACK` 位只在无导入模型时显示——标签不许撒谎），
+**M8.6 已关闭 M7 的已知限制**：左右键现在各持捕获——只有两键都松开才 `ReleaseCapture`，按住右键期间
+点按左键不会再让右键拖出窗口后丢跟手（`MouseButtons::shouldReleaseCapture`，`tests/unit/test_input.cpp` 钉住纯逻辑）。
+HUD 第一行显示当前的 `FPS/ms`、`BACKEND A|B THR n`（`N` 键梯子；B@auto 显示 `THR auto`）、`MIP ON/OFF`、过滤模式与 `WIRE`/`BACK`/`TIME`/`PAN`/`DRAG` 状态位（`BACK` 位只在无导入模型时显示——标签不许撒谎），
 第二行有 `DC n`（draw call 数）与 `UNRECOGNIZED n`（被忽略的未知指令数）+ `VIEW <名>`，
 **第三行（M6）显示 `SHADE <模式>` 与两盏灯的"输入值>线性值 ×强度"、`Ka`、`ATT on/off`**
 （光色被 sRGB 解码过一次，只显示输入值会让人算错期望），
@@ -144,7 +149,7 @@ golden 只在 MSVC 主路径判定（g++ 侧只要求编译 + 纯逻辑单测全
 | M5 | OBJ/MTL 导入 + 多材质 + 包围球自动 fit | ✅ [笔记](docs/notes/M5-OBJ导入与三次翻转.md) |
 | M6 | 光照：Gouraud 与 Blinn-Phong 逐像素对比、线性空间 + sRGB | ✅ [笔记](docs/notes/M6-光照与休眠接口.md) |
 | M7 | 轨道相机 + 阶段可视化 + 计时 HUD（**可演示终态**）| ✅ [笔记](docs/notes/M7-交互打磨与调试视图.md) |
-| M8 | tile 分箱 + 多线程（Backend B），验收 ≥15 fps @1280×720 | ☐ |
+| M8 | tile 分箱 + 多线程（Backend B），验收 ≥15 fps @1280×720 | ✅ [笔记](docs/notes/M8-tile分箱与多线程.md)（Release：A 7.31 fps、B@auto 17.26 fps @1280×720，`--dense 100000`；A/B 逐字节相同） |
 | M9 | SIMD inner loop（覆盖 + 插值 + 深度掩码）| ☐ |
 | M10 | SSAA、golden 脚本化、笔记成文、效果图 | ☐ |
 

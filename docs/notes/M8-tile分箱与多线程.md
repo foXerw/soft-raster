@@ -22,7 +22,7 @@ R-P24 的背景整改重测与 ②③ 是同一分支上更晚的提交补入的
   8 层各自着色，overdraw ≈ 壳层数。
 - **`--dense` 的数是总三角形预算**（不是每层）：`makeDenseShells` 把它 ÷8 再整数反解成
   `(stacks, slices)`（`dense_scene.cpp:25-38`），两处 `lround` 决定实际提交数 ≠ 名义预算
-  ——所以离屏路径用 `[dense]` 行打印**实测**提交数/帧（`src/app/main.cpp:398-406`），
+  ——所以离屏路径用 `[dense]` 行打印**实测**提交数/帧（`src/app/main.cpp:447-451`），
   fps 表的分母用实测数（偏差是预算的锯齿函数，spec R-P15）。
 - **提交顺序 = 半径升序**（内层先画，`dense_scene.cpp:41-47,107-109`）：深度测试是 `<=`，
   内层先画 ⇒ 每层外层片元都比缓冲里的更近 ⇒ 8 层**全部通过深度并被着色**
@@ -36,14 +36,14 @@ R-P24 的背景整改重测与 ②③ 是同一分支上更晚的提交补入的
   改后重测见"R-P24 整改"节）：改前夹具自铺 `goldenBackground` 渐变，每帧把
   `renderFrame` 刚 clear 过的整张 color 缓冲重写一遍；改后夹具只清深度，底色完全
   交给 `renderFrame` 既有的纯色 clear（R-P19 互斥旗标表把会被无声吞掉的旋钮全报错，
-  `src/app/cmdline.cpp:85-94,407-444`）。相机对**最外层壳的包围盒**做 fit ⇒ 外层轮廓占屏
+  `src/app/cmdline.cpp:97-121,440-483`）。相机对**最外层壳的包围盒**做 fit ⇒ 外层轮廓占屏
   ≈12%（R-P17 的推导在 `dense_scene.cpp:74-84`，本节实测会回头核对它）。
 
 ### 测量条件
 
 - **构建标识原文**（程序自己打印的，非 `--version`——本程序没有该旗标；串来自
   `sr::buildInfoString()`，`src/version.cpp:30-37`，定义注入点 `CMakeLists.txt:59-62`，
-  出现在每条离屏输出的 `[offscreen]` 第一行，`src/app/main.cpp:394`）：
+  出现在每条离屏输出的 `[offscreen]` 第一行，`src/app/main.cpp:438`）：
 
   ```
   [offscreen] soft-raster 0.0.1 Release MSVC
@@ -59,20 +59,20 @@ R-P24 的背景整改重测与 ②③ 是同一分支上更晚的提交补入的
 - 机器：Intel Core Ultra 9 275HX / Windows 11（本次 `wmic cpu get name` 复核为
   `Intel(R) Core(TM) Ultra 9 275HX`；**与 M6 表①同机**，数字可直接对照 177 ns/片元那条）。
 - 分辨率 1280×720（离屏默认），Backend **a**（`src/app/cmdline.h:19` 默认值；此刻
-  `--backend b` 尚不存在，窗口路径会打"现在总是用标量后端 a"提示，`src/app/main.cpp:439-441`）。
+  `--backend b` 尚不存在，窗口路径会打"现在总是用标量后端 a"提示，`src/app/main.cpp:439-441`（历史行为；M8.4 起由真实后端选择取代，当前 `main.cpp:178-181`））。
 - 每个预算 **`--bench 60` 跑两次**（`--bench N` 隐含离屏并令 frames=N，
-  `src/app/cmdline.cpp:250-259`；不开窗口模式——前一任务实测窗口+overdraw 会超时）。
+  `src/app/cmdline.cpp:283-291`；不开窗口模式——前一任务实测窗口+overdraw 会超时）。
 
 ### 计时口径（先读真源再换算）
 
-README `计时口径三行`（`README.md:54-56`，真源 `src/render/stats.h:31-38`）+ 两处打印点
-（`[offscreen]` 平均 `src/app/main.cpp:395-397`，`[bench]` 表 `:421-427`）：
+README `计时口径三行`（`README.md:56-59`，真源 `src/render/stats.h:29-60`）+ 两处打印点
+（`[offscreen]` 平均 `src/app/main.cpp:439-441`，`[bench]` 表 :466-481`）：
 
 - `[bench]` 的 `total` = **drawRange 时间**（VS/clip/setup/raster 四段划分它，不含别的）；
 - `[offscreen]` 的 `平均 ms/帧` = **整帧时间**（`frameTimer` 包住整个 `renderFrame`：
-  两次全屏底色 + HUD + sink + 夹具绘制，`src/app/main.cpp:370-379`）；
+  两次全屏底色 + HUD + sink + 夹具绘制，`src/app/main.cpp:160-338`）；
 - **fps 一律用整帧口径换算**；drawRange 口径只用于阶段分解。写图（`out.bmp`）在
-  `total.elapsedMs()` 取完之后才发生（`:381-385`），**两个口径都不含写图**。
+  `total.elapsedMs()` 取完之后才发生（:431-434`），**两个口径都不含写图**。
 
 ### 原始命令与输出（四次跑，未删一行）
 
@@ -362,7 +362,7 @@ A=C:/Users/User/AppData/Local/Temp/t14_dbg_new2.bmp B=C:/Users/User/AppData/Loca
 （计划里的行号是快照，判据是 `grep -n` 内容锚）；③ 的命令输出全部是任务报告的逐字粘贴。
 
 > ① 里"此刻 `--backend b` 尚不存在"是 Task 1.3 时点的记录。Task 4.4 起
-> `--backend b [--threads N]` 已生效（`src/app/main.cpp:369-371, 494-496`），默认仍是 A。
+> `--backend b [--threads N]` 已生效（`src/app/main.cpp:392-394, 517-519`），默认仍是 A。
 
 ### 一句话
 
@@ -525,8 +525,8 @@ tile 局部坐标。它证明的是"局部坐标一旦进了插值/判定，pari
   **`msRasterCpu` = Σ 各 tile raster 墙钟**（聚合 CPU 时间，N 线程下 ≈ N×`msRaster`）⇒
   `msRasterCpu / msRaster ≈ 有效并行度`（`stats.h:52-60`）。A 侧两者**逐位相同**（同一次 lap 的
   同一个 double 加进两个字段，`render_backend.cpp:58-62`）。
-- 消费者：`--bench` 的 `rasterCpu` 列（`src/app/main.cpp:441-444`）；B 下另打末次 draw call 的
-  `bin entries N / tiles M`（`main.cpp:456-460`）；**HUD 第 4 行也打印 `CPU` 字段**（M8.5 终审
+- 消费者：`--bench` 的 `rasterCpu` 列（`src/app/main.cpp:470-474`）；B 下另打末次 draw call 的
+  `bin entries N / tiles M`（`main.cpp:475-481`）；**HUD 第 4 行也打印 `CPU` 字段**（M8.5 终审
   Important 3：`src/app/scene.cpp` 的 `timingHudLine`，与 `--bench` 的 `rasterCpu` 同口径——
   spec D9 要求它出现在窗口里，而不只在离屏表里）。
 
@@ -1221,6 +1221,22 @@ render 侧分阶段/每 tile 计时编译出去的临时构建（`SR_TIMING_OFF`
   5 ms 绝对开销占比自然翻倍。
 - **未做**：没有把计时改成运行时开关（那会把 spec A4 的"休眠旗标"请回来）；对照构建只在
   临时工作树存在，可复现步骤已写在本节与 Task 7 报告。
+
+### M8.6 计划（二）后的终值
+
+计划（二）（TILEBIN、N 键梯子、isfinite、SetCapture、性能表/观察者效应、文档重锚）完成后，
+在最终树（2026-12-12，计划（二）分支 tip）重跑三侧与锚：
+
+- **用例数**：MSVC Debug **583/0**、MSVC Release **582/0**、g++ **583/0**（Debug/Release 的 1 条差异
+  是 M6 lit 的 MSVC-only 门禁；Release 的 `color_view_clamps` `[skip]` 计数 = 0）。
+- **离屏帧**：`--backend a` 与 `--backend b --threads 8`（640×360）都是
+  `4d988faaa4e2541e85ed5e6a2f7ee214`。
+- **三张参考图**：`e3b881…` / `1f767a…` / `7ffdeca…`，`git status --short assets/` 为空。
+- **性能门**：Release `--bench 60 --dense 100000` @1280×720：A **7.31 fps** < 15；B@auto
+  **17.26 fps** ≥ 15；A/B × {1,2,4,auto} 与观察者效应见 §④。窗口冒烟
+  `--dense 100000 --backend b --threads 4 --auto-close 120` 退出 0。
+- **未由实施者代签**：spec §5.8 的肉眼门四项（N 键梯子、TILEBIN 的 A 下 `NO BINS`、dense 下
+  B 键文案、右键捕获）仍需产品方在窗口里确认；本节只记录机器可测项。
 
 ---
 
