@@ -87,8 +87,9 @@ void expectSameAsScalar(const sr::TriangleSetup& setup, int w, int h, const char
     RenderResult a{w, h}, b{w, h};
     renderScalar(setup, w, h, a);
     renderSimd(setup, w, h, b);
-    compareBytes(a.canvas.colorMem.data(), b.canvas.colorMem.data(), a.canvas.colorMem.size(), 4, w,
-                 "color", label);
+    // Task 5：属性前向差分 ⇒ 颜色每通道 ≤1；depth/overdraw/计数仍逐位。
+    compareColorTolerance(a.canvas.colorMem.data(), b.canvas.colorMem.data(),
+                          a.canvas.colorMem.size(), 4, w, 1, "color", label);
     compareBytes(a.canvas.depthMem.data(), b.canvas.depthMem.data(),
                  a.canvas.depthMem.size() * sizeof(float), sizeof(float), w, "depth", label);
     compareBytes(a.overdraw.data(), b.overdraw.data(), a.overdraw.size(), 1, w, "overdraw", label);
@@ -113,6 +114,39 @@ SR_TEST(simd_coverage_and_depth_match_scalar_on_edge_triangles) {
         32, 32, screenVertex(0, 0, 0.2f, {1, 0, 0, 1}),
         screenVertex(31, 0, 0.4f, {0, 1, 0, 1}), screenVertex(0, 31, 0.6f, {0, 0, 1, 1}));
     expectSameAsScalar(diag, 32, 32, "diag");
+}
+
+SR_TEST(simd_basecolor_path_matches_scalar_without_fs) {
+    // flat 夹具走 state.fragmentShader == nullptr 的 baseColor 路径。SIMD 快路不组装
+    // Varyings、不调 FS；覆盖/深度/颜色/计数仍必须与标量逐字节相同。
+    const sr::TriangleSetup diag = makeSetup(
+        32, 32, screenVertex(0, 0, 0.2f, {1, 0, 0, 1}),
+        screenVertex(31, 0, 0.4f, {0, 1, 0, 1}), screenVertex(0, 31, 0.6f, {0, 0, 1, 1}));
+    RenderResult a{32, 32}, b{32, 32};
+    sr::PipelineState st = makeState(a.canvas.rt, a.stats);
+    st.fragmentShader = nullptr;
+    st.fu.baseColor = sr::LinearColor{0.2f, 0.4f, 0.6f};
+    sr::pixelPass(diag, st, &a.stats, a.canvas.rt.color, a.canvas.rt.depth, a.canvas.rt.overdraw,
+                  0, 0, sr::Rect{0, 0, 31, 31});
+
+    sr::PipelineState st2 = makeState(b.canvas.rt, b.stats);
+    st2.fragmentShader = nullptr;
+    st2.fu.baseColor = sr::LinearColor{0.2f, 0.4f, 0.6f};
+    const sr::TileJob job{0, 0, 32, 32, sr::Rect{0, 0, 31, 31}, nullptr, nullptr, &b.stats};
+    sr::simdPixelPassTile(job, diag, st2, b.canvas.rt.color, b.canvas.rt.depth,
+                          b.canvas.rt.overdraw);
+
+    compareBytes(a.canvas.colorMem.data(), b.canvas.colorMem.data(), a.canvas.colorMem.size(), 4, 32,
+                 "color", "basecolor");
+    compareBytes(a.canvas.depthMem.data(), b.canvas.depthMem.data(),
+                 a.canvas.depthMem.size() * sizeof(float), sizeof(float), 32, "depth", "basecolor");
+    compareBytes(a.overdraw.data(), b.overdraw.data(), a.overdraw.size(), 1, 32, "overdraw",
+                 "basecolor");
+    SR_ASSERT_EQ(a.stats.fragmentsCovered, b.stats.fragmentsCovered);
+    SR_ASSERT_EQ(a.stats.fragmentsWritten, b.stats.fragmentsWritten);
+    SR_ASSERT_EQ(a.stats.fragmentsDepthRejected, b.stats.fragmentsDepthRejected);
+    SR_ASSERT_EQ(a.stats.fragmentsShaded, b.stats.fragmentsShaded);
+    SR_ASSERT_EQ(a.stats.interpClampedCount, b.stats.interpClampedCount);
 }
 
 SR_TEST(simd_handles_partial_micro_tiles_and_scalar_tails) {

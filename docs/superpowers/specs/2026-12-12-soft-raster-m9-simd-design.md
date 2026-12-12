@@ -87,7 +87,10 @@
   2. **深度**：逐 lane 求 depth plane equation（同一公式），逐 lane 深度比较，生成写掩码。
   3. **属性插值**：`1/w` **逐 lane 精确求值**（保证 `interpClampedCount` 与标量完全相等）；
      `attr/w` 做**前向差分**（每行起点精确求值，行内递推）；再逐像素相除得到透视正确属性。
-  4. **颜色写入**：按掩码写颜色缓冲；shader 仍是逐像素标量调用，不向量化。
+  4. **颜色写入**：按掩码写颜色缓冲。有 FS 时 shader 仍是逐像素标量调用，不向量化；
+     **无 FS 的 baseColor 路径**（`--flat`）走 SIMD 快路：覆盖/深度/常量色写，不组装
+     Varyings、不调 FS——这是"shader 缺席时 SIMD 能赢"的对照，dense/lit 保留完整 FS 用来
+     展示 shader 主导时收益有限。
 - 不向量化：`FragmentShaderFn`、纹理采样、`pow`、normalize、Blinn-Phong。
 - 微 tile 内顺序：先覆盖，再深度，再着色/写颜色；与标量 `pixelPass` 的逐像素顺序**不要求**相同，但同一像素的深度测试序列必须相同（每个像素只属于一个 micro tile；micro tile 之间不重叠）。
 - **编译器控制**：SIMD 算术只用分离的 `_mm_mul_ps`/`_mm_add_ps`（AVX2 同理），**不用**
@@ -137,8 +140,10 @@
     （数十 ms）——像素主导，C 的覆盖/插值 SIMD 才有可测量的空间。
   - 若 A 在该夹具上仍太快（>60 fps），加层数/四边形数直到 raster 明显大于几何；**不许改门**。
   - 实测量级在 Task 0 的 spike 里定；spec 只钉"像素阶段必须主导"这个性质。
-- 固定状态：unlit、无贴图、无光照、identity 变换；与 `--obj`/`--dense`/golden/资产入口/会改变
-  夹具状态的旗标互斥。窗口与离屏共用 `renderFlatScene`。
+- 固定状态：unlit、无贴图、无光照、identity 变换；`fragmentShader = nullptr`（管线 baseColor
+  路径），用来隔离覆盖/插值、不把逐像素 FS 调用混进 SIMD 的归因。dense/lit 保留完整 FS，
+  两张表形成对照。与 `--obj`/`--dense`/golden/资产入口/会改变夹具状态的旗标互斥。
+  窗口与离屏共用 `renderFlatScene`。
 - 验收：`--bench 60 --flat 50000` 的 A/B/C 表；C 应明显快于 B（覆盖/插值主导），而 dense
   （shading 主导）上 C 的提升有限——这正是 notes 要讲的结论。
 

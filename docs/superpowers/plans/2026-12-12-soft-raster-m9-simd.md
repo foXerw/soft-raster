@@ -283,7 +283,7 @@ Expected: 编译红（`makeFlatQuads` 不存在）。
 - [ ] **Step 3: 实现夹具**
 
 `makeFlatQuads`：每层一个 `Mesh`，四边形网格覆盖 NDC [-1,1]^2；每层 z 从远到近（draw 顺序 = 层序，远先画），unlit 颜色由 `renderFlatScene` 逐层设 `fu.baseColor`；顶点位置 w=1，索引 6/quad。`triangleBudget` 按层均分，实际数可能略少（写进报告，不承诺精确等于 N）。
-`renderFlatScene`：清深度；`PipelineState` 用 `transformVS` + `flatColorFS`、`depthTest/depthWrite=true`、`backfaceCull=false`、identity vu、`fu.baseColor` 每层；按层序 draw。
+`renderFlatScene`：清深度；`PipelineState` 用 `transformVS` + **`fragmentShader = nullptr` 的 baseColor 路径**（不是 flatColorFS：要让 SIMD 的覆盖/插值不被逐像素 FS 调用掩盖；dense 保留完整 FS 作对照）、`depthTest/depthWrite=true`、`backfaceCull=false`、identity vu、`fu.baseColor` 每层；按层序 draw。
 
 - [ ] **Step 4: app 接线**
 

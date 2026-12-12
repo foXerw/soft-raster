@@ -80,7 +80,10 @@ void renderFlatScene(int triangleBudget, RenderTarget& target, FrameStats* stats
     st.target = &target;
     st.stats = stats;
     st.vertexShader = sr::transformVS;
-    st.fragmentShader = sr::flatColorFS;   // unlit：覆盖即最终色，不读光照/贴图
+    // 为隔离覆盖/插值，flat 走管线的 baseColor 路径（FS 为空）：不读光照/贴图，也没有
+    // 逐像素 shader 函数指针调用。dense 保留完整 Blinn-Phong，用来展示 shader 主导时
+    // SIMD 的收益有限（M9 notes 的两张表就是这组对照）。
+    st.fragmentShader = nullptr;
     st.depthTest = true;
     st.depthWrite = true;
     st.cull.backfaceCull = false;          // 屏幕空间 quad 的绕向不重要

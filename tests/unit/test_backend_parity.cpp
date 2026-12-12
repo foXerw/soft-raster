@@ -66,6 +66,7 @@
 #include "render/render_backend.h"
 #include "render/stats.h"
 #include "scene/dense_scene.h"
+#include "scene/flat_scene.h"
 #include "scene/golden_scene.h"
 #include "scene/mesh.h"
 #include "test_util.h"
@@ -370,19 +371,50 @@ void expectParityC(const SceneFn& scene, int w, int h, unsigned threads, const c
 
 }  // namespace
 
-SR_TEST(backend_c_scalar_micro_tiles_match_a_byte_for_byte) {
-    // Task 2：C 先以标量微 tile 形态与 A 逐字节相同；Task 4 换成 SIMD 覆盖/深度后仍逐字节；
-    // Task 5 把 color 放宽到 ≤1（本用例的 colorTolerance 在 Task 5 改成 1）。
+SR_TEST(backend_c_matches_a_within_one_color_step) {
+    // Task 2/4 的 C 与 A 逐字节相同；Task 5 的前向差分把 color 放宽到每通道 ≤1。
+    // depth/overdraw/counts 仍逐位（expectParityC 的另外三条断言）。
     const unsigned threadMatrix[] = {1u, 2u, 0u};
     sr::Mesh cube = sr::makeCube(sr::kGoldenCubeSize, true);
     sr::applyPositionColors(cube);
     const sr::Mesh tri = bigTriangle();
     const sr::Mesh quads = coplanarQuads();
     for (const unsigned threads : threadMatrix) {
-        expectParityC(meshScene(cube, goldenVu(160, 90)), 160, 90, threads, "cube", 0);
-        expectParityC(meshScene(tri, identityVu()), 160, 90, threads, "bigtri", 0);
-        expectParityC(meshScene(tri, identityVu()), 100, 70, threads, "bigtri", 0);
-        expectParityC(meshScene(quads, identityVu()), 160, 90, threads, "coplanar", 0);
+        expectParityC(meshScene(cube, goldenVu(160, 90)), 160, 90, threads, "cube", 1);
+        expectParityC(meshScene(tri, identityVu()), 160, 90, threads, "bigtri", 1);
+        expectParityC(meshScene(tri, identityVu()), 100, 70, threads, "bigtri", 1);
+        expectParityC(meshScene(quads, identityVu()), 160, 90, threads, "coplanar", 1);
+    }
+}
+
+SR_TEST(backend_c_color_within_one_step_on_every_fixture) {
+    // M9 Review Focus 1 的捕手：C 的前向差分在 lit/textured/dense 场景也不能超过 ±1。
+    // 若这里红，按 spec D4 的回退顺序把 offending varying 改成逐 lane 精确（normal→uv→color），
+    // 不放宽容差。
+    sr::Mesh cube = sr::makeCube(sr::kGoldenCubeSize, true);
+    sr::applyPositionColors(cube);
+    sr::LoadedModel twomats;
+    if (!loadTwomats(twomats)) return;
+    const SceneFn dense = denseScene();
+    const sr::Mesh sphere = sr::makeUVSphere(1.0f, sr::kGoldenLitStacks, sr::kGoldenLitSlices);
+    const SceneFn lit = [&sphere](sr::RenderBackend& be, sr::RenderTarget& rt, sr::FrameStats& s) {
+        const sr::PipelineState st =
+            makeLitState(rt, s, goldenVu(rt.color.width, rt.color.height));
+        be.draw(sphere, st);
+    };
+    const sr::Mesh tri = bigTriangle();
+    // flat 走 baseColor 路径（fragmentShader == nullptr）：不组装 Varyings、不调 FS，
+    // C 的覆盖/深度/常量色应逐字节等于 A（比 ±1 更严）。
+    const SceneFn flat = [](sr::RenderBackend& be, sr::RenderTarget& rt, sr::FrameStats& st) {
+        sr::renderFlatScene(8000, rt, &st, be);
+    };
+    for (const unsigned threads : {1u, 2u, 0u}) {
+        expectParityC(meshScene(cube, goldenVu(320, 180)), 320, 180, threads, "cube", 1);
+        expectParityC(twomatsScene(twomats), 160, 90, threads, "twomats", 1);
+        expectParityC(dense, 160, 90, threads, "dense", 1);
+        expectParityC(lit, 320, 180, threads, "litsphere", 1);
+        expectParityC(meshScene(tri, identityVu()), 160, 90, threads, "bigtri", 1);
+        expectParityC(flat, 320, 180, threads, "flat", 0);
     }
 }
 
