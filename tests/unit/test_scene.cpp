@@ -952,3 +952,33 @@ SR_TEST(backface_hud_bit_honors_only_the_fallback_cube) {
     SR_ASSERT_FALSE(app::backfaceHudBit(false, true, false));
     SR_ASSERT_FALSE(app::backfaceHudBit(true, true, true));
 }
+
+// ---- M8.6：窗口 N 键的后端梯子与 HUD 标签（spec D11）----
+
+SR_TEST(next_backend_choice_walks_a_b_1_2_4_auto_a) {
+    app::BackendChoice c;
+    c = app::nextBackendChoice(c); SR_ASSERT(c.backendB); SR_ASSERT_EQ(c.threads, 1u);
+    c = app::nextBackendChoice(c); SR_ASSERT(c.backendB); SR_ASSERT_EQ(c.threads, 2u);
+    c = app::nextBackendChoice(c); SR_ASSERT(c.backendB); SR_ASSERT_EQ(c.threads, 4u);
+    c = app::nextBackendChoice(c); SR_ASSERT(c.backendB); SR_ASSERT_EQ(c.threads, 0u);   // auto
+    c = app::nextBackendChoice(c); SR_ASSERT_FALSE(c.backendB); SR_ASSERT_EQ(c.threads, 0u);
+    c = app::nextBackendChoice(c); SR_ASSERT(c.backendB); SR_ASSERT_EQ(c.threads, 1u);   // 循环回起点
+}
+
+SR_TEST(backend_hud_tag_names_backend_and_threads_without_lying_about_auto) {
+    SR_ASSERT(app::backendHudTag({false, 0}) == "BACKEND A");
+    SR_ASSERT(app::backendHudTag({true, 1}) == "BACKEND B THR 1");
+    SR_ASSERT(app::backendHudTag({true, 4}) == "BACKEND B THR 4");
+    SR_ASSERT(app::backendHudTag({true, 0}) == "BACKEND B THR auto");
+}
+
+SR_TEST(backfaces_toggle_message_is_honest_under_dense) {
+    const std::string cube = app::backfacesToggleMessage(true, false);
+    SR_ASSERT(cube.find("只作用于程序立方体") != std::string::npos);
+    SR_ASSERT(cube.find("dense") == std::string::npos);
+    const std::string dense = app::backfacesToggleMessage(true, true);
+    SR_ASSERT(dense.find("只作用于程序立方体") != std::string::npos);
+    SR_ASSERT(dense.find("dense") != std::string::npos);
+    SR_ASSERT(dense.find("不受影响") != std::string::npos || dense.find("不一致") != std::string::npos);
+    SR_ASSERT(app::backfacesToggleMessage(false, true).find("关") != std::string::npos);
+}

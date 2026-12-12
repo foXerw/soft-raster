@@ -173,6 +173,23 @@ void setDenseFixtureLabel(SceneState& scene, const AppOptions& o);
 // "删掉 dense 排除"才可被单测抓红，而不是只靠窗口肉眼门）。main.cpp 只调它拼字符串。
 bool backfaceHudBit(bool modelLoaded, bool denseActive, bool showBackfaces);
 
+// M8.6（spec D11/G3）：窗口里 N 键的后端梯子。状态只有两个字段：是否 B、请求线程数
+//（0 = auto/all）。纯函数收在可单测的 TU；main.cpp 只负责把结果写回 globals 并调 setThreads。
+// 梯子固定 A → B@1 → B@2 → B@4 → B@auto → A（不新增第二个键，spec §3.9）。
+struct BackendChoice {
+    bool backendB = false;
+    unsigned threads = 0;
+};
+BackendChoice nextBackendChoice(BackendChoice current);
+
+// HUD 第一行的后端标签。A 下线程数无意义 ⇒ 只写 "BACKEND A"；B@0 写 "THR auto"——
+// 写 "THR 0" 会让"用满逻辑核"看起来像"零线程"（标签不许撒谎）。
+std::string backendHudTag(BackendChoice choice);
+
+// B 键的回显（M8.6/C2）：dense 夹具硬编 backfaceCull=true、不读 g_showBackfaces，
+// 所以在 dense 下按 B 画面不会变；文案必须说出来，不能只写"只作用于程序立方体"。
+std::string backfacesToggleMessage(bool enabled, bool denseActive);
+
 // M7.6：分阶段耗时的 HUD 文本。M8.5 起格式为
 // "TIMING V … C … S … R … T … ms  CPU … ms"：前五段是 drawRange 的四段划分 + 总时间，
 // 尾段 CPU = msRasterCpu（spec D9 的聚合 CPU 时间，rasterCpu / R ≈ 有效并行度）。

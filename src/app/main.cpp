@@ -556,7 +556,20 @@ int runWindow(const app::AppOptions& o) {
             g_showBackfaces = !g_showBackfaces;   // B：M2 的背面穿帮演示挪到这里
             // 括号那句是刻意中的作用域声明（设计 §8 Q2 裁定）：drawModel 不读这个开关，
             // 带 --obj 时画面不动、HUD 的 BACK 位也不亮（标签不许撒谎）⇒ 终端必须说实话。
-            std::printf("[backfaces] %s（只作用于程序立方体）\n", g_showBackfaces ? "开" : "关");
+            // M8.6/C2：--dense 夹具同样不读它，文案由 backfacesToggleMessage 按是否 dense 分支。
+            const std::string msg = app::backfacesToggleMessage(g_showBackfaces, o.denseTriangles > 0);
+            std::puts(msg.c_str());
+        }
+        if (input.cycleBackend) {
+            // M8.6（spec D11/G3）：N 键走固定梯子。setThreads 丢旧池（析构 join），
+            // 新池在下次 drawRange 懒建 —— 与 CLI 路径同一条生命周期。
+            const app::BackendChoice cur{g_backendKind == BackendKind::B, g_threadCount};
+            const app::BackendChoice next = app::nextBackendChoice(cur);
+            g_backendKind = next.backendB ? BackendKind::B : BackendKind::A;
+            g_threadCount = next.threads;
+            g_backendB.setThreads(g_threadCount);
+            const std::string line = "[backend] " + app::backendHudTag(next);
+            std::puts(line.c_str());
         }
         if (input.toggleTiming) {
             g_showTiming = !g_showTiming;   // T：分阶段计时行
@@ -660,9 +673,13 @@ int runWindow(const app::AppOptions& o) {
             // 也真的动了"。DRAG=左键 orbit、PAN=右键平移（§4.4 的 minor 裁定保留：平移时
             // 不许误显示 DRAG）。最长组合串约 101 字符、PAUSED 变体约 108，buf[200] 余量充足。
             const char* dragTag = dragging && panning ? "  DRAG+PAN" : dragging ? "  DRAG" : panning ? "  PAN" : "";
+            // M8.6（G3）：后端/线程数放在 FPS 之后——状态行本来就会在 1280 宽度被截断，
+            // 放在最前面才能保证 BACKEND/THR 始终可见（spec §5.8 的肉眼门要看它）。
+            const std::string backendTag =
+                app::backendHudTag({g_backendKind == BackendKind::B, g_threadCount});
             std::snprintf(buf, sizeof(buf),
-                          "FPS %.1f  %.2f MS  Y %.2f P %.2f D %.1f  MIP %s  %s%s%s%s%s",
-                          fpsNow, lastMs, static_cast<double>(scene.camera.yaw),
+                          "FPS %.1f  %.2f MS  %s  Y %.2f P %.2f D %.1f  MIP %s  %s%s%s%s%s",
+                          fpsNow, lastMs, backendTag.c_str(), static_cast<double>(scene.camera.yaw),
                           static_cast<double>(scene.camera.pitch),
                           static_cast<double>(scene.camera.distance),
                           g_useMip ? "ON" : "OFF", filterName(g_filter),

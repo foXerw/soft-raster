@@ -78,3 +78,11 @@ SR_TEST(mouse_right_button_is_a_held_state_like_the_left) {
     app::InputState up; b.seed(up);
     SR_ASSERT_FALSE(up.rightPressed);
 }
+
+SR_TEST(cycle_backend_is_an_independent_event_field) {
+    app::InputState f;
+    SR_ASSERT_FALSE(f.cycleBackend);
+    f.cycleBackend = true;
+    SR_ASSERT(f.cycleBackend);
+    SR_ASSERT_FALSE(f.cycleView);
+}

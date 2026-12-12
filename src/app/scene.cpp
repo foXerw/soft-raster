@@ -282,6 +282,27 @@ bool backfaceHudBit(bool modelLoaded, bool denseActive, bool showBackfaces) {
     return !modelLoaded && !denseActive && showBackfaces;
 }
 
+// M8.6（spec D11）：N 键的后端梯子。从任何非 A 状态（包括 CLI 给的 B@8 这种
+// 不在梯子上的值）按一下都回 A，之后从头开始；这保证循环是确定的，不依赖入口状态。
+BackendChoice nextBackendChoice(BackendChoice current) {
+    if (!current.backendB) return {true, 1};
+    if (current.threads == 1) return {true, 2};
+    if (current.threads == 2) return {true, 4};
+    if (current.threads == 4) return {true, 0};
+    return {false, 0};
+}
+
+std::string backendHudTag(BackendChoice c) {
+    if (!c.backendB) return "BACKEND A";
+    return "BACKEND B THR " + (c.threads == 0 ? std::string("auto") : std::to_string(c.threads));
+}
+
+std::string backfacesToggleMessage(bool enabled, bool denseActive) {
+    std::string s = enabled ? "[backfaces] 开（只作用于程序立方体" : "[backfaces] 关（只作用于程序立方体";
+    s += denseActive ? "；--dense 夹具不受影响，按了画面也不会变）" : "）";
+    return s;
+}
+
 // P103 的门收进一处：只有成功载入才重应用光照。R 与拖放都走它（此前是 main.cpp 两处
 // 重复的 if），于是"失败载入不复位光/模式"从肉眼门变成可单测的不变式（P110）。
 void reloadObjScene(SceneState& scene, const AppOptions& o, const std::filesystem::path& objPath,

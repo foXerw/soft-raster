@@ -88,6 +88,9 @@ struct InputState {
     // M7：`T` = 分阶段计时 HUD 第 4 行的事件字段。setter 早落（键表 'T'），消费者是 main.cpp
     // M7.9 键位处理（翻 g_showTiming）—— 休眠字段教训（windowResized）已由 Step 7 的 grep 门收账。
     bool toggleTiming = false;
+    // M8.6（spec D11）：`N` = 后端/线程数梯子 A → B@1 → B@2 → B@4 → B@auto → A。
+    // 消费者在 main.cpp 的 runWindow；决策与 HUD 文本在 app::nextBackendChoice/backendHudTag。
+    bool cycleBackend = false;
 
     bool windowResized = false;
 };
