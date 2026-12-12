@@ -23,6 +23,14 @@ Mesh goldenCube() {
     return cube;
 }
 
+// backend == nullptr（默认参）时的兜底后端：进程内唯一一份 BackendA，三个 golden 场景函数
+// 共用。BackendA 没有状态（render_backend.h），所以"每次调用各建一个"与"共用一个 static"
+// 等价；函数内 static 的初始化自 C++11 起线程安全。
+BackendA& fallbackA() {
+    static BackendA a;
+    return a;
+}
+
 }  // namespace
 
 // 背景也共用：差别只应该来自"立方体上画的是什么"。
@@ -63,7 +71,7 @@ const Texture& goldenCheckerTexture() {
     return t;
 }
 
-void renderGoldenScene(RenderTarget& target, FrameStats* stats) {
+void renderGoldenScene(RenderTarget& target, FrameStats* stats, RenderBackend* backend) {
     target.depth.clear();
     goldenBackground(target.color);
 
@@ -88,8 +96,8 @@ void renderGoldenScene(RenderTarget& target, FrameStats* stats) {
     // 不黑屏（P91/M6.3：兜底块各生产点共用一份，M6.8 起五个，见 pipeline.h）。
     setNormalMatrix(st.vu, st.vu.model, "golden ");
 
-    BackendA backend;
-    backend.draw(cube, st);
+    RenderBackend* be = backend ? backend : &fallbackA();
+    be->draw(cube, st);
 
     // HUD 也进 golden：它一次覆盖到字体表、像素写入与打包顺序。
     const uint32_t fg = encodeSRGB({1, 1, 1});
@@ -97,7 +105,7 @@ void renderGoldenScene(RenderTarget& target, FrameStats* stats) {
     drawText(target.color, 3, 3, "GOLDEN M3 320X180", fg, bg, 1);
 }
 
-void renderGoldenSceneTextured(RenderTarget& target, FrameStats* stats) {
+void renderGoldenSceneTextured(RenderTarget& target, FrameStats* stats, RenderBackend* backend) {
     target.depth.clear();
     goldenBackground(target.color);
 
@@ -128,8 +136,8 @@ void renderGoldenSceneTextured(RenderTarget& target, FrameStats* stats) {
     st.fu.texture = &goldenCheckerTexture();
     st.fu.sampler = goldenSampler();
 
-    BackendA backend;
-    backend.draw(cube, st);
+    RenderBackend* be = backend ? backend : &fallbackA();
+    be->draw(cube, st);
 
     // 标题与 M3 那一行**同长度、只差一个字**：这样两张参考图的差别能被数出来，
     // 而"拿错参考图"也不会静默通过（端到端测试盯着 HUD 区的差异像素数）。
@@ -163,7 +171,7 @@ const LightRig& goldenLitRig() {
     return rig;
 }
 
-void renderGoldenSceneLit(RenderTarget& target, FrameStats* stats) {
+void renderGoldenSceneLit(RenderTarget& target, FrameStats* stats, RenderBackend* backend) {
     target.depth.clear();
     goldenBackground(target.color);   // 与 M3/M4/M5 同一份背景（收紧 5）
 
@@ -199,8 +207,8 @@ void renderGoldenSceneLit(RenderTarget& target, FrameStats* stats) {
     st.fu.mat = &litDefaultMaterialShade();
     // 无贴图：fu.texture 保持 nullptr ⇒ blinnPhongPerPixelFS 的 albedo = 白（D26）。
 
-    BackendA backend;
-    backend.draw(sphere, st);
+    RenderBackend* be = backend ? backend : &fallbackA();
+    be->draw(sphere, st);
 
     // HUD 标签（D22）：比 M5 的 17 字符长 —— 实际 21 字符（简报写 20，数错了：
     // GOLDEN=6 + 空格 + M6=2 + 空格 + LIT=3 + 空格 + 320X180=7 = 21）。

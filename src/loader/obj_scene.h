@@ -8,6 +8,7 @@
 // scene/golden_scene.h（goldenModel/goldenView/goldenProjection/goldenBackground/
 // goldenSampler，收紧 5：不许在这里写第二份）。
 #include "loader/model.h"
+#include "render/render_backend.h"
 #include "render/render_target.h"
 #include "render/stats.h"
 
@@ -15,6 +16,10 @@ namespace sr {
 
 // HUD 那行写 "GOLDEN M5 320X180" —— 与 M4 同长度、只差一个字
 // （golden_scene.cpp 的既有做法：让"拿错参考图"不可能静默通过）。
-void renderObjGoldenScene(const LoadedModel& m, RenderTarget& target, FrameStats* stats);
+// M8.5：尾参 backend == nullptr（默认）⇒ 函数内部的 static BackendA —— 直接调用点一行不改、
+// 输出一个字节不变；显式传入后端只用于"同一个场景在 B 下也逐字节相同"的对照
+// （tests/unit/test_obj_golden.cpp 的 obj_golden_under_backend_b_is_byte_identical_to_a）。
+void renderObjGoldenScene(const LoadedModel& m, RenderTarget& target, FrameStats* stats,
+                          RenderBackend* backend = nullptr);
 
 }  // namespace sr

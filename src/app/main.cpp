@@ -744,11 +744,17 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (!o.goldenWrite.empty()) {
-        return writeGolden("m3_cube", app::nativePath(o.goldenWrite), sr::renderGoldenScene);
+        // R-P36：场景函数多了默认 nullptr 的后端尾参，函数类型跟着变，取地址不再能作为
+        // writeGolden 要的 void(RenderTarget&, FrameStats*) 可调用对象（默认实参不经过函数
+        // 指针）⇒ 包一层两参 lambda。
+        return writeGolden("m3_cube", app::nativePath(o.goldenWrite),
+                           [](sr::RenderTarget& t, sr::FrameStats* s) { sr::renderGoldenScene(t, s); });
     }
     if (!o.goldenWriteTextured.empty()) {
         return writeGolden("m4_textured_cube", app::nativePath(o.goldenWriteTextured),
-                           sr::renderGoldenSceneTextured);
+                           [](sr::RenderTarget& t, sr::FrameStats* s) {
+                               sr::renderGoldenSceneTextured(t, s);
+                           });
     }
     if (!o.goldenWriteObj.empty()) {
         // parseCmdline 已保证 --obj 非空（缺它 ⇒ 参数错误），这里没有默认场景。
@@ -766,10 +772,12 @@ int main(int argc, char** argv) {
                            });
     }
     if (!o.goldenWriteLit.empty()) {
-        // M6.8：与 M3/M4 入口同形 —— 裸函数指针即可（签名相同，无 LoadedModel 要携带）。
+        // M6.8：与 M3/M4 入口同形 —— 两参 lambda 即可（无 LoadedModel 要携带；R-P36）。
         // 参考图由生产函数 renderGoldenSceneLit 生成（Ruling 39），互斥已在 parseCmdline 拒绝。
         return writeGolden("m6_lit_sphere", app::nativePath(o.goldenWriteLit),
-                           sr::renderGoldenSceneLit);
+                           [](sr::RenderTarget& t, sr::FrameStats* s) {
+                               sr::renderGoldenSceneLit(t, s);
+                           });
     }
     if (o.offscreen) return runOffscreen(o);
     return runWindow(o);

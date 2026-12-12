@@ -2,6 +2,7 @@
 
 #include "math/mat.h"
 #include "render/lights.h"
+#include "render/render_backend.h"
 #include "render/render_target.h"
 #include "render/sampler.h"
 #include "render/stats.h"
@@ -45,12 +46,17 @@ const Texture& goldenCheckerTexture();
 
 // 生产代码里也有它（src/scene/），因为参考图必须由**同一个函数**生成：
 // 若测试里有一份、app 里有另一份，"参考图是怎么来的"就变成口头承诺。
-void renderGoldenScene(RenderTarget& target, FrameStats* stats);
+// M8.5：尾参 backend == nullptr（默认）⇒ 函数内部的 static BackendA —— 直接调用点一行不改、
+// 输出一个字节不变；显式传入后端只用于"同一个场景在 B 下也逐字节相同"的对照
+// （tests/unit 的 golden_*_under_backend_b_*）。参考图永远走默认参。
+void renderGoldenScene(RenderTarget& target, FrameStats* stats, RenderBackend* backend = nullptr);
 
 // M4 的参考场景：同一个立方体、同一套姿态，但走 texturedFS + 程序棋盘贴图。
 // **它是一个新函数，不是 renderGoldenScene 的改动**：后者被 main.cpp 与
 // `assets/golden/m3_cube.bmp` 用着，把纹理塞进去会让 M3 的回归锚点当场失效。
-void renderGoldenSceneTextured(RenderTarget& target, FrameStats* stats);
+// 尾参同 renderGoldenScene。
+void renderGoldenSceneTextured(RenderTarget& target, FrameStats* stats,
+                               RenderBackend* backend = nullptr);
 
 // ---- M6.8：lit golden（设计 §8.2/§10）--------------------------------------
 // 无贴图球的夹具常量。**slices 必须是奇数**（§8.2 夹具约束第 2 条）：顶点经度
@@ -86,9 +92,10 @@ const LightRig& goldenLitRig();
 
 // M6.8 的参考场景：同一个固定姿态（D15：不用 fit 相机），但画无贴图球 +
 // blinnPhongPerPixelFS + litDefaultMaterialShade()。**新函数，不改既有两个**：
-// M3/M4 的参考图与回归锚点原样保留。签名与它们相同（void(*)(RenderTarget&,
-// FrameStats*)）⇒ writeGolden 不需要 std::function 加宽。
-void renderGoldenSceneLit(RenderTarget& target, FrameStats* stats);
+// M3/M4 的参考图与回归锚点原样保留。签名与它们相同（多一个默认 `nullptr` 的
+// `RenderBackend*` 尾参）。默认实参不经过函数指针，所以取函数地址的调用点
+// （writeGolden / compareWithReference）各包一层两参 lambda（R-P36）。
+void renderGoldenSceneLit(RenderTarget& target, FrameStats* stats, RenderBackend* backend = nullptr);
 
 // 背景与采样状态（M5.7 收紧 5：从 golden_scene.cpp 的文件内 static 提出来）。
 // OBJ golden 场景（src/loader/obj_scene.cpp）必须**复用这两个函数**而不是再写一份：

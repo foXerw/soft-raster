@@ -94,8 +94,10 @@ SR_TEST(golden_m3_cube_matches_reference) {
     std::printf("[skip] golden 只在 MSVC 判定（当前不是 MSVC）\n");
     return;
 #else
+    // R-P36：场景函数多了默认 nullptr 的后端尾参，取地址不再能转成 compareWithReference 要的
+    // 两参函数指针（默认实参不经过函数指针）⇒ 包一层两参 lambda，场景仍是生产代码里的那一个函数。
     compareWithReference(kRefM3, "soft-raster --golden-write assets/golden/m3_cube.bmp",
-                         &sr::renderGoldenScene);
+                         [](sr::RenderTarget& t, sr::FrameStats* s) { sr::renderGoldenScene(t, s); });
 #endif
 }
 
@@ -110,7 +112,9 @@ SR_TEST(golden_m6_lit_sphere_matches_reference) {
     // "OBJ 场景 vs M4 参考"那条跨场景等式，抄到这里会静默忽略标签条上的真实差异）。
     compareWithReference(kRefM6Lit,
                          "soft-raster --golden-write-lit assets/golden/m6_lit_sphere.bmp",
-                         &sr::renderGoldenSceneLit);
+                         [](sr::RenderTarget& t, sr::FrameStats* s) {
+                             sr::renderGoldenSceneLit(t, s);
+                         });
 #endif
 }
 
@@ -121,6 +125,8 @@ SR_TEST(golden_m4_textured_cube_matches_reference) {
 #else
     compareWithReference(kRefM4,
                          "soft-raster --golden-write-textured assets/golden/m4_textured_cube.bmp",
-                         &sr::renderGoldenSceneTextured);
+                         [](sr::RenderTarget& t, sr::FrameStats* s) {
+                             sr::renderGoldenSceneTextured(t, s);
+                         });
 #endif
 }

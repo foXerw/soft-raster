@@ -1,11 +1,13 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <vector>
 
 #include "harness.h"
 #include "math/transform.h"
 #include "math/vec.h"
+#include "render/backend_b.h"
 #include "render/builtin_shaders.h"
 #include "render/color.h"
 #include "render/pipeline.h"
@@ -376,4 +378,32 @@ SR_TEST(textured_golden_frame_is_not_the_m3_frame) {
     std::printf("[golden-tex] 与 M3 帧相差 %d 个像素，其中 HUD 区 %d 个\n", diffs, hudDiffs);
     SR_ASSERT(diffs > 1500);      // 立方体那一块几乎每个像素都换了颜色
     SR_ASSERT(hudDiffs > 0);      // 标题文字确实不是 M3 那一行
+}
+
+// ---- M8.5：golden-under-B ------------------------------------------------------
+// 同一个场景函数、两个后端：A 走默认参（nullptr ⇒ 内部 BackendA），B 显式传进去，线程数取
+// parity 矩阵那一份 {1, 2, all}。**不写盘、不比参考图**：参考图的 md5 由既有 golden 测试守
+// （它们走默认参 ⇒ 仍是 A），这里比的是"同一函数、两个后端"的输出 —— color 与 depth 逐字节相同。
+// 两侧编译器都跑：进程内比较，不涉及跨编译器的 pow 差异，没有 [skip]。
+//
+// 假测试防线："尾参被忽略（函数内部仍画自己的 BackendA）"会红吗？会 —— 最后两行读的是**传进去的**
+// BackendB 的分箱快照：尾参被忽略时它一次 drawRange 都没跑过，lastTileCount() 报 0
+// （backend_b.h：没分箱的后端一律报"没有分箱"）。只比字节抓不到这条，因为 A 与 B 本来就逐字节相同。
+SR_TEST(golden_textured_under_backend_b_is_byte_identical_to_a) {
+    Canvas a{sr::kGoldenWidth, sr::kGoldenHeight};
+    sr::FrameStats sa;
+    sr::renderGoldenSceneTextured(a.rt, &sa);
+    for (const unsigned threads : {1u, 2u, 0u}) {
+        Canvas b{sr::kGoldenWidth, sr::kGoldenHeight};
+        sr::FrameStats sb;
+        sr::BackendB backendB;
+        backendB.setThreads(threads);
+        sr::renderGoldenSceneTextured(b.rt, &sb, &backendB);
+        SR_ASSERT(std::memcmp(a.colorMem.data(), b.colorMem.data(), a.colorMem.size()) == 0);
+        SR_ASSERT(std::memcmp(a.depthMem.data(), b.depthMem.data(),
+                              a.depthMem.size() * sizeof(float)) == 0);
+        // 320×180 ⇒ 10×6 = 60 个 tile；条目数 > 0 ⇒ 尾参真的被用上了。
+        SR_ASSERT_EQ(backendB.lastTileCount(), 60);
+        SR_ASSERT(backendB.lastBinEntryCount() > 0);
+    }
 }

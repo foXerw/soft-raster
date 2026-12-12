@@ -1,3 +1,9 @@
+// 本文件的用例：backend_b_matches_a_byte_for_byte_at_every_thread_count、
+// parity_counters_match_exactly_across_backends_and_thread_counts（spec §3.10 矩阵）、
+// backend_b_bin_snapshot_describes_the_last_draw_call、
+// backend_b_set_threads_rebuilds_the_pool_on_the_next_draw、b_stage_timers_partition_the_total
+// （下面整段文件头讲的是第一条）。
+//
 // M8.4 Task 4.4：Backend A 与 Backend B 在 {1, 2, hardware_concurrency} 三档线程数下的
 // 逐字节一致性（本里程碑的第一条 parity，Task 4.3 只跑过 B@1）。
 //
@@ -29,12 +35,17 @@
 //   - "B 把 tile 边界算错、最后一行 tile 越界写邻居"会红吗？会：分辨率含边界 tile 不满的
 //     形状（160×90 ⇒ 90 = 2×32+26；100×70 ⇒ 100 = 3×32+4、70 = 2×32+6，两轴都不满），
 //     整帧 memcmp 会把任何写进邻居 tile 的像素抓出来。
+//     Task 5.1 实测补注：只去掉 tile 高度那处夹取（`th = min(kTileSizePx, height - tileY)`
+//     改成 `th = kTileSizePx`）时这条**不红**——Debug 在 `view()` 的断言上 abort（不算证据），
+//     Release 全绿：`view()` 自己把高度夹回 26 行，`scissor ∩ extent` 也出不了目标。挡住越界的
+//     是 view 的断言/夹取与 setupTriangle 的 extent 夹取这两层，不是本条用例。
 //   - 顺序变异（反转 bin 遍历）在无重叠夹具上**抓不到**：立方体的可见面互不重叠，顺序无关。
 //     所以必须有一个"两个共面四边形、后画者赢"的夹具（coplanar_triangles_last_writer_wins
 //     的同族）：共面 ⇒ 深度相等 ⇒ `<=` 让后画者赢，反转顺序就变成先画者赢 ⇒ color 红。
 //     该夹具另断言 A 的中心像素 == 后画色、overdraw == 2，证明重叠与 tie-break 真的被行使。
 //     Task 4.4 实测（反转 tile 内 slot 顺序，8 夹具 × 3 线程数）：**仍然只有 coplanar 红**，
 //     twomats 与 dense 一样抓不到——壳层/盒面的可见三角形互不重叠，顺序无关。
+//     Task 5.1 在加了 320×180 矩阵之后重测：结论不变（见任务报告的变异⑨）。
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -142,6 +153,59 @@ SceneFn meshScene(const sr::Mesh& m, const sr::VertexUniforms& vu) {
     return [&m, &vu](sr::RenderBackend& be, sr::RenderTarget& rt, sr::FrameStats& s) {
         const sr::PipelineState st = makeParityState(rt, s, vu);
         be.draw(m, st);
+    };
+}
+
+// lit 球的状态：transformVS + blinnPhongPerPixelFS + goldenLitRig() + litDefaultMaterialShade()
+//（两个阶段挂同一份 rig/材质，与 renderGoldenSceneLit 同一套；无贴图 ⇒ fu.texture 保持
+// nullptr，albedo = 白）。姿态由调用方给（goldenVu(w, h)）。
+sr::PipelineState makeLitState(sr::RenderTarget& rt, sr::FrameStats& s,
+                                const sr::VertexUniforms& vu) {
+    sr::PipelineState st = makeParityState(rt, s, vu);
+    st.fragmentShader = sr::blinnPhongPerPixelFS;
+    const sr::LightRig& rig = sr::goldenLitRig();
+    st.vu.lights = &rig;
+    st.fu.lights = &rig;
+    st.vu.mat = &sr::litDefaultMaterialShade();
+    st.fu.mat = &sr::litDefaultMaterialShade();
+    return st;
+}
+
+// twomats.obj（三组材质 ⇒ DC=3 ⇒ 三次分箱 + 三次屏障）。载入路径与 test_model.cpp 同一写法
+// （SR_SOURCE_DIR 由 CMake 注入）。失败时打一行 [load] 并返回 false：模型为空时后面的比较
+// 全是噪声，调用方直接收场。
+bool loadTwomats(sr::LoadedModel& out) {
+    std::string err;
+    const std::filesystem::path obj =
+        std::filesystem::path(SR_SOURCE_DIR) / "assets" / "obj" / "twomats.obj";
+    const bool ok = sr::loadModel(obj, out, err);
+    SR_ASSERT(ok);
+    if (!ok) {
+        std::printf("[load] twomats 加载失败: %s\n", err.c_str());
+        return false;
+    }
+    SR_ASSERT_EQ(out.model.groups.size(), 3);
+    return true;
+}
+
+// twomats 场景：姿态/采样用 golden 的那一份，FS 走 drawModel 默认的 texturedFS（带 mip 的
+// 三线性采样，贴图路径也进 parity）。引用捕获：模型必须活到场景被调用完（在用例的栈上）。
+SceneFn twomatsScene(const sr::LoadedModel& twomats) {
+    return [&twomats](sr::RenderBackend& be, sr::RenderTarget& rt, sr::FrameStats& s) {
+        sr::FragmentUniforms base;
+        base.baseColor = sr::LinearColor{1, 1, 1};   // drawModel 按组覆写成线性 Kd
+        base.sampler = sr::goldenSampler();
+        sr::drawModel(be, twomats, rt, goldenVu(rt.color.width, rt.color.height), base, &s);
+        SR_ASSERT_EQ(s.drawCalls, 3);   // 夹具存在的理由：三组 ⇒ 三次分箱 + 三次屏障
+    };
+}
+
+// 密集同心壳场景（生产函数 renderDenseScene，DC=8、overdraw≈8）。小预算 1600：实测提交
+// 1568 个三角形（−2.0%，makeDenseShells 的取整锯齿，见 dense_scene.h 承诺 (1)）。
+SceneFn denseScene() {
+    return [](sr::RenderBackend& be, sr::RenderTarget& rt, sr::FrameStats& s) {
+        sr::renderDenseScene(1600, rt, &s, be);
+        SR_ASSERT_EQ(s.drawCalls, sr::kDenseShells);   // 夹具存在的理由：8 次分箱 + 8 次屏障
     };
 }
 
@@ -303,37 +367,12 @@ SR_TEST(backend_b_matches_a_byte_for_byte_at_every_thread_count) {
         SR_ASSERT_EQ(s.fragmentsDepthRejected, 0);            // 共面 ⇒ 无深度拒绝
     }
 
-    // 夹具 4：twomats.obj（三组材质 ⇒ DC=3 ⇒ 三次分箱 + 三次屏障）。载入路径与 test_model.cpp
-    // 同一写法（SR_SOURCE_DIR 由 CMake 注入）；姿态/采样用 golden 的那一份，FS 走 drawModel
-    // 默认的 texturedFS（带 mip 的三线性采样，贴图路径也进 parity）。
+    // 夹具 4：twomats.obj（三组材质 ⇒ DC=3 ⇒ 三次分箱 + 三次屏障），见 loadTwomats/twomatsScene。
     sr::LoadedModel twomats;
-    {
-        std::string err;
-        const std::filesystem::path obj =
-            std::filesystem::path(SR_SOURCE_DIR) / "assets" / "obj" / "twomats.obj";
-        const bool ok = sr::loadModel(obj, twomats, err);
-        SR_ASSERT(ok);
-        if (!ok) {
-            std::printf("[parity] twomats 加载失败: %s\n", err.c_str());
-            return;   // 模型为空时后面的比较全是噪声，先收场
-        }
-        SR_ASSERT_EQ(twomats.model.groups.size(), 3);
-    }
-    const SceneFn objScene = [&twomats](sr::RenderBackend& be, sr::RenderTarget& rt,
-                                        sr::FrameStats& s) {
-        sr::FragmentUniforms base;
-        base.baseColor = sr::LinearColor{1, 1, 1};   // drawModel 按组覆写成线性 Kd
-        base.sampler = sr::goldenSampler();
-        sr::drawModel(be, twomats, rt, goldenVu(rt.color.width, rt.color.height), base, &s);
-        SR_ASSERT_EQ(s.drawCalls, 3);   // 夹具存在的理由：三组 ⇒ 三次分箱 + 三次屏障
-    };
+    if (!loadTwomats(twomats)) return;   // 模型为空时后面的比较全是噪声，先收场
 
-    // 夹具 5：密集同心壳（生产函数 renderDenseScene，DC=8、overdraw≈8）。小预算 1600：
-    // 实测提交 1568 个三角形（−2.0%，makeDenseShells 的取整锯齿，见 dense_scene.h 承诺 (1)）。
-    const SceneFn denseScene = [](sr::RenderBackend& be, sr::RenderTarget& rt, sr::FrameStats& s) {
-        sr::renderDenseScene(1600, rt, &s, be);
-        SR_ASSERT_EQ(s.drawCalls, sr::kDenseShells);   // 夹具存在的理由：8 次分箱 + 8 次屏障
-    };
+    // 夹具 5：密集同心壳（生产函数 renderDenseScene，DC=8、overdraw≈8），见 denseScene。
+    const SceneFn dense = denseScene();
 
     for (const unsigned threads : threadMatrix) {
         expectParity(meshScene(cube, goldenVu(320, 180)), 320, 180, threads, "cube");
@@ -342,8 +381,51 @@ SR_TEST(backend_b_matches_a_byte_for_byte_at_every_thread_count) {
         expectParity(meshScene(tri, identityVu()), 100, 70, threads, "bigtri");
         expectParity(meshScene(quads, identityVu()), 160, 90, threads, "coplanar");
         expectParity(meshScene(quads, identityVu()), 320, 180, threads, "coplanar");
-        expectParity(objScene, 160, 90, threads, "twomats");
-        expectParity(denseScene, 160, 90, threads, "dense");
+        expectParity(twomatsScene(twomats), 160, 90, threads, "twomats");
+        expectParity(dense, 160, 90, threads, "dense");
+    }
+}
+
+// spec §3.10（D17）的矩阵：{程序立方体, twomats.obj, 密集壳, lit 球} × {A, B@1, B@2, B@all}
+// × {320×180, 160×90}。**一条用例、一个循环**（不是 32 条：条数会虚高）；每次 expectParity
+// 渲一次 A、渲一次 B@threads，比三块缓冲的字节与 12 个计数字段，红行带夹具名 + 分辨率 + 线程数。
+// 与上面那条 8 夹具用例的分工：那条守"边界形状"（bigtri/coplanar、100×70 两轴都不满），
+// 这条守"spec 的四个夹具在两个分辨率上都齐"——新增的覆盖是 twomats/dense 的 320×180 与 lit 球
+// （逐像素 Blinn-Phong 这条 FS 路径在 B 下的字节与计数）。名字取自计划 Review Focus 4
+// （"per-thread FrameStats 漏 merge"那一行指向的用例）；本条同时比字节，名字只说了计数那一半。
+// 已知盲区（Task 5.1 实测）：四个夹具都是居中物体，**最后一个 tile（右下角）一个片元都没有**
+// ⇒ "最后一个 tile 的 stats 不 merge"在本条上抓不到，由上面那条的 bigtri/coplanar 守；
+// "merge 两次"实测让本条红（72 处，见任务报告的变异⑩），漏 merge 只要落在有片元的 tile 上，
+// 12 个计数字段就必然对不上。
+SR_TEST(parity_counters_match_exactly_across_backends_and_thread_counts) {
+    // 夹具 1：程序立方体（applyPositionColors），golden 姿态。
+    sr::Mesh cube = sr::makeCube(sr::kGoldenCubeSize, true);
+    sr::applyPositionColors(cube);
+
+    // 夹具 2：twomats.obj（DC=3）。
+    sr::LoadedModel twomats;
+    if (!loadTwomats(twomats)) return;
+
+    // 夹具 3：密集壳（1600 预算，DC=8）。
+    const SceneFn dense = denseScene();
+
+    // 夹具 4：lit 球 makeUVSphere(1.0f, 12, 15) + blinnPhongPerPixelFS + goldenLitRig()。
+    const sr::Mesh sphere = sr::makeUVSphere(1.0f, sr::kGoldenLitStacks, sr::kGoldenLitSlices);
+    const SceneFn lit = [&sphere](sr::RenderBackend& be, sr::RenderTarget& rt, sr::FrameStats& s) {
+        const sr::PipelineState st =
+            makeLitState(rt, s, goldenVu(rt.color.width, rt.color.height));
+        be.draw(sphere, st);
+    };
+
+    for (const unsigned threads : {1u, 2u, 0u}) {   // 0 = hardware_concurrency
+        expectParity(meshScene(cube, goldenVu(320, 180)), 320, 180, threads, "cube 320x180");
+        expectParity(meshScene(cube, goldenVu(160, 90)), 160, 90, threads, "cube 160x90");
+        expectParity(twomatsScene(twomats), 320, 180, threads, "twomats 320x180");
+        expectParity(twomatsScene(twomats), 160, 90, threads, "twomats 160x90");
+        expectParity(dense, 320, 180, threads, "dense 320x180");
+        expectParity(dense, 160, 90, threads, "dense 160x90");
+        expectParity(lit, 320, 180, threads, "litsphere 320x180");
+        expectParity(lit, 160, 90, threads, "litsphere 160x90");
     }
 }
 

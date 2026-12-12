@@ -8,8 +8,20 @@
 #include "scene/golden_scene.h"
 
 namespace sr {
+namespace {
 
-void renderObjGoldenScene(const LoadedModel& m, RenderTarget& target, FrameStats* stats) {
+// backend == nullptr（默认参）时的兜底后端：进程内唯一一份 BackendA。BackendA 没有状态
+// （render_backend.h），所以"每次调用各建一个"与"共用一个 static"等价；函数内 static 的
+// 初始化自 C++11 起线程安全。
+BackendA& fallbackA() {
+    static BackendA a;
+    return a;
+}
+
+}  // namespace
+
+void renderObjGoldenScene(const LoadedModel& m, RenderTarget& target, FrameStats* stats,
+                          RenderBackend* backend) {
     target.depth.clear();
     goldenBackground(target.color);   // 与 M3/M4 同一份背景（收紧 5）
 
@@ -31,8 +43,8 @@ void renderObjGoldenScene(const LoadedModel& m, RenderTarget& target, FrameStats
     base.baseColor = LinearColor{1.0f, 1.0f, 1.0f};
     base.sampler = goldenSampler();   // 收紧 5：ClampEdge/Trilinear/mip 全来自同一份
 
-    BackendA backend;
-    drawModel(backend, m, target, vu, base, stats);
+    RenderBackend* be = backend ? backend : &fallbackA();
+    drawModel(*be, m, target, vu, base, stats);
 
     // 标题与 M4 那一行同长度、只差一个字（M3→M4→M5 的既有做法）：
     // 拿错参考图不可能静默通过，而锚 3 的比对恰好跳过这条 HUD 矩形。
