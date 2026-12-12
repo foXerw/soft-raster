@@ -350,14 +350,816 @@ A=C:/Users/User/AppData/Local/Temp/t14_dbg_new2.bmp B=C:/Users/User/AppData/Loca
 
 ---
 
+## ② 分箱与 tile pass 的形状
+
+本节与 ③ 写于树 `50e7f4a`（计划（一）的终态）。`file:line` 是这一轮**逐个读过文件**得到的
+（计划里的行号是快照，判据是 `grep -n` 内容锚）；③ 的命令输出全部是任务报告的逐字粘贴。
+
+> ① 里"此刻 `--backend b` 尚不存在"是 Task 1.3 时点的记录。Task 4.4 起
+> `--backend b [--threads N]` 已生效（`src/app/main.cpp:369-371, 494-496`），默认仍是 A。
+
+### 一句话
+
+```
+BackendB::drawRange（backend_b.cpp:37）
+  ├─ 几何阶段（单线程）：geometryPass → onAccepted = bin_.push(setup) + 计数
+  ├─ tile pass（并行）：pool_->parallelFor(tileCount, 每 tile 三个 view + 逐 slot pixelPass)
+  ├─ 屏障：parallelFor 末尾 waitDone()（返回时所有 tile 已完成）
+  └─ merge：按 tile 索引顺序 → 12 个计数 + msRasterCpu；msRaster = tile pass 墙钟
+```
+
+几何与像素两个阶段各只有**一份**实现，A 与 B 都调它；坐标永远全帧，tile 只限制循环范围
+（spec D4）。
+
+### tile 尺寸与网格
+
+- **`kTileSizePx = 32`**（`src/render/triangle_setup.h:13`；8×8 微 tile 归 M9，不是 M8）。
+- **`TileGrid::forTarget(w, h)`**（`triangle_setup.h:22-27`）向上取整：`tilesX = (w+31)/32`、
+  `tilesY = (h+31)/32` ⇒ 1280×720 是 40×23 = 920 格、320×180 是 10×6 = 60 格、160×90 是 5×3
+  = 15 格（末行高 26，**边界 tile 不满**）。
+- **`rangeOf`**（`triangle_setup.h:29-42`）：像素闭区间 → tile 闭区间，`valid()` 时夹进网格。
+- `setupTriangle` 只在 `grid.valid()` 时写 `out.tileRange`（`src/render/triangle_setup.cpp:87`），
+  其余（投影、extent 夹取、平面方程、接受判定）全依赖**全帧** `color.width/height`
+  （`triangle_setup.cpp:37`）。A 传 `TileGrid{}`（`src/render/render_backend.cpp:46`），B 传
+  `TileGrid::forTarget(...)`（`backend_b.cpp:61`）⇒ 两侧 setup 除 `tileRange` 外逐位相同。
+
+### 分箱：TileBin
+
+- **`PreparedTriangle`**（`src/render/tile_bin.h:25-28`）= `TriangleSetup`（全帧坐标）+ 一个
+  `const PipelineState*`（状态用指针不拷贝：一个 draw call 里所有三角形共享同一份）。
+- **`TileBin`**（`tile_bin.h:32`）= arena `std::vector<PreparedTriangle>`（`tile_bin.h:69`）
+  + 每 tile 一个 slot 列表 `std::vector<std::vector<uint32_t>>`（`tile_bin.h:85`）+ 逐 tile
+  条目数 `counts_`（`tile_bin.h:86`）。
+- **`push`**（`src/render/tile_bin.cpp:38-70`）：整结构体恰好拷一次进 arena（`:43-45`）→
+  `grid_.rangeOf(setup.extent)`（`:51`）→ 对每个覆盖 tile **追加** slot（`:64`，只有
+  `push_back` ⇒ 保序）。空 extent / 无效网格：进 arena、不进任何箱、不崩（`:47-48`）。
+- **保序是语义载体、不是加速结构**（`tile_bin.h:4-11`）："A 与 B 逐字节相同"的成立条件正是
+  同一个像素看到的深度测试序列与 A 完全一致（含 `<=` 的"后画者赢"）。保序 / 不漏 / 不重三条
+  各有用例钉。
+- **跨 draw call 复用**：`begin` 只清条目、保留已分配缓冲（`tile_bin.cpp:15-27`）。
+- **不用 counting sort**（`tile_bin.h:82-84`）：spec §6 已把它（一遍计数 + 前缀和 + 一遍填充，
+  40 万条目规模下更快）记为 M9 选项；M8 的 920 个 bin 不值得为它把分箱变成两遍，还要在填充时
+  重造每个 bin 的提交顺序——错一处的代价就是 A/B 不齐字节。
+- **`trianglesRasterized` 在接受时计一次**（`backend_b.cpp:66-70`），不在 tile pass 逐 slot 计：
+  跨 k 个 tile 的三角形会在 k 个 tile 各光栅化一遍，逐 slot 计会数成 k 次。
+
+### 屏障在哪
+
+- **每个 `drawRange` 内部完成"分箱 + tile pass + 一次屏障"**（spec D3；
+  `src/render/backend_b.h:16-17`）：`pool_->parallelFor(tileCount, ...)`（`backend_b.cpp:86`）
+  末尾 `waitDone()`（`src/render/thread_pool.h:121`）⇒ 返回时所有 tile 已**完成**（不是已提交）。
+- **没有 app 可见的 `flush()`**：`drawRange` 自包含 ⇒ app 侧一行不改，也就没有"忘了 flush"这个
+  新故障类（`backend_b.h:16-17`）。跨 draw call 的顺序由调用顺序保证，与 A 同。
+- 边界（spec §3.2 记为已知边界，不是 M8 的债）：draw call 数很大时每调用一个屏障会成瓶颈，那时
+  改整帧延迟分箱。密集夹具 DC=8 ⇒ 8 次分箱 + 8 次屏障。
+
+### 线程池契约（`src/render/thread_pool.h`）
+
+- **静态切分**：`chunks = min(count, workerCount())`（`thread_pool.h:91-94`），第 k 块 =
+  `[⌊k·count/chunks⌋, ⌊(k+1)·count/chunks⌋)`（`:97-99`），块大小恒为 q 或 q+1（类注释
+  `:34-45`）；不做工作窃取（spec §6 的已知边界）。
+- **调用者线程也干活**：前 `chunks−1` 块投给 worker，**最后一块调用者自己跑**（`:102-120`）。
+- **`workerCount()==1` ⇒ 内联**：`chunks==1` ⇒ 一次都不入队（`:101`；契约 2 `:25-30`）⇒ B@1
+  与 A 的差别**只有分箱与 tile 切分**、没有线程 hop。注：`ThreadPool(1)` 仍建 1 个 worker 线程，
+  但它在 `parallelFor` 里从头到尾拿不到活（`src/render/thread_pool.cpp:15-22`）。
+- **析构 join、绝不 detach**（`thread_pool.cpp:47-58`；契约 3 `thread_pool.h:31-32`）：置停止
+  标志 + `notify_all` + join 全部 worker。池跨帧存活、懒建：`setThreads` 丢掉旧池（析构即
+  join），新池在下次 `drawRange` 才建（`backend_b.cpp:13-17, 56`）。
+- **不支持嵌套 `parallelFor`**（会死锁；`thread_pool.h:53-57`）——B 的用法是"每个 tile 一个任务、
+  任务内不再 parallelFor"，天然不触发。
+- **单调用者假定**（`thread_pool.h:59-64`）：`pending_` 全池共享 + `doneCv_` 用 `notify_one()`，
+  两个调用者线程会丢唤醒。BackendB 独占一个实例、由渲染线程串行发起每个 tile pass。
+- `fn` 不许抛异常（`thread_pool.h:66-68`）。
+
+### D4：几何只跑一次、坐标永远全帧（含否决方案）
+
+**现在的形状**：`setupTriangle` 收的是**全帧** `ColorTarget`——投影用
+`Viewport::fromColorTarget(target.color)`、extent 用全帧宽高夹取
+（`src/render/geometry_pass.h:48, 61`），`grid` 只写 `setup.tileRange`。tile pass **不重算任何
+setup 数字**，只用 `extent ∩ tileRect` 限制循环范围（`backend_b.cpp:58-61`）。
+`forEachCoveredPixelIn`（`src/render/triangle_geom.h:92-114`）里 scissor 只收窄循环界
+（`:94-98`），覆盖判定的输入仍是**全帧**像素中心 `(x+0.5, y+0.5)`（`:105`），`paint` 收到的也是
+全帧坐标；`forEachCoveredPixel` 就是 `forEachCoveredPixelIn(g, g.extent, …)`（`:123-126`）⇒ A
+的调用点与代码生成不变。
+
+**否决方案（spec §3.3；计划 Review Focus 1）**：给每个 tile 一个局部原点、在 tile 坐标系里
+**重算** edge function 与平面方程——这是真 GPU 的做法（M9 的微 tile 也会需要）。否决理由：
+`f(x,y) = a·x + b·y + c` 在 x 平移后 c 变了，大坐标下浮点舍入不同 ⇒ 边缘像素的覆盖判定可能与
+A 差一个像素 ⇒ **逐字节相同的锚当场作废**，而症状是"偶尔一个像素不对"，最难归因
+（`src/render/render_target.cpp:87-88` 的 `DepthTarget::view` 注释已经写过这个恐惧）。M9 真要做
+这件事时，必须同时接受"A/B 一致性从逐字节放宽到 ±1"——那是 M9 的产品决定，不是 M8 的。
+
+**什么测试会抓到它**：计划 Review Focus 1 点名的是 Task 4.3 的 parity 用例（当时叫
+`backend_b_at_one_thread_matches_a_byte_for_byte`，4.4 起改名
+`backend_b_matches_a_byte_for_byte_at_every_thread_count`，
+`tests/unit/test_backend_parity.cpp:318`）+ 变异"把插值坐标改成 `lx/ly`"。该变异实测 14 处断言级
+红（逐字输出见 ③ 的变异 ①）。**如实说明**：真正"按 tile 局部原点重算 setup"的那条变异**没有
+跑过**，报告里没有它的输出；跑过的是它的近亲——setup 不动、只把 `interpolateAt` 的坐标换成
+tile 局部坐标。它证明的是"局部坐标一旦进了插值/判定，parity 会红"，**不是**"平移后 c 的舍入
+差"本身；后者没有实测。
+
+### D6：tile 寻址
+
+- 三个 `view()` 语义一致：**偏移指针 + 局部坐标 + 跨度继承父缓冲** + Debug 断言 + Release 夹取
+  （复审 I2：只有 assert 等于没做）。
+  - `ColorTarget::view`（`src/render/render_target.cpp:43-63`）：pitch 单位是**字节** ⇒ 偏移
+    `y0*(pitch/4)+x0`（`:58`），`v.pitch = pitch`（`:61`）。
+  - `DepthTarget::view`（`:86-105`）：偏移 `y0*stride+x0`（`:100`），`v.stride = stride`（`:103`）。
+  - `OverdrawTarget::view`（`:118-141`）：`values == nullptr`（本帧不计数）⇒ 返回空 view、
+    **先于**断言（`:122`）；否则同语义（`:136, 139`）。
+- **跨度继承是 tile 无锁的前提**（`src/render/render_target.h:33-40, 44-47`）：并行安全建立在
+  "每个 tile 拿到互不重叠的子矩形"之上，而不是"记得加锁"之上。
+- **全仓像素路径上唯一一处减法**：`const int lx = x - originX, ly = y - originY;`
+  （`src/render/pixel_pass.h:49`）。A 的原点是 (0,0) ⇒ `lx==x`、`ly==y`（逐位不变）；B 之后
+  所有 `read/write/add` 都用局部坐标。覆盖判定与插值仍用全帧 `px/py`（`pixel_pass.h:54-56`）。
+- 为什么不给 view 加 `originX/originY` 字段让调用方继续用全帧坐标（spec §3.4）：那要求
+  `view()` 的 `values` 不再偏移（否则双重偏移），会改掉 `DepthTarget::view` 已被测试钉住的
+  语义；减法只写一处、配一条 round-trip 测试，比改三个类型的寻址约定便宜得多。
+- tile pass 的三个 view 是**局部变量**，`state` 里的 `target` 指针不换成 view（几何阶段已经
+  用完它，`backend_b.cpp:91-96`）；边界 tile 不满由 `tw = min(32, width − tileX)`、
+  `th = min(32, height − tileY)` 决定（`backend_b.cpp:87-90`）。
+
+### D8/D9：每 tile 一份 FrameStats，按 tile 索引顺序 merge
+
+- `std::vector<FrameStats> perTile(tileCount)`（`backend_b.cpp:84`）：每格**只由它自己的 tile
+  任务写**（`:78-83, 97`）⇒ 无锁、无原子。不用原子是 `src/render/stats.h:9-10` 的房风（逐像素
+  路径上原子是实打实的损失，而 tile 之间本来就不共享状态）。
+- **per-tile 而不是 per-chunk**：`parallelFor` 给的是 **tile 索引**，chunk 边界随线程数变 ⇒
+  per-chunk 会让 merge 顺序随线程数漂；per-tile + 按索引顺序 merge 才能保证 `msRasterCpu` 的
+  求和顺序恒定、跨线程数逐位相同（`backend_b.cpp:80-83, 114`）。代价：920 × 144 B =
+  132 480 B ≈ 129 KiB（`:83`）。
+- **merge**（`backend_b.cpp:113-124`）：按 tile 索引顺序；每格的 `msRaster` 先汇进
+  `msRasterCpu`（`:116`）、**置零**再 `merge`（`:119-120`，否则 `msRaster` 会变成 Σ 线程时间，
+  违反 D9 的墙钟口径）；最后 `stats->msRaster += rasterWall.elapsedMs()`（`:122`）与
+  `stats->msTotal += total.elapsedMs()`（`:123`，含屏障等待）。
+- **`msRaster` = tile pass 墙钟**（`rasterWall` 在 join 前后各读一次，`backend_b.cpp:85, 122`）；
+  **`msRasterCpu` = Σ 各 tile raster 墙钟**（聚合 CPU 时间，N 线程下 ≈ N×`msRaster`）⇒
+  `msRasterCpu / msRaster ≈ 有效并行度`（`stats.h:52-60`）。A 侧两者**逐位相同**（同一次 lap 的
+  同一个 double 加进两个字段，`render_backend.cpp:58-62`）。
+- 消费者：`--bench` 的 `rasterCpu` 列（`src/app/main.cpp:441-444`）；B 下另打末次 draw call 的
+  `bin entries N / tiles M`（`main.cpp:456-460`）。
+
+### 唯一一份：`geometry_pass.h` / `pixel_pass.h`
+
+- **几何阶段**：`geometryPass`（`src/render/geometry_pass.h:43-114`，header-only 模板），A
+  （`render_backend.cpp:46`）与 B（`backend_b.cpp:64`）都调它；差别**只在回调**——A = 调
+  `pixelPass` 写整帧 + `trianglesRasterized` + raster 段 lap；B = `bin_.push(setup)` +
+  `trianglesRasterized`。线框边表也在这里单线程收集（`geometry_pass.h:105`，D7）⇒ 无竞争。
+- **像素阶段**：`pixelPass`（`src/render/pixel_pass.h:41-90`，inline），A
+  （`render_backend.cpp:51`）与 B（`backend_b.cpp:108`）都调它；差别**只在参数**——A 传整帧三个
+  target + 原点 (0,0) + scissor = `setup.geom.extent`；B 传三个 tile view + 原点
+  `(tileX,tileY)` + scissor = `tileRect`。
+- **为什么必须唯一一份**：M5 `lex.h` 判例——逐字重复的逻辑块会各自悄悄漂移
+  （`geometry_pass.h:4-7`；`pixel_pass.h:4-9`）。R-P31 的起因是评审指出：两份副本里
+  `depthTest=false` / `depthWrite=false` / `fragmentShader==nullptr` / discard /
+  `stats==nullptr` / `overdraw==nullptr` 六条分支在 parity 夹具里一条都没跑到，副本在这些分支上
+  各自漂移不会被任何用例抓到。
+- **残留**（4.3 报告"遗留疑虑 1"）：那六条分支现在只有一份实现，但 B 下仍无用例覆盖——等价靠
+  "同一份代码"而不是测试；5.1 的矩阵（`test_backend_parity.cpp:384-419`）里也没有这类变体夹具。
+
+---
+
+## ③ A/B 一致性的六个变异验证
+
+**本节的命令输出全部是三份任务报告的逐字粘贴**（Task 4.3 修复轮 / Task 4.4 / Task 5.1 及其
+修复轮，各自的任务树），收尾这一轮**没有重跑变异**；判据是报告里的命令与输出本身。
+
+### parity 用例断的是什么
+
+`expectParity`（`tests/unit/test_backend_parity.cpp:249-314`）：同一场景函数分别跑 A 与
+B@threads，然后比 **color / depth / overdraw 三块缓冲的字节**（`:286-289`；depth 用 `memcmp`
+而不是 `==`，抓 −0.0/NaN）+ **12 个计数字段全等**（`expectCountsEqual`，`:220-245`：7 个三角形
+计数 + 4 个片元计数 + `interpClampedCount`；计时字段不参与）。牙齿：A、B 各自
+`fragmentsWritten > 0`（B 全空必红）、B 的逐 tile 数组格数 == 网格 tile 数且条目和 > 0（分箱真
+发生）（`:270-283`）。
+
+### Task 4.3 的六条变异（修复轮终态 `fcc39c8`）
+
+报告小节原文："六条变异（全部断言级红，无 abort；逐条还原后 `grep -rn MUTATION src tests`
+为空并重跑绿）"。①–④ 是第一轮的四条，⑤⑥ 是按 spec §5.2 补跑的两条。还原后的复跑命令是
+`./build/Debug/soft_raster_tests.exe --only backend_b`。
+
+**① `interpolateAt` 用 tile 局部坐标 `lx/ly`**（`pixel_pass.h`）⇒ 14 处红：
+
+```
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:119  断言不成立: cube color 首差像素 (x=164,y=57) 字节73616 A=0x80 B=0x00
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:119  断言不成立: cube depth 首差像素 (x=164,y=57) 字节73616 A=0x12 B=0xEB
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:171  sa.fragmentsWritten == sb.fragmentsWritten  实际 4239  期望 2403  (0x0000108F vs 0x00000963)
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:172  sa.fragmentsDepthRejected == sb.fragmentsDepthRejected  实际 0  期望 1836  (0x00000000 vs 0x0000072C)
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:173  sa.fragmentsShaded == sb.fragmentsShaded  实际 4239  期望 2403  (0x0000108F vs 0x00000963)
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:119  断言不成立: cube color 首差像素 (x=77,y=29) 字节18868 A=0x7F B=0x00
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:119  断言不成立: cube depth 首差像素 (x=71,y=30) 字节19484 A=0xDA B=0xDB
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:171  sa.fragmentsWritten == sb.fragmentsWritten  实际 1057  期望 621  (0x00000421 vs 0x0000026D)
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:172  sa.fragmentsDepthRejected == sb.fragmentsDepthRejected  实际 0  期望 436  (0x00000000 vs 0x000001B4)
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:173  sa.fragmentsShaded == sb.fragmentsShaded  实际 1057  期望 621  (0x00000421 vs 0x0000026D)
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:119  断言不成立: bigtri color 首差像素 (x=87,y=3) 字节2268 A=0xFD B=0xFF
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:119  断言不成立: bigtri depth 首差像素 (x=87,y=3) 字节2268 A=0x9D B=0xE5
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:119  断言不成立: bigtri color 首差像素 (x=54,y=2) 字节1016 A=0xFE B=0xFF
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:119  断言不成立: bigtri depth 首差像素 (x=54,y=2) 字节1016 A=0x5E B=0x97
+FAIL backend_b_at_one_thread_matches_a_byte_for_byte  (14 处断言失败)
+[done] 1 个用例，失败 1 个
+```
+
+错插值改变 depth ⇒ 深度测试结果也变 ⇒ written/rejected 计数分裂；tile(0,0) 因 `lx==x` 仍对，
+首差落在其他 tile。共面夹具这条变异下仍绿（单色四边形只换颜色，插值对坐标不敏感）。
+
+**② 反转 tile 内 slot 顺序**（`backend_b.cpp`：`for (size_t i = slots.size(); i-- > 0;)`）⇒
+立方体 ×2、大三角形 ×2 **仍绿**，只有共面夹具红（2 处）：
+
+```
+[parity] cube 320x180 msRaster=0.887500 msRasterCpu=0.877400
+[parity] cube 160x90 msRaster=0.231100 msRasterCpu=0.227600
+[parity] bigtri 160x90 msRaster=1.338500 msRasterCpu=1.335500
+[parity] bigtri 100x70 msRaster=0.647000 msRasterCpu=0.644500
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:119  断言不成立: coplanar color 首差像素 (x=16,y=9) 字节5825 A=0xFF B=0x00
+[parity] coplanar 160x90 msRaster=2.776600 msRasterCpu=2.773400
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:119  断言不成立: coplanar color 首差像素 (x=32,y=18) 字节23169 A=0xFF B=0x00
+[parity] coplanar 320x180 msRaster=11.175300 msRasterCpu=11.165400
+FAIL backend_b_at_one_thread_matches_a_byte_for_byte  (2 处断言失败)
+[done] 1 个用例，失败 1 个
+```
+
+立方体可见面互不重叠、大三角形单片 ⇒ 顺序无关；共面四边形深度相等 ⇒ `<=` 后画者赢，反转 ⇒
+先画者（红）赢 ⇒ color 的 G 通道 A=0xFF vs B=0x00。**顺序变异必须靠共面夹具**——这条结论
+4.4、5.1 复测都复现了。
+
+**③ 漏掉 `ly` 减法**（`pixel_pass.h`：`ly = y`）⇒ 三块缓冲全红，18 处，无 abort：
+
+```
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:119  断言不成立: cube color 首差像素 (x=164,y=57) 字节73616 A=0x80 B=0x00
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:119  断言不成立: cube depth 首差像素 (x=164,y=57) 字节73616 A=0x12 B=0x00
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:119  断言不成立: cube overdraw 首差像素 (x=164,y=57) 字节18404 A=0x01 B=0x00
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:119  断言不成立: cube color 首差像素 (x=62,y=32) 字节20728 A=0x85 B=0x00
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:119  断言不成立: cube depth 首差像素 (x=62,y=32) 字节20728 A=0x8D B=0x00
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:119  断言不成立: cube overdraw 首差像素 (x=62,y=32) 字节5182 A=0x01 B=0x00
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:119  断言不成立: bigtri color 首差像素 (x=58,y=32) 字节20712 A=0xD2 B=0x00
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:119  断言不成立: bigtri depth 首差像素 (x=58,y=32) 字节20712 A=0x95 B=0x00
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:119  断言不成立: bigtri overdraw 首差像素 (x=58,y=32) 字节5178 A=0x01 B=0x00
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:119  断言不成立: bigtri color 首差像素 (x=31,y=32) 字节12924 A=0xC2 B=0x00
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:119  断言不成立: bigtri depth 首差像素 (x=31,y=32) 字节12924 A=0xE8 B=0x00
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:119  断言不成立: bigtri overdraw 首差像素 (x=31,y=32) 字节3231 A=0x01 B=0x00
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:119  断言不成立: coplanar color 首差像素 (x=16,y=32) 字节20545 A=0xFF B=0x00
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:119  断言不成立: coplanar depth 首差像素 (x=16,y=32) 字节20546 A=0x40 B=0x80
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:119  断言不成立: coplanar overdraw 首差像素 (x=16,y=32) 字节5136 A=0x02 B=0x00
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:119  断言不成立: coplanar color 首差像素 (x=32,y=32) 字节41089 A=0xFF B=0x00
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:119  断言不成立: coplanar depth 首差像素 (x=32,y=32) 字节41090 A=0x40 B=0x80
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:119  断言不成立: coplanar overdraw 首差像素 (x=32,y=32) 字节10272 A=0x02 B=0x00
+FAIL backend_b_at_one_thread_matches_a_byte_for_byte  (18 处断言失败)
+[done] 1 个用例，失败 1 个
+```
+
+tileY>0 的 tile 用全帧 y 当局部行 ⇒ 越出 view 高 ⇒ `contains()` 静默丢弃 ⇒ 那块留背景
+B=0x00。（这条变异的**构建**会出 2 条 C4100 `originY` 未引用警告——那是变异本身的产物，最终树
+三侧零警告。）
+
+**④ per-tile merge 少跑最后一个**（`backend_b.cpp`）⇒ 纯统计 bug，像素缓冲仍相等，6 处计数红：
+
+```
+[parity] cube 320x180 msRaster=0.898600 msRasterCpu=0.885400
+[parity] cube 160x90 msRaster=0.228800 msRasterCpu=0.226000
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:170  sa.fragmentsCovered == sb.fragmentsCovered  实际 6215  期望 5846  (0x00001847 vs 0x000016D6)
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:171  sa.fragmentsWritten == sb.fragmentsWritten  实际 6215  期望 5846  (0x00001847 vs 0x000016D6)
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:173  sa.fragmentsShaded == sb.fragmentsShaded  实际 6215  期望 5846  (0x00001847 vs 0x000016D6)
+[parity] bigtri 160x90 msRaster=1.408000 msRasterCpu=1.324100
+[parity] bigtri 100x70 msRaster=0.656000 msRasterCpu=0.653400
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:170  sa.fragmentsCovered == sb.fragmentsCovered  实际 18432  期望 17888  (0x00004800 vs 0x000045E0)
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:171  sa.fragmentsWritten == sb.fragmentsWritten  实际 18432  期望 17888  (0x00004800 vs 0x000045E0)
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:173  sa.fragmentsShaded == sb.fragmentsShaded  实际 18432  期望 17888  (0x00004800 vs 0x000045E0)
+[parity] coplanar 160x90 msRaster=2.850800 msRasterCpu=2.765100
+[parity] coplanar 320x180 msRaster=11.387000 msRasterCpu=11.375200
+FAIL backend_b_at_one_thread_matches_a_byte_for_byte  (6 处断言失败)
+[done] 1 个用例，失败 1 个
+```
+
+差额恰为末 tile 的片元贡献；像素缓冲仍相等（tile pass 照跑、只是 merge 漏了末格）⇒ 由计数断言
+而非 memcmp 抓。立方体末 tile 是空角 ⇒ 立方体仍绿。
+
+**⑤ spec §5.2：去掉一个 tile 的深度写**（`pixelPass` 临时加 `bool skipDepthWrite` 形参，B 传
+`tileX == 32 && tileY == 0`；A 走默认 `false`）⇒ 4 处 depth 红，首差全部落在该 tile 内
+（x∈[32,63]、y∈[0,31]）：
+
+```
+[parity] cube 320x180 msRaster=0.910400 msRasterCpu=0.898900
+[parity] cube 160x90 msRaster=0.229400 msRasterCpu=0.226900
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:119  断言不成立: bigtri depth 首差像素 (x=63,y=27) 字节17532 A=0x6A B=0x00
+[parity] bigtri 160x90 msRaster=1.341800 msRasterCpu=1.338900
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:119  断言不成立: bigtri depth 首差像素 (x=54,y=2) 字节1016 A=0x5E B=0x00
+[parity] bigtri 100x70 msRaster=0.653500 msRasterCpu=0.651000
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:119  断言不成立: coplanar depth 首差像素 (x=32,y=9) 字节5890 A=0x40 B=0x80
+[parity] coplanar 160x90 msRaster=2.802200 msRasterCpu=2.798900
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:119  断言不成立: coplanar depth 首差像素 (x=32,y=18) 字节23170 A=0x40 B=0x80
+[parity] coplanar 320x180 msRaster=11.144400 msRasterCpu=11.130200
+FAIL backend_b_at_one_thread_matches_a_byte_for_byte  (4 处断言失败)
+[done] 1 个用例，失败 1 个
+```
+
+**A 未受影响**的证据：同一条变异下跑全套 `557 个用例，失败 1 个`，唯一的 FAIL 就是 parity 这条。
+立方体两个分辨率仍绿，因为 golden 姿态下 tile (1,0) 里没有片元。
+
+**⑥ spec §5.2：scissor 换成 `extent`**（B 传 `p.setup.geom.extent` 而不是 `tileRect`）⇒ 18 处
+计数红（像素缓冲**仍逐字节相等**）：
+
+```
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:170  sa.fragmentsCovered == sb.fragmentsCovered  实际 4239  期望 36104  (0x0000108F vs 0x00008D08)
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:171  sa.fragmentsWritten == sb.fragmentsWritten  实际 4239  期望 36104  (0x0000108F vs 0x00008D08)
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:173  sa.fragmentsShaded == sb.fragmentsShaded  实际 4239  期望 36104  (0x0000108F vs 0x00008D08)
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:170  sa.fragmentsCovered == sb.fragmentsCovered  实际 1057  期望 5240  (0x00000421 vs 0x00001478)
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:171  sa.fragmentsWritten == sb.fragmentsWritten  实际 1057  期望 5240  (0x00000421 vs 0x00001478)
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:173  sa.fragmentsShaded == sb.fragmentsShaded  实际 1057  期望 5240  (0x00000421 vs 0x00001478)
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:170  sa.fragmentsCovered == sb.fragmentsCovered  实际 6215  期望 93225  (0x00001847 vs 0x00016C29)
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:171  sa.fragmentsWritten == sb.fragmentsWritten  实际 6215  期望 93225  (0x00001847 vs 0x00016C29)
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:173  sa.fragmentsShaded == sb.fragmentsShaded  实际 6215  期望 93225  (0x00001847 vs 0x00016C29)
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:170  sa.fragmentsCovered == sb.fragmentsCovered  实际 3018  期望 36216  (0x00000BCA vs 0x00008D78)
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:171  sa.fragmentsWritten == sb.fragmentsWritten  实际 3018  期望 36216  (0x00000BCA vs 0x00008D78)
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:173  sa.fragmentsShaded == sb.fragmentsShaded  实际 3018  期望 36216  (0x00000BCA vs 0x00008D78)
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:170  sa.fragmentsCovered == sb.fragmentsCovered  实际 18432  期望 276480  (0x00004800 vs 0x00043800)
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:171  sa.fragmentsWritten == sb.fragmentsWritten  实际 18432  期望 276480  (0x00004800 vs 0x00043800)
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:173  sa.fragmentsShaded == sb.fragmentsShaded  实际 18432  期望 276480  (0x00004800 vs 0x00043800)
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:170  sa.fragmentsCovered == sb.fragmentsCovered  实际 73728  期望 4423680  (0x00012000 vs 0x00438000)
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:171  sa.fragmentsWritten == sb.fragmentsWritten  实际 73728  期望 4423680  (0x00012000 vs 0x00438000)
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:173  sa.fragmentsShaded == sb.fragmentsShaded  实际 73728  期望 4423680  (0x00012000 vs 0x00438000)
+FAIL backend_b_at_one_thread_matches_a_byte_for_byte  (18 处断言失败)
+[done] 1 个用例，失败 1 个
+```
+
+scissor 换成 extent 后每个 tile 都遍历整只三角形的 extent，计数按 tile 数放大；越出 view 的读写
+被 `contains()` 丢弃，所以三块缓冲不变。⇒ **这条变异只有计数字段能抓**，别把它误读成"缓冲比较
+也能抓 scissor 错"（4.3 报告"遗留疑虑 3"）。
+
+六条合起来（处数取自上面各块末尾的 FAIL 汇总行）：
+
+| # | 变异 | 红在哪 | 抓不到的夹具 |
+|---|---|---|---|
+| ① | 插值用 tile 局部坐标 | 14 处：8 行 color/depth 首差 + 6 行计数（3 个字段 × 2 夹具） | coplanar（插值对坐标不敏感） |
+| ② | 反转 tile 内 slot 顺序 | 2 处：只有 coplanar 的 color | cube ×2、bigtri ×2 |
+| ③ | 漏 `ly` 减法 | 18 处：三块缓冲全红 | 无 |
+| ④ | 末 tile 的 stats 不 merge | 6 处：纯计数 | cube（末 tile 是空角） |
+| ⑤ | 去掉一个 tile 的深度写 | 4 处：depth，首差全在该 tile 内 | cube ×2（tile (1,0) 无片元） |
+| ⑥ | scissor 换成 extent | 18 处：纯计数（缓冲仍相等） | 无 |
+
+### Task 4.4 补的九条（多线程落地后；终态 `a27ad34`）
+
+报告的表（逐字）：
+
+| # | 变异 | 期望 | 实际 |
+|---|---|---|---|
+| ① | `parallelFor` 把前 `chunks-1` 块包成**一个任务**投给单个 worker | parity 仍绿（抓不到） | **全绿**：parity 3 条绿、b_stage 绿、全套 `560 个用例，失败 0 个` |
+| ② | 所有 tile 共享**一个** `FrameStats`（不加锁；merge 仍按原口径累加 msRasterCpu） | 计数偶发红 | Debug **10/10 红**（每轮 42–47 行 FAIL）、Release **10/10 红**（37–40 行）；N=1 永不红 |
+| ③ | `msRaster` 写成 Σ per-tile（不置零、不加 `rasterWall`） | `stage_timers...` 在 B 下红 | `b_stage_timers_partition_the_total` **2 处红**（N=2、N=all；N=1 绿），Debug 与 Release 同；parity 绿 |
+| ④（补） | tile 内 slot 顺序反转 | 只有 coplanar 红 | 6 处红，全部 coplanar（@1/@2/@all 各 2 处）；twomats、dense 绿 |
+| ⑤（补） | `setThreads` 忘了 `pool_.reset()` | set_threads 用例红 | 4 处红 |
+| ⑥（补） | `setThreads` 退回 4.3 的"立刻建池" | set_threads 用例红 | 1 处红（`setThreads(0)` 后、draw 前读到 12 而不是 0） |
+| ⑦⑧⑨（补） | 三个快照访问器各自退回"直接读 bin_" | 快照用例红 | 各 2 处红 |
+
+逐字输出（最终树，Debug）：
+
+```
+--- m1: all chunks to one worker ---
+[run] 3/560 个用例（过滤: backend_b）
+[case] backend_b_matches_a_byte_for_byte_at_every_thread_count
+[case] backend_b_bin_snapshot_describes_the_last_draw_call
+[case] backend_b_set_threads_rebuilds_the_pool_on_the_next_draw
+[done] 3 个用例，失败 0 个
+[case] b_stage_timers_partition_the_total
+[done] 1 个用例，失败 0 个
+[done] 560 个用例，失败 0 个
+  [reverted] diff hash OK 51193151a216153a67acfeb7844fec7e
+
+--- m9: reverse slot order within a tile ---
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:162  断言不成立: coplanar@1 color 首差像素 (x=16,y=9) 字节5825 A=0xFF B=0x00
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:162  断言不成立: coplanar@1 color 首差像素 (x=32,y=18) 字节23169 A=0xFF B=0x00
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:162  断言不成立: coplanar@2 color 首差像素 (x=16,y=9) 字节5825 A=0xFF B=0x00
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:162  断言不成立: coplanar@2 color 首差像素 (x=32,y=18) 字节23169 A=0xFF B=0x00
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:162  断言不成立: coplanar@all color 首差像素 (x=16,y=9) 字节5825 A=0xFF B=0x00
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:162  断言不成立: coplanar@all color 首差像素 (x=32,y=18) 字节23169 A=0xFF B=0x00
+FAIL backend_b_matches_a_byte_for_byte_at_every_thread_count  (6 处断言失败)
+[done] 3 个用例，失败 1 个
+  [reverted] diff hash OK 51193151a216153a67acfeb7844fec7e
+
+--- m3: msRaster = sum of per-tile ---
+[run] 1/560 个用例（过滤: b_stage）
+[case] b_stage_timers_partition_the_total
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:489  断言不成立: ratio <= 1.05
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:489  断言不成立: ratio <= 1.05
+FAIL b_stage_timers_partition_the_total  (2 处断言失败)
+[done] 1 个用例，失败 1 个
+[done] 3 个用例，失败 0 个
+[done] 560 个用例，失败 1 个
+  [reverted] diff hash OK 51193151a216153a67acfeb7844fec7e
+
+--- m4 ---
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:433  b.threads() == 2  实际 4  期望 2  (0x00000004 vs 0x00000002)
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:435  b.threads() == 2  实际 4  期望 2  (0x00000004 vs 0x00000002)
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:439  b.threads() == 0  实际 4  期望 0  (0x00000004 vs 0x00000000)
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:441  b.threads() == std::max(1u, std::thread::hardware_concurrency())  实际 4  期望 12  (0x00000004 vs 0x0000000C)
+FAIL backend_b_set_threads_rebuilds_the_pool_on_the_next_draw  (4 处断言失败)
+[done] 3 个用例，失败 1 个
+
+--- m5 ---
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:439  b.threads() == 0  实际 12  期望 0  (0x0000000C vs 0x00000000)
+FAIL backend_b_set_threads_rebuilds_the_pool_on_the_next_draw  (1 处断言失败)
+[done] 3 个用例，失败 1 个
+
+--- m6 ---
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:398  b.lastBinEntryCount() == 0  实际 15  期望 0  (0x0000000F vs 0x00000000)
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:404  b.lastBinEntryCount() == 0  实际 15  期望 0  (0x0000000F vs 0x00000000)
+FAIL backend_b_bin_snapshot_describes_the_last_draw_call  (2 处断言失败)
+[done] 3 个用例，失败 1 个
+
+--- m7 ---
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:399  b.lastTileCount() == 0  实际 15  期望 0  (0x0000000F vs 0x00000000)
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:405  b.lastTileCount() == 0  实际 15  期望 0  (0x0000000F vs 0x00000000)
+FAIL backend_b_bin_snapshot_describes_the_last_draw_call  (2 处断言失败)
+[done] 3 个用例，失败 1 个
+
+--- m8 ---
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:400  断言不成立: b.lastTileEntryCounts().empty()
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:406  断言不成立: b.lastTileEntryCounts().empty()
+FAIL backend_b_bin_snapshot_describes_the_last_draw_call  (2 处断言失败)
+[done] 3 个用例，失败 1 个
+
+--- m2: one shared FrameStats for all tiles (Debug, 10 runs) ---
+red 10 / 10
+FAIL line counts: 43 42 43 46 44 43 47 45 46 43
+[run] 3/560 个用例（过滤: backend_b）
+[case] backend_b_matches_a_byte_for_byte_at_every_thread_count
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:195  断言不成立: cube@2 fragmentsCovered  实际 4239  期望 4232
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:195  断言不成立: cube@2 fragmentsWritten  实际 4239  期望 4231
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:195  断言不成立: cube@2 fragmentsShaded  实际 4239  期望 4233
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:195  断言不成立: cube@2 fragmentsCovered  实际 1057  期望 1054
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:195  断言不成立: cube@2 fragmentsWritten  实际 1057  期望 1046
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:195  断言不成立: cube@2 fragmentsShaded  实际 1057  期望 1055
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:195  断言不成立: bigtri@2 fragmentsCovered  实际 6215  期望 6202
+labels:       6 bigtri@2;      6 bigtri@all;      6 coplanar@2;      6 coplanar@all;      6 cube@2;      6 cube@all;      3 dense@2;      3 dense@all;      1 FAIL backend_b_matches_a_byte_for_byte_at_every_thread_count  (45 处断言失败);      3 twomats@all;
+  [reverted] diff hash OK 51193151a216153a67acfeb7844fec7e
+```
+
+Release（最终树）：
+
+```
+--- m3: msRaster = sum of per-tile ---
+[run] 1/559 个用例（过滤: b_stage）
+[case] b_stage_timers_partition_the_total
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:489  断言不成立: ratio <= 1.05
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:489  断言不成立: ratio <= 1.05
+FAIL b_stage_timers_partition_the_total  (2 处断言失败)
+[done] 1 个用例，失败 1 个
+[done] 3 个用例，失败 0 个
+  [reverted] diff hash OK 51193151a216153a67acfeb7844fec7e
+
+--- m2: one shared FrameStats for all tiles (Release, 10 runs) ---
+red 10 / 10
+FAIL line counts: 37 37 37 40 37 37 37 37 40 40
+  [reverted] diff hash OK 51193151a216153a67acfeb7844fec7e
+```
+
+- 输出块按报告原文的 `m` 编号粘贴。与表的对应**按内容读**是 m1=①、m2=②、m3=③、m9=④、
+  m4=⑤、m5=⑥，m6/m7/m8 是 ⑦⑧⑨ 三个访问器各一条（报告没有逐条给出 m 号；按输出内容分别是
+  `lastBinEntryCount` / `lastTileCount` / `lastTileEntryCounts`）。
+- **② 的敏感性是概率性的**：它依赖两个线程的 tile 任务在时间上重叠。本机（12 逻辑核）两种构建
+  各 10 次全部红，但红的位置每次不同；N=1 永不红。单核机器、或 worker 启动慢到调用者已跑完
+  自己那一块的场景下，它可能绿。
+- **③ 只在 N≥2 有牙**：N=1 时各 tile 区间首尾相接、Σ ≈ 墙钟，与正确实现不可区分。
+- 变异②第一版（顺手去掉 `msRasterCpu` 累加）会让 `msRasterCpu > 0` 确定性红——那是变异自身
+  多改了一处，不是竞争的证据；上表数字全部来自"只改共享"之后。
+
+### Task 5.1 补的六条（矩阵 + golden-under-B；首轮 `d4361fe`，修复轮 `50e7f4a`）
+
+报告的表（逐字，首轮）：
+
+| # | 变异 | 期望 | 实际 |
+|---|---|---|---|
+| ⑤ | `th = min(kTileSizePx, height - tileY)` → `th = kTileSizePx` | 160×90 的 parity 红 | **无杀伤力**：Debug 在 `view()` 断言上 abort（不算证据）；Release **全绿 563/0** |
+| ⑥ | `renderGoldenSceneTextured` 默认参改成"总是用 BackendB"（`backend ? backend : &fallbackB`） | 抓不到 | **抓不到**：全套 564/0，m4 写盘 md5 仍是 `1f767a…` |
+| ⑦（补） | 尾参被忽略：四个函数一律 `&fallbackA()` | golden-under-B 红 | 三条各 6 处红（`lastTileCount() == 60  实际 0`），全套 564/3 |
+| ⑧（补） | 最后一个 tile 的 stats 不 merge（Review Focus 4） | 计数红 | 8 夹具用例红 18 处；**矩阵绿**（盲区，见遗留疑虑 2） |
+| ⑨（补） | tile 内 slot 顺序反转（4.4 报告建议重跑） | 只有 coplanar 红 | 仍是只有 coplanar 红 6 处；矩阵绿 |
+| ⑩（补） | per-tile stats merge 两次（Review Focus 4 的另一半） | 计数红 | **矩阵红 72 处**、8 夹具用例红 72 处，全套 564/2 |
+
+**⑤：Debug（abort，不算证据）**
+
+```
+[run] 6/564 个用例（过滤: backend_b）
+[case] golden_textured_under_backend_b_is_byte_identical_to_a
+Assertion failed: x0 >= 0 && y0 >= 0 && w > 0 && h > 0 && x0 + w <= width && y0 + h <= height, file D:\code\soft-raster\src\render\render_target.cpp, line 47
+[harness] SIGABRT: abort()（缺陷信号，立即失败）
+test exit=3
+```
+
+**⑤：Release（全绿）**
+
+```
+[run] 6/563 个用例（过滤: backend_b）
+[case] golden_textured_under_backend_b_is_byte_identical_to_a
+[case] obj_golden_under_backend_b_is_byte_identical_to_a
+[case] golden_lit_under_backend_b_is_byte_identical_to_a
+[case] backend_b_matches_a_byte_for_byte_at_every_thread_count
+[case] backend_b_bin_snapshot_describes_the_last_draw_call
+[case] backend_b_set_threads_rebuilds_the_pool_on_the_next_draw
+[done] 6 个用例，失败 0 个
+[run] 1/563 个用例（过滤: parity_counters）
+[done] 1 个用例，失败 0 个
+[done] 563 个用例，失败 0 个
+```
+
+**⑥：抓不到（如实记录）**
+
+```
+[run] 3/564 个用例（过滤: golden_m）
+[case] golden_m3_cube_matches_reference
+[case] golden_m6_lit_sphere_matches_reference
+[case] golden_m4_textured_cube_matches_reference
+[done] 3 个用例，失败 0 个
+[done] 564 个用例，失败 0 个
+1f767a114a49d38c454448eec4465d51 *sr_tmp_bmp/t51_m6_g4.bmp
+```
+
+**⑦：尾参被忽略（golden-under-B 的牙）**
+
+```
+FAIL D:\code\soft-raster\tests\unit\test_golden_scene_textured.cpp:406  backendB.lastTileCount() == 60  实际 0  期望 60  (0x00000000 vs 0x0000003C)
+FAIL D:\code\soft-raster\tests\unit\test_golden_scene_textured.cpp:407  断言不成立: backendB.lastBinEntryCount() > 0
+（×3 档线程数）
+FAIL golden_textured_under_backend_b_is_byte_identical_to_a  (6 处断言失败)
+FAIL obj_golden_under_backend_b_is_byte_identical_to_a  (6 处断言失败)
+FAIL golden_lit_under_backend_b_is_byte_identical_to_a  (6 处断言失败)
+[done] 564 个用例，失败 3 个
+```
+
+**⑧ / ⑨ / ⑩（首轮）**
+
+```
+--- ⑧ 最后一个 tile 的 stats 不 merge
+[run] 1/564 个用例（过滤: parity_counters）
+[case] parity_counters_match_exactly_across_backends_and_thread_counts
+[done] 1 个用例，失败 0 个                       ← 矩阵绿
+FAIL backend_b_matches_a_byte_for_byte_at_every_thread_count  (18 处断言失败)
+[done] 564 个用例，失败 1 个
+
+--- ⑨ tile 内 slot 顺序反转
+    FAIL …test_backend_parity.cpp:217  断言不成立: coplanar@1 color 首差像素 (x=16,y=9) 字节5825 A=0xFF B=0x00
+    （coplanar@1/@2/@all 各 2 处，共 6 处）
+FAIL backend_b_matches_a_byte_for_byte_at_every_thread_count  (6 处断言失败)
+[done] 564 个用例，失败 1 个                     ← 矩阵绿（twomats/dense/litsphere 320×180 也抓不到）
+
+--- ⑩ per-tile stats merge 两次
+    FAIL …test_backend_parity.cpp:250  断言不成立: cube 320x180@1 fragmentsCovered  实际 4239  期望 8478
+    FAIL …test_backend_parity.cpp:250  断言不成立: cube 320x180@1 fragmentsWritten  实际 4239  期望 8478
+    FAIL …test_backend_parity.cpp:250  断言不成立: cube 320x180@1 fragmentsShaded  实际 4239  期望 8478
+    （24 次运行 × 3 个字段 = 72 处）
+FAIL parity_counters_match_exactly_across_backends_and_thread_counts  (72 处断言失败)
+FAIL backend_b_matches_a_byte_for_byte_at_every_thread_count  (72 处断言失败)
+[done] 564 个用例，失败 2 个
+```
+
+修复轮复验（终态 `50e7f4a`，矩阵补了 bigtri 之后）。**⑦ 尾参被忽略**：
+
+```
+$ ./build/Debug/soft_raster_tests.exe --only under_backend_b 2>&1 | head -14
+[run] 3/564 个用例（过滤: under_backend_b）
+[case] golden_textured_under_backend_b_is_byte_identical_to_a
+    FAIL D:\code\soft-raster\tests\unit\test_util.h:122  backendB.lastTileCount() == expectTiles  实际 0  期望 60  (0x00000000 vs 0x0000003C)
+    FAIL D:\code\soft-raster\tests\unit\test_util.h:123  断言不成立: backendB.lastBinEntryCount() > 0
+    FAIL D:\code\soft-raster\tests\unit\test_util.h:122  backendB.lastTileCount() == expectTiles  实际 0  期望 60  (0x00000000 vs 0x0000003C)
+    FAIL D:\code\soft-raster\tests\unit\test_util.h:123  断言不成立: backendB.lastBinEntryCount() > 0
+    FAIL D:\code\soft-raster\tests\unit\test_util.h:122  backendB.lastTileCount() == expectTiles  实际 0  期望 60  (0x00000000 vs 0x0000003C)
+    FAIL D:\code\soft-raster\tests\unit\test_util.h:123  断言不成立: backendB.lastBinEntryCount() > 0
+FAIL golden_textured_under_backend_b_is_byte_identical_to_a  (6 处断言失败)
+[case] obj_golden_under_backend_b_is_byte_identical_to_a
+    FAIL D:\code\soft-raster\tests\unit\test_util.h:122  backendB.lastTileCount() == expectTiles  实际 0  期望 60  (0x00000000 vs 0x0000003C)
+    FAIL D:\code\soft-raster\tests\unit\test_util.h:123  断言不成立: backendB.lastBinEntryCount() > 0
+    FAIL D:\code\soft-raster\tests\unit\test_util.h:122  backendB.lastTileCount() == expectTiles  实际 0  期望 60  (0x00000000 vs 0x0000003C)
+    FAIL D:\code\soft-raster\tests\unit\test_util.h:123  断言不成立: backendB.lastBinEntryCount() > 0
+```
+
+```
+$ ./build/Debug/soft_raster_tests.exe | grep -E "^FAIL|^\[done\]"
+FAIL golden_textured_under_backend_b_is_byte_identical_to_a  (6 处断言失败)
+FAIL obj_golden_under_backend_b_is_byte_identical_to_a  (6 处断言失败)
+FAIL golden_lit_under_backend_b_is_byte_identical_to_a  (6 处断言失败)
+[done] 564 个用例，失败 3 个
+```
+
+**⑧ 最后一个 tile 的 stats 不 merge：矩阵现在自己红**：
+
+```
+$ ./build/Debug/soft_raster_tests.exe --only parity_counters 2>&1 | head -30
+[run] 1/564 个用例（过滤: parity_counters）
+[case] parity_counters_match_exactly_across_backends_and_thread_counts
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:243  断言不成立: bigtri 320x180@1 fragmentsCovered  实际 24856  期望 24796
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:243  断言不成立: bigtri 320x180@1 fragmentsWritten  实际 24856  期望 24796
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:243  断言不成立: bigtri 320x180@1 fragmentsShaded  实际 24856  期望 24796
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:243  断言不成立: bigtri 160x90@1 fragmentsCovered  实际 6215  期望 5846
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:243  断言不成立: bigtri 160x90@1 fragmentsWritten  实际 6215  期望 5846
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:243  断言不成立: bigtri 160x90@1 fragmentsShaded  实际 6215  期望 5846
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:243  断言不成立: bigtri 320x180@2 fragmentsCovered  实际 24856  期望 24796
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:243  断言不成立: bigtri 320x180@2 fragmentsWritten  实际 24856  期望 24796
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:243  断言不成立: bigtri 320x180@2 fragmentsShaded  实际 24856  期望 24796
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:243  断言不成立: bigtri 160x90@2 fragmentsCovered  实际 6215  期望 5846
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:243  断言不成立: bigtri 160x90@2 fragmentsWritten  实际 6215  期望 5846
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:243  断言不成立: bigtri 160x90@2 fragmentsShaded  实际 6215  期望 5846
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:243  断言不成立: bigtri 320x180@all fragmentsCovered  实际 24856  期望 24796
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:243  断言不成立: bigtri 320x180@all fragmentsWritten  实际 24856  期望 24796
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:243  断言不成立: bigtri 320x180@all fragmentsShaded  实际 24856  期望 24796
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:243  断言不成立: bigtri 160x90@all fragmentsCovered  实际 6215  期望 5846
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:243  断言不成立: bigtri 160x90@all fragmentsWritten  实际 6215  期望 5846
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:243  断言不成立: bigtri 160x90@all fragmentsShaded  实际 6215  期望 5846
+FAIL parity_counters_match_exactly_across_backends_and_thread_counts  (18 处断言失败)
+[done] 1 个用例，失败 1 个
+test exit=1
+```
+
+全套（报告写的是 `grep -E "^FAIL|^\[done\]"` 的输出）：
+
+```
+FAIL backend_b_matches_a_byte_for_byte_at_every_thread_count  (18 处断言失败)
+FAIL parity_counters_match_exactly_across_backends_and_thread_counts  (18 处断言失败)
+[done] 564 个用例，失败 2 个
+```
+
+**⑨ tile 内 slot 顺序反转**（仍只有 coplanar 红，矩阵绿）：
+
+```
+$ ./build/Debug/soft_raster_tests.exe --only backend_b 2>&1 | head -14
+[run] 6/564 个用例（过滤: backend_b）
+[case] golden_textured_under_backend_b_is_byte_identical_to_a
+[case] obj_golden_under_backend_b_is_byte_identical_to_a
+[case] golden_lit_under_backend_b_is_byte_identical_to_a
+[case] backend_b_matches_a_byte_for_byte_at_every_thread_count
+    FAIL D:\code\soft-raster\tests\unit\test_util.h:81  断言不成立: coplanar@1 color 首差像素 (x=16,y=9) 字节5825 A=0xFF B=0x00
+    FAIL D:\code\soft-raster\tests\unit\test_util.h:81  断言不成立: coplanar@1 color 首差像素 (x=32,y=18) 字节23169 A=0xFF B=0x00
+    FAIL D:\code\soft-raster\tests\unit\test_util.h:81  断言不成立: coplanar@2 color 首差像素 (x=16,y=9) 字节5825 A=0xFF B=0x00
+    FAIL D:\code\soft-raster\tests\unit\test_util.h:81  断言不成立: coplanar@2 color 首差像素 (x=32,y=18) 字节23169 A=0xFF B=0x00
+    FAIL D:\code\soft-raster\tests\unit\test_util.h:81  断言不成立: coplanar@all color 首差像素 (x=16,y=9) 字节5825 A=0xFF B=0x00
+    FAIL D:\code\soft-raster\tests\unit\test_util.h:81  断言不成立: coplanar@all color 首差像素 (x=32,y=18) 字节23169 A=0xFF B=0x00
+FAIL backend_b_matches_a_byte_for_byte_at_every_thread_count  (6 处断言失败)
+[case] backend_b_bin_snapshot_describes_the_last_draw_call
+[case] backend_b_set_threads_rebuilds_the_pool_on_the_next_draw
+```
+
+```
+$ ./build/Debug/soft_raster_tests.exe --only parity_counters 2>&1 | head -4
+[run] 1/564 个用例（过滤: parity_counters）
+[case] parity_counters_match_exactly_across_backends_and_thread_counts
+[done] 1 个用例，失败 0 个
+```
+
+**⑩ per-tile stats merge 两次**：
+
+```
+$ ./build/Debug/soft_raster_tests.exe --only parity_counters 2>&1 | head -5
+[run] 1/564 个用例（过滤: parity_counters）
+[case] parity_counters_match_exactly_across_backends_and_thread_counts
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:243  断言不成立: cube 320x180@1 fragmentsCovered  实际 4239  期望 8478
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:243  断言不成立: cube 320x180@1 fragmentsWritten  实际 4239  期望 8478
+    FAIL D:\code\soft-raster\tests\unit\test_backend_parity.cpp:243  断言不成立: cube 320x180@1 fragmentsShaded  实际 4239  期望 8478
+$ ./build/Debug/soft_raster_tests.exe --only parity_counters 2>&1 | grep -cE "^    FAIL"
+90
+```
+
+```
+$ ./build/Debug/soft_raster_tests.exe | grep -E "^FAIL|^\[done\]"
+FAIL backend_b_matches_a_byte_for_byte_at_every_thread_count  (72 处断言失败)
+FAIL parity_counters_match_exactly_across_backends_and_thread_counts  (90 处断言失败)
+[done] 564 个用例，失败 2 个
+```
+
+读法：
+
+- **⑤ 无杀伤力**：机制是纵深防御——`view()` 在 Debug 断言（`render_target.cpp:47` 那条
+  assert），Release 把高度夹回 26 行，`scissor ∩ extent` 又出不了目标（`setupTriangle` 已把
+  extent 夹进目标）⇒ 没有任何像素写进邻居，parity 无从红。按 R-P37 **没有为了让它变红而削弱
+  任何夹取**。
+- **⑦ 的牙在分箱快照**：只比字节抓不到这条（A 与 B 本来就逐字节相同），所以三条 golden-under-B
+  还断言**传进去的** `BackendB` 的 `lastTileCount() == 60` / `lastBinEntryCount() > 0`
+  （`tests/unit/test_util.h:122-123`）——尾参被忽略时它一次 `drawRange` 都没跑过，报 0。
+- **⑧ 的矩阵盲区与修复**：首轮矩阵（spec 的四个夹具都是居中物体，右下角 tile 一个片元都没有）
+  在 ⑧ 下绿，由 8 夹具用例红 18 处；修复轮按控制器裁定给矩阵补了 bigtri
+  （`test_backend_parity.cpp:404-405, 416-417`）⇒ 终态矩阵自己红 18 处。
+- **⑨ 仍是只有 coplanar 红**：twomats / dense / litsphere / bigtri 都抓不到 slot 顺序（可见
+  三角形互不重叠），矩阵在 ⑨ 下绿。
+- **⑩**：终态矩阵红 90 处（30 次运行 × 3 个字段）、8 夹具用例红 72 处。
+- 一次作废的运行（报告过程记录）：⑦ 第一轮脚本保留 mtime ⇒ MSBuild 没重编、读到上一条变异的
+  旧二进制（输出"全绿"），作废后重跑。
+
+### 三条抓不到的变异意味着什么
+
+- **4.4 的 ①（把前 `chunks-1` 块包成一个任务投给单个 worker）⇒ 全套 560 条仍全绿**：parity 对
+  **负载均衡不敏感**（每个 tile 仍恰好被处理一次、tile 内顺序不变）。这是好事，但也意味着
+  **本套件里没有任何一条用例钉住"真的并行了几路"**——并行度只能由 `--bench` 的
+  `rasterCpu / raster` 数字看，不靠断言（计时断言故意不钉比例）。
+- **5.1 的 ⑤（tile 高度不夹取）⇒ Debug abort / Release 全绿 563/0**：挡住越界的是 `view()` 的
+  断言/夹取与 `setupTriangle` 的 extent 夹取**这两层**，不是 parity 用例。Debug 的 abort 不算
+  证据（验证纪律①）。结论不是"这条变异无害"，而是"它被纵深防御挡在用例之前"。
+- **5.1 的 ⑥（golden 默认参总是用 BackendB）⇒ 全套 564/0、m4 写盘 md5 仍是 `1f767a…`**：
+  **golden 锚不能区分 A 与 B**（B 与 A 本来就逐字节相同）；区分它们的是 parity 测试本身。
+  把默认后端换成 B 而 golden 全绿，是锚的盲区，不是"B 被 golden 验过了"。
+
+### 终态
+
+三侧全套（5.1 修复轮报告逐字；每侧 `grep -Ein "warning|error"` 输出 0 行）：
+
+```
+=== MSVC Debug
+build exit=0
+    Start 1: unit
+1/1 Test #1: unit .............................   Passed    3.04 sec
+
+100% tests passed out of 1
+[done] 564 个用例，失败 0 个
+=== g++
+build exit=0
+    Start 1: unit
+1/1 Test #1: unit .............................   Passed    3.01 sec
+
+100% tests passed out of 1
+[done] 564 个用例，失败 0 个
+=== MSVC Release (--clean-first)
+build exit=0
+    Start 1: unit
+1/1 Test #1: unit .............................   Passed   11.76 sec
+
+100% tests passed out of 1
+[done] 563 个用例，失败 0 个
+```
+
+用例数 **MSVC Debug 564 / MSVC Release 563 / g++ 564，失败 0**（起点 514，spec §1 的基线；
+Release 恒少 1 是既有 Debug-only 用例）。
+
+锚（5.1 修复轮报告逐字，Debug 与 Release）：
+
+```
+4d988faaa4e2541e85ed5e6a2f7ee214 *sr_tmp_bmp/t51fix_Debug_a.bmp
+4d988faaa4e2541e85ed5e6a2f7ee214 *sr_tmp_bmp/t51fix_Debug_anchor.bmp
+4d988faaa4e2541e85ed5e6a2f7ee214 *sr_tmp_bmp/t51fix_Debug_b8.bmp
+3b292a91cc297b803f3e113ac245cae8 *sr_tmp_bmp/t51fix_Debug_g3.bmp
+1f767a114a49d38c454448eec4465d51 *sr_tmp_bmp/t51fix_Debug_g4.bmp
+7ffdeca771d7cc41a4c60fbb7a347bfc *sr_tmp_bmp/t51fix_Debug_g6.bmp
+4d988faaa4e2541e85ed5e6a2f7ee214 *sr_tmp_bmp/t51fix_Release_a.bmp
+4d988faaa4e2541e85ed5e6a2f7ee214 *sr_tmp_bmp/t51fix_Release_anchor.bmp
+4d988faaa4e2541e85ed5e6a2f7ee214 *sr_tmp_bmp/t51fix_Release_b8.bmp
+3b292a91cc297b803f3e113ac245cae8 *sr_tmp_bmp/t51fix_Release_g3.bmp
+1f767a114a49d38c454448eec4465d51 *sr_tmp_bmp/t51fix_Release_g4.bmp
+7ffdeca771d7cc41a4c60fbb7a347bfc *sr_tmp_bmp/t51fix_Release_g6.bmp
+e3b881c12c47aa8fc61d045152af3862 *assets/golden/m3_cube.bmp
+1f767a114a49d38c454448eec4465d51 *assets/golden/m4_textured_cube.bmp
+7ffdeca771d7cc41a4c60fbb7a347bfc *assets/golden/m6_lit_sphere.bmp
+```
+
+- 默认离屏帧、`--backend a`、`--backend b --threads 8`：Debug 与 Release 都是
+  `4d988faaa4e2541e85ed5e6a2f7ee214`。
+- 三张参考图未重生成：报告同节记 `git status --short assets/` 为空。
+- m3 写盘 md5 `3b292a91…` ≠ 参考图 `e3b881…`（差 2 字节各 ±1）是 M3 期既有现象（m3 只由 ±1
+  门禁判，md5 不是它的门禁），与 M8 无关。
+
+收尾这一轮的只读复核（2026-12-12，HEAD `50e7f4a`）：
+
+```
+$ md5sum assets/golden/*.bmp
+e3b881c12c47aa8fc61d045152af3862 *assets/golden/m3_cube.bmp
+1f767a114a49d38c454448eec4465d51 *assets/golden/m4_textured_cube.bmp
+7ffdeca771d7cc41a4c60fbb7a347bfc *assets/golden/m6_lit_sphere.bmp
+```
+
+---
+
+## 交接账分工（spec §4 的 14 行）
+
+**本计划（一）只关了 8 条**（#1、#2、#5、#6、#7、#9、#10、#11）；#3 无需改动；**#4、#8、#12、
+#13、#14 留给计划（二）**——别把 M8 读成"交接账全清"（计划"收尾"的"交接账对账"条）。行标题
+取自 spec §4 的表；"落点"一列是这一轮在代码里抽查到的位置（只列亲眼确认存在的）。
+
+| # | 来源 | 内容（spec §4 原文） | 计划（一）的处置 | 落点（抽查） |
+|---|---|---|---|---|
+| 1 | M6 #1 | `Texture::outOfRangeTexelSamples` 非原子 `mutable` | **已关闭** | `src/render/texture.h:53`（`std::atomic<int64_t>`） |
+| 2 | M6 #2 | 逐三角形 `FrameStats` 写入 | **已关闭**（每 tile 一份 + merge） | `src/render/backend_b.cpp:84, 113-124` |
+| 3 | M6 #3 | `goldenLitRig`/`litDefaultMaterialShade` 可直接共享 | 无需改动 | — |
+| 4 | M6 #4 | 观察者效应结论随三角形数失效 | **留给计划（二）** | 待补 ④ |
+| 5 | M7 ⑥.1 | `g_overdraw`/`g_wireBuf` 单线程应用状态 | **已关闭** | `src/render/geometry_pass.h:105`；`src/app/main.cpp:196-203` |
+| 6 | M7 ⑥.2 | `OverdrawTarget` 没有 `view()` | **已关闭** | `src/render/render_target.cpp:118-141` |
+| 7 | M7 ⑥.3 | `whollyOutside` 忽略 `Viewport::x/y` 偏移 | **已关闭** | `src/render/wireframe.cpp:31`；用例段 `tests/unit/test_wireframe.cpp:496` |
+| 8 | M7 ⑥.4 | tile bin 可视化推后 | **留给计划（二）**（TILEBIN 视图） | — |
+| 9 | M7 开工前 #1 | `overdraw_target_addresses_by_stride_not_width` 写死 `i < 24` 与两处裸 `2*6+2` | **已关闭** | `tests/unit/test_render_target.cpp:276`（`kStride` 具名常量） |
+| 10 | M7 开工前 #2 | `whollyOutside` 只测两侧 + 防御分支无用例 | **已关闭**（与 #7 同一任务） | 同 #7 |
+| 11 | M7 开工前 #3 | overdraw 色阶用例画布写死 16、与 `kOverdrawRampTop` 潜在耦合 | **已关闭** | `tests/unit/test_sink.cpp:119, 140` |
+| 12 | M7 顺带 #4 | `pan` 的退化守卫不挡 `+inf` | **留给计划（二）** | — |
+| 13 | M7 顺带 #5 | `%5` 魔数 | **留给计划（二）** | — |
+| 14 | M7 顺带 #6 | 左右键共用单条 `SetCapture` | **留给计划（二）** | — |
+
+计划里另有一张"计划（二）必须携带的账"表（C1–C9，
+`docs/superpowers/plans/2026-11-30-soft-raster-m8-tiled-mt-core.md:585-601`）：C6 就是 spec §4 的
+#12/#13/#14，C7 是性能表（A/B × 线程数 × 场景）、观察者效应重测、肉眼门与 `docs/guide` / README
+的重锚。计划（二）的任务表必须逐条认领。
+
+---
+
 ## 待补
 
-以下小节由 M8 计划（一）（分箱与 Backend B）/（二）（A/B 对照与一致性）实施时填入，
-数字同样必须带可整行粘贴的复现命令：
+以下小节留给 M8 计划（二），数字同样必须带可整行粘贴的复现命令：
 
-- **② 分箱与 tile pass 的形状**：tile 尺寸、分箱数据结构、屏障位置与为什么。
-- **③ A/B 一致性六个变异**：`fragmentsCovered/Written/DepthRejected/Shaded` 四计数 +
-  像素级比对的变异覆盖清单。
 - **④ 观察者效应重测**：stats 聚合改"每线程一份 + merge"后（`stats.h:9-10` 的预告），
   热路径读时钟次数与 fps 的复测。
 - **⑤ 交接账关闭情况**：spec §10.1 各门与 R-P15/P17/P18/P19/P21a 的逐条销账。
+
+②、③ 已在本文件里，不再是待补；spec §4 留给计划（二）的五条（#4、#8、#12、#13、#14）见上面
+"交接账分工"一节。
