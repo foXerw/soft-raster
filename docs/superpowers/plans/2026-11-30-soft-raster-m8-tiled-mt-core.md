@@ -551,7 +551,7 @@ SR_TEST(golden_lit_under_backend_b_is_byte_identical_to_a)
 SR_TEST(obj_golden_under_backend_b_is_byte_identical_to_a)
 ```
   **不写盘、不比参考图**：比的是"同一函数、两个后端"的输出。参考图的 md5 由既有 golden 测试守（它们走 `nullptr` 默认参 ⇒ 仍是 A）。
-- [ ] **Step 3: 实现尾参** — 四个函数各改两处（签名 + 内部 `BackendA backend;` → `RenderBackend* be = backend ? backend : &fallbackA();`，`fallbackA()` 是文件内 `static BackendA` 的函数内 static 包装）。**直接调用点一行不改；取函数地址的六个调用点各包一层两参 lambda（R-P36）**。
+- [ ] **Step 3: 实现尾参** — 四个函数各改两处（签名 + 内部 `BackendA backend;` → `RenderBackend* be = backend ? backend : &fallbackA();`，`fallbackA()` 声明在 `scene/golden_scene.h`、定义在 `golden_scene.cpp`（函数内 static 的 `BackendA`，进程内唯一一份））。**直接调用点一行不改；取函数地址的六个调用点各包一层两参 lambda（R-P36）**。
 - [ ] **Step 4: 跑通过 + 全套 + 锚** — Expected: 新增 4 条（矩阵 1 + golden 3），条数 551 → **555**；`ctest` 全绿；三条 golden md5 **必须不变**（`--golden-write-textured` 写盘后 md5sum 对一遍，这是"默认参没改变既有路径"的直接证据）；默认离屏帧 md5 不变。
 - [ ] **Step 5: g++ 侧** — `cmake --build build-gcc && ctest --test-dir build-gcc --timeout 60` 全绿（parity 与 golden-under-B 都要跑；golden 与**参考图**的比对仍按 C1′ 在 g++ 侧 `[skip]`，但 A-vs-B 的进程内比较不该 skip——若既有 skip 逻辑把它一起跳了，改成只跳参考图那半，并记录这个发现）。
 - [ ] **Step 6: 变异验证**（在 Task 4.3 的四条之外补两条）
