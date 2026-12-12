@@ -156,7 +156,7 @@
   给该文件单独加 `/arch:AVX2`（MSVC）或 `-mavx2`（g++），**不给全局编译选项**。A/B 的标量 TU
   代码生成不变，因此 AVX2 构建也必须通过 A/B 锚与三张 golden；parity 用 AVX2 构建再跑一遍。
 - 不做运行期分派；AVX2 构建在没有 AVX2 的机器上不承诺可运行（记录为构建选项的已知边界）。
-- 代码组织：`simd_pixel.h` 里用 `#ifdef SR_SIMD_AVX2` 提供 8-wide/4-wide 两个版本，接口相同；避免两份像素逻辑各自漂移。
+- 代码组织：`simd_lanes.h` 里用 `#ifdef SR_SIMD_AVX2` 提供 8-wide/4-wide 两个版本的原子操作；`simd_pixel.cpp` 共用同一份像素逻辑，避免两份实现各自漂移。
 
 ### 3.8 失败时的处置（D8）
 
@@ -173,7 +173,7 @@
 
 ## 5. 验收
 
-**状态（2026-12-12）**：机器项 1–5 已通过——三侧 **597/596/597** 全绿；C 的 parity 覆盖
+**状态（2026-12-12）**：机器项 1–4 已通过；第 5 项肉眼门待产品方——三侧 **597/596/597** 全绿；C 的 parity 覆盖
 cube/twomats/dense/lit/bigtri/flat × {C@1,C@2,C@all}：覆盖/深度/overdraw/12 个计数逐位相等，
 颜色最大通道差 1（差异像素 1–2 个/帧）；flat C@auto 整帧 27.83 ms vs B 34.69 ms（raster
 6.09 vs 11.41）；dense C@auto 59.24 ms vs B 56.82 ms（shader 主导，C≈B）。AVX2 构建正确
