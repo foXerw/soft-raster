@@ -28,6 +28,13 @@ struct FrameStats {
 
     int64_t interpClampedCount = 0;
 
+    // M9 诊断（仅 Backend C 写；**不参与** A/B/C 的 12 个 parity 计数，类似 ms 字段）：
+    // 实际进入的 8×8 micro tile 数与执行的 4-wide/8-wide SIMD 块数。消费者：`--bench` 的
+    // C 行与 test_simd_pixel/test_backend_parity；用来证明 SIMD 路径真的被执行，防止
+    // "把 simdWidth 恒置 0 / C 退回标量" 时全套测试仍绿。
+    int64_t microTilesEntered = 0;
+    int64_t simdBlocksExecuted = 0;
+
     // 分阶段耗时（M6.7/D21 起由 BackendA::drawRange 写入；此前是"声明了但没人写"的
     // 休眠接口）。msTotal 只覆盖 drawRange；整帧时间（clear/HUD/sink）在 app 层另测。
     // 绝不逐像素（C5）。
@@ -75,6 +82,8 @@ struct FrameStats {
         fragmentsDepthRejected += o.fragmentsDepthRejected;
         fragmentsShaded += o.fragmentsShaded;
         interpClampedCount += o.interpClampedCount;
+        microTilesEntered += o.microTilesEntered;
+        simdBlocksExecuted += o.simdBlocksExecuted;
         msVertex += o.msVertex;
         msClip += o.msClip;
         msSetup += o.msSetup;

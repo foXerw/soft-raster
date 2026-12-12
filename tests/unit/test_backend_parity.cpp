@@ -340,6 +340,9 @@ void expectParityC(const SceneFn& scene, int w, int h, unsigned threads, const c
 
     SR_ASSERT(sa.fragmentsWritten > 0);
     SR_ASSERT(sc.fragmentsWritten > 0);
+    // M9：C 必须真的走了 SIMD micro tile 路径（否则"退回标量"时 parity 仍绿）。
+    SR_ASSERT(sc.microTilesEntered > 0);
+    SR_ASSERT(sc.simdBlocksExecuted > 0);
     const unsigned expectThreads =
         threads == 0 ? std::max(1u, std::thread::hardware_concurrency()) : threads;
     SR_ASSERT_EQ(c.threads(), expectThreads);

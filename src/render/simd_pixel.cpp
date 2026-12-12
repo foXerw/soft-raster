@@ -108,6 +108,7 @@ void simdPixelPassTile(const TileJob& job, const TriangleSetup& setup,
             const int mx0 = std::max(mx, x0);
             const int mx1 = std::min(mx + kMicroTilePx - 1, x1);
             if (mx0 > mx1) continue;
+            bump(job.stats, &FrameStats::microTilesEntered);
 
             const int simdWidth = ((mx1 - mx0 + 1) / simd::kLanes) * simd::kLanes;
             const int simdX1 = mx0 + simdWidth - 1;
@@ -130,6 +131,7 @@ void simdPixelPassTile(const TileJob& job, const TriangleSetup& setup,
                     }
                 }
                 for (int x = mx0; x <= simdX1; x += simd::kLanes) {
+                    bump(job.stats, &FrameStats::simdBlocksExecuted);
                     const simd::Vec px = simd::px(x);
                     const unsigned mask = edgeMaskN(g.edges[0], px, py) &
                                           edgeMaskN(g.edges[1], px, py) &

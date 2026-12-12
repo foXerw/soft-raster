@@ -12,6 +12,7 @@
 
 #include "harness.h"
 #include "render/builtin_shaders.h"
+#include "render/micro_pixel.h"
 #include "render/pixel_pass.h"
 #include "render/triangle_setup.h"
 #include "render/viewport.h"
@@ -93,6 +94,10 @@ void expectSameAsScalar(const sr::TriangleSetup& setup, int w, int h, const char
     compareBytes(a.canvas.depthMem.data(), b.canvas.depthMem.data(),
                  a.canvas.depthMem.size() * sizeof(float), sizeof(float), w, "depth", label);
     compareBytes(a.overdraw.data(), b.overdraw.data(), a.overdraw.size(), 1, w, "overdraw", label);
+    SR_ASSERT(a.stats.fragmentsWritten > 0);   // 两边都真的画了东西（防零覆盖空转）
+    SR_ASSERT(b.stats.fragmentsWritten > 0);
+    SR_ASSERT(a.stats.fragmentsWritten > 0);   // 两边都真的画了东西
+    SR_ASSERT(b.stats.fragmentsWritten > 0);
     SR_ASSERT_EQ(a.stats.fragmentsCovered, b.stats.fragmentsCovered);
     SR_ASSERT_EQ(a.stats.fragmentsWritten, b.stats.fragmentsWritten);
     SR_ASSERT_EQ(a.stats.fragmentsDepthRejected, b.stats.fragmentsDepthRejected);
@@ -147,6 +152,34 @@ SR_TEST(simd_basecolor_path_matches_scalar_without_fs) {
     SR_ASSERT_EQ(a.stats.fragmentsDepthRejected, b.stats.fragmentsDepthRejected);
     SR_ASSERT_EQ(a.stats.fragmentsShaded, b.stats.fragmentsShaded);
     SR_ASSERT_EQ(a.stats.interpClampedCount, b.stats.interpClampedCount);
+}
+
+SR_TEST(simd_micro_tile_count_matches_extent) {
+    // M9 Review Focus：8×8 micro tile 必须有可见消费者 + 断言。17×9 量级的 extent ⇒
+    // 3×2 个 micro tile；计数器必须等于实际相交网格，SIMD 块数必须 >0（把 simdWidth
+    // 恒置 0 或退回标量会让 simdBlocksExecuted=0，本用例红）。
+    const sr::TriangleSetup wide = makeSetup(
+        32, 32, screenVertex(0, 0, 0.3f, {1, 0, 0, 1}),
+        screenVertex(18, 0, 0.5f, {0, 1, 0, 1}), screenVertex(0, 10, 0.7f, {0, 0, 1, 1}));
+    RenderResult out{32, 32};
+    sr::PipelineState st = makeState(out.canvas.rt, out.stats);
+    const sr::TileJob job{0, 0, 32, 32, sr::Rect{0, 0, 31, 31}, nullptr, nullptr, &out.stats};
+    sr::simdPixelPassTile(job, wide, st, out.canvas.rt.color, out.canvas.rt.depth,
+                          out.canvas.rt.overdraw);
+
+    const sr::Rect& e = wide.geom.extent;
+    int expected = 0;
+    for (int my = 0; my < 32; my += sr::kMicroTilePx) {
+        for (int mx = 0; mx < 32; mx += sr::kMicroTilePx) {
+            const int x0 = std::max(mx, e.x0), x1 = std::min(mx + sr::kMicroTilePx - 1, e.x1);
+            const int y0 = std::max(my, e.y0), y1 = std::min(my + sr::kMicroTilePx - 1, e.y1);
+            if (x0 <= x1 && y0 <= y1) ++expected;
+        }
+    }
+    SR_ASSERT(expected >= 6);   // 3×2 或更大；夹具真的跨多个 micro tile
+    SR_ASSERT_EQ(out.stats.microTilesEntered, static_cast<int64_t>(expected));
+    SR_ASSERT(out.stats.simdBlocksExecuted > 0);
+    SR_ASSERT(out.stats.fragmentsWritten > 0);
 }
 
 SR_TEST(simd_handles_partial_micro_tiles_and_scalar_tails) {

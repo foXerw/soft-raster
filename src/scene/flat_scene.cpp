@@ -92,12 +92,8 @@ void renderFlatScene(int triangleBudget, RenderTarget& target, FrameStats* stats
     st.vu.proj = Mat4::identity();
     st.vu.normalMatrix = Mat4::identity();
     // 每层一个可区分的平色；最后一层（最近）会赢，中心像素是它的颜色。
-    static const LinearColor kLayerColors[kFlatLayers] = {
-        {0.35f, 0.20f, 0.20f}, {0.20f, 0.35f, 0.20f},
-        {0.20f, 0.20f, 0.35f}, {0.85f, 0.85f, 0.85f},
-    };
     for (int i = 0; i < static_cast<int>(layers.size()); ++i) {
-        st.fu.baseColor = kLayerColors[i % kFlatLayers];
+        st.fu.baseColor = kFlatLayerColors[i % kFlatLayers];
         backend.draw(layers[static_cast<size_t>(i)], st);   // 每层一次 draw call
     }
 }

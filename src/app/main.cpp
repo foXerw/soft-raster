@@ -515,6 +515,12 @@ int runOffscreen(const app::AppOptions& o) {
         } else {
             std::printf("  |  末次 draw call: bin entries n/a / tiles n/a（Backend A 不分箱）\n");
         }
+        if (g_backendMode == app::BackendMode::C) {
+            const double frames = static_cast<double>(o.frames);
+            std::printf("  |  C 诊断: micro tiles/帧 %.0f  simd blocks/帧 %.0f\n",
+                        static_cast<double>(benchStats.microTilesEntered) / frames,
+                        static_cast<double>(benchStats.simdBlocksExecuted) / frames);
+        }
     }
     return 0;
 }

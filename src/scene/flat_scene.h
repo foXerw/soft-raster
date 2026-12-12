@@ -2,6 +2,7 @@
 
 #include <vector>
 
+#include "render/color.h"        // LinearColor / encodeSRGB（测试断言中心像素）
 #include "render/render_backend.h"
 #include "scene/mesh.h"
 
@@ -18,6 +19,13 @@ namespace sr {
 // 每层都通过深度并被着色（overdraw ≈ kFlatLayers）。unlit 让 shading 成本可忽略，
 // 直视覆盖/插值本身。
 inline constexpr int kFlatLayers = 4;
+
+// 每层的平色（近层在数组末尾）。暴露给测试：中心像素必须等于最近层的颜色，
+// 避免测试抄死魔数、也避免"一层都没画/颜色被 FS 改掉"时断言仍绿。
+inline constexpr LinearColor kFlatLayerColors[kFlatLayers] = {
+    {0.35f, 0.20f, 0.20f}, {0.20f, 0.35f, 0.20f},
+    {0.20f, 0.20f, 0.35f}, {0.85f, 0.85f, 0.85f},
+};
 
 // 生成 kFlatLayers 层四边形网格。triangleBudget 是**总**三角形预算；每层均分（整数除），
 // 实际数可能因网格取整略少，不承诺精确等于预算（与 dense 的锯齿口径同族）。

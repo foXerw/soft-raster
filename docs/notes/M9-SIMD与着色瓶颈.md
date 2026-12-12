@@ -47,7 +47,7 @@ Backend C = TiledBackend（共享 setThreads/bin 快照访问器）
 
 ## ③ 一致性：±1 的真实分布
 
-三侧测试：MSVC Debug **597/0**、MSVC Release **596/0**、g++ **597/0**。C 的 parity 矩阵覆盖
+三侧测试：MSVC Debug **598/0**、MSVC Release **597/0**、g++ **598/0**。C 的 parity 矩阵覆盖
 cube / twomats / dense / lit sphere / bigtri / flat × {C@1, C@2, C@all}：
 覆盖/深度/overdraw/12 个计数**逐位相等**；颜色按每通道 ≤1 断言。
 
