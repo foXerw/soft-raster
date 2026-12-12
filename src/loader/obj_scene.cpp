@@ -8,17 +8,6 @@
 #include "scene/golden_scene.h"
 
 namespace sr {
-namespace {
-
-// backend == nullptr（默认参）时的兜底后端：进程内唯一一份 BackendA。BackendA 没有状态
-// （render_backend.h），所以"每次调用各建一个"与"共用一个 static"等价；函数内 static 的
-// 初始化自 C++11 起线程安全。
-BackendA& fallbackA() {
-    static BackendA a;
-    return a;
-}
-
-}  // namespace
 
 void renderObjGoldenScene(const LoadedModel& m, RenderTarget& target, FrameStats* stats,
                           RenderBackend* backend) {

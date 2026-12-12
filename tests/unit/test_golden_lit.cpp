@@ -19,7 +19,6 @@
 #include <algorithm>   // std::sort（edgeCrossings 的去重；不靠传递包含侥幸）
 #include <cmath>
 #include <cstdio>
-#include <cstring>
 #include <string>
 #include <vector>
 
@@ -27,7 +26,6 @@
 #include "golden/bmp_read.h"
 #include "harness.h"
 #include "math/transform.h"
-#include "render/backend_b.h"
 #include "render/builtin_shaders.h"
 #include "render/color.h"
 #include "render/pipeline.h"
@@ -668,29 +666,9 @@ SR_TEST(interpolation_kink_at_triangle_edges_is_stronger_under_gouraud) {
 #endif  // _MSC_VER
 
 // ---- M8.5：golden-under-B（两侧都跑：进程内 A-vs-B，不涉及参考图）----------------
-// 同一个场景函数、两个后端：A 走默认参（nullptr ⇒ 内部 BackendA），B 显式传进去，线程数取
-// parity 矩阵那一份 {1, 2, all}。**不写盘、不比参考图**：参考图的 md5 由既有 golden 测试守
-// （它们走默认参 ⇒ 仍是 A），这里比的是"同一函数、两个后端"的输出 —— color 与 depth 逐字节相同。
+// 同一个场景函数、两个后端（A 走默认参、B 显式传入，线程数 {1, 2, all}）：比较逻辑与理由
+// 在 test_util.h 的 expectGoldenUnderBMatchesA，三个 golden 场景文件共用那一份。
 // 不受 C1′ 约束：比的是同一进程、同一编译器下两个后端的产出，不是与参考图的逐位相等。
-//
-// 假测试防线："尾参被忽略（函数内部仍画自己的 BackendA）"会红吗？会 —— 最后两行读的是**传进去的**
-// BackendB 的分箱快照：尾参被忽略时它一次 drawRange 都没跑过，lastTileCount() 报 0
-// （backend_b.h：没分箱的后端一律报"没有分箱"）。只比字节抓不到这条，因为 A 与 B 本来就逐字节相同。
 SR_TEST(golden_lit_under_backend_b_is_byte_identical_to_a) {
-    Canvas a{sr::kGoldenWidth, sr::kGoldenHeight};
-    sr::FrameStats sa;
-    sr::renderGoldenSceneLit(a.rt, &sa);
-    for (const unsigned threads : {1u, 2u, 0u}) {
-        Canvas b{sr::kGoldenWidth, sr::kGoldenHeight};
-        sr::FrameStats sb;
-        sr::BackendB backendB;
-        backendB.setThreads(threads);
-        sr::renderGoldenSceneLit(b.rt, &sb, &backendB);
-        SR_ASSERT(std::memcmp(a.colorMem.data(), b.colorMem.data(), a.colorMem.size()) == 0);
-        SR_ASSERT(std::memcmp(a.depthMem.data(), b.depthMem.data(),
-                              a.depthMem.size() * sizeof(float)) == 0);
-        // 320×180 ⇒ 10×6 = 60 个 tile；条目数 > 0 ⇒ 尾参真的被用上了。
-        SR_ASSERT_EQ(backendB.lastTileCount(), 60);
-        SR_ASSERT(backendB.lastBinEntryCount() > 0);
-    }
+    expectGoldenUnderBMatchesA(&sr::renderGoldenSceneLit, "lit");
 }

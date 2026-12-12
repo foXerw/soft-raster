@@ -209,25 +209,9 @@ SceneFn denseScene() {
     };
 }
 
-// 逐字节比较一块缓冲；不等时报出**首差像素坐标**（变异取证要它）。elemSize：color/depth=4、
-// overdraw=1。走调用方自己的裸内存（不是视图读法），钉的是"增量落在了这块内存"。
-void compareBytes(const void* a, const void* b, size_t bytes, size_t elemSize, int w,
-                  const char* what, const char* label) {
-    if (std::memcmp(a, b, bytes) == 0) return;
-    const uint8_t* pa = static_cast<const uint8_t*>(a);
-    const uint8_t* pb = static_cast<const uint8_t*>(b);
-    for (size_t i = 0; i < bytes; ++i) {
-        if (pa[i] != pb[i]) {
-            const size_t pix = i / elemSize;
-            char msg[256];
-            std::snprintf(msg, sizeof msg, "%s %s 首差像素 (x=%zu,y=%zu) 字节%zu A=0x%02X B=0x%02X",
-                          label, what, pix % static_cast<size_t>(w), pix / static_cast<size_t>(w),
-                          i, pa[i], pb[i]);
-            srtest::reportFailure(__FILE__, __LINE__, msg);
-            return;
-        }
-    }
-}
+// compareBytes（逐字节比较 + 首差像素坐标）在 test_util.h：golden-under-B 的共用比较也用它，
+// 同一份逻辑不抄两遍。红行指向 test_util.h 里那一份，定位靠消息里的标签
+// （夹具@线程数 + 缓冲名 + 首差像素坐标）。
 
 // 12 个计数字段逐个相等（7 三角形 + 4 片元 + interpClampedCount）。计时字段不参与。
 // 用一张带名字的表而不是 12 行 SR_ASSERT_EQ：参数化成"8 夹具 × 3 线程数 = 24 次运行"之后，
@@ -387,16 +371,16 @@ SR_TEST(backend_b_matches_a_byte_for_byte_at_every_thread_count) {
 }
 
 // spec §3.10（D17）的矩阵：{程序立方体, twomats.obj, 密集壳, lit 球} × {A, B@1, B@2, B@all}
-// × {320×180, 160×90}。**一条用例、一个循环**（不是 32 条：条数会虚高）；每次 expectParity
-// 渲一次 A、渲一次 B@threads，比三块缓冲的字节与 12 个计数字段，红行带夹具名 + 分辨率 + 线程数。
+// × {320×180, 160×90}，外加一个 bigtri（夹具 5，理由见下）。**一条用例、一个循环**（不是 32 条：
+// 条数会虚高）；每次 expectParity 渲一次 A、渲一次 B@threads，比三块缓冲的字节与 12 个计数字段，
+// 红行带夹具名 + 分辨率 + 线程数。
 // 与上面那条 8 夹具用例的分工：那条守"边界形状"（bigtri/coplanar、100×70 两轴都不满），
 // 这条守"spec 的四个夹具在两个分辨率上都齐"——新增的覆盖是 twomats/dense 的 320×180 与 lit 球
 // （逐像素 Blinn-Phong 这条 FS 路径在 B 下的字节与计数）。名字取自计划 Review Focus 4
 // （"per-thread FrameStats 漏 merge"那一行指向的用例）；本条同时比字节，名字只说了计数那一半。
-// 已知盲区（Task 5.1 实测）：四个夹具都是居中物体，**最后一个 tile（右下角）一个片元都没有**
-// ⇒ "最后一个 tile 的 stats 不 merge"在本条上抓不到，由上面那条的 bigtri/coplanar 守；
-// "merge 两次"实测让本条红（72 处，见任务报告的变异⑩），漏 merge 只要落在有片元的 tile 上，
-// 12 个计数字段就必然对不上。
+// 夹具 5（Task 5.1 修复轮，控制器裁定）：spec 的四个夹具都是居中物体，**最后一个 tile（右下角）
+// 一个片元都没有** ⇒ Review Focus 4 点名的"最后一个 tile 的 stats 不 merge"在它们身上抓不到
+// （实测：矩阵绿、上面那条红 18 处）。bigtri 铺到右下角，本条自己才会在那条变异下红。
 SR_TEST(parity_counters_match_exactly_across_backends_and_thread_counts) {
     // 夹具 1：程序立方体（applyPositionColors），golden 姿态。
     sr::Mesh cube = sr::makeCube(sr::kGoldenCubeSize, true);
@@ -417,6 +401,9 @@ SR_TEST(parity_counters_match_exactly_across_backends_and_thread_counts) {
         be.draw(sphere, st);
     };
 
+    // 夹具 5：bigtri（Task 5.1 修复轮补，理由见用例注释）。
+    const sr::Mesh tri = bigTriangle();
+
     for (const unsigned threads : {1u, 2u, 0u}) {   // 0 = hardware_concurrency
         expectParity(meshScene(cube, goldenVu(320, 180)), 320, 180, threads, "cube 320x180");
         expectParity(meshScene(cube, goldenVu(160, 90)), 160, 90, threads, "cube 160x90");
@@ -426,6 +413,8 @@ SR_TEST(parity_counters_match_exactly_across_backends_and_thread_counts) {
         expectParity(dense, 160, 90, threads, "dense 160x90");
         expectParity(lit, 320, 180, threads, "litsphere 320x180");
         expectParity(lit, 160, 90, threads, "litsphere 160x90");
+        expectParity(meshScene(tri, identityVu()), 320, 180, threads, "bigtri 320x180");
+        expectParity(meshScene(tri, identityVu()), 160, 90, threads, "bigtri 160x90");
     }
 }
 

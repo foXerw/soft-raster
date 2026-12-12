@@ -44,9 +44,16 @@ inline constexpr int kGoldenCheckerCellPx = 32;
 // "参考图由哪个函数生成"这件事会多出一个时间维度。
 const Texture& goldenCheckerTexture();
 
+// 四个 golden 场景函数（下面三个 + loader/obj_scene.cpp 的 OBJ 场景）的尾参 backend == nullptr
+// （默认）时用的兜底后端：**进程内唯一一份** static BackendA（定义在 golden_scene.cpp）。
+// BackendA 没有状态（render_backend.h），所以"每次调用各建一个"与"共用一个 static"等价；
+// 函数内 static 的初始化自 C++11 起线程安全。声明放在这里而不是各 .cpp 的匿名 namespace 里，
+// 是为了让"默认用谁"只有一处真源（obj_scene.cpp 也 include 本头文件）。
+BackendA& fallbackA();
+
 // 生产代码里也有它（src/scene/），因为参考图必须由**同一个函数**生成：
 // 若测试里有一份、app 里有另一份，"参考图是怎么来的"就变成口头承诺。
-// M8.5：尾参 backend == nullptr（默认）⇒ 函数内部的 static BackendA —— 直接调用点一行不改、
+// M8.5：尾参 backend == nullptr（默认）⇒ 走 fallbackA() —— 直接调用点一行不改、
 // 输出一个字节不变；显式传入后端只用于"同一个场景在 B 下也逐字节相同"的对照
 // （tests/unit 的 golden_*_under_backend_b_*）。参考图永远走默认参。
 void renderGoldenScene(RenderTarget& target, FrameStats* stats, RenderBackend* backend = nullptr);

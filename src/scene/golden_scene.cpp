@@ -23,15 +23,13 @@ Mesh goldenCube() {
     return cube;
 }
 
-// backend == nullptr（默认参）时的兜底后端：进程内唯一一份 BackendA，三个 golden 场景函数
-// 共用。BackendA 没有状态（render_backend.h），所以"每次调用各建一个"与"共用一个 static"
-// 等价；函数内 static 的初始化自 C++11 起线程安全。
+}  // namespace
+
+// 声明与理由在 golden_scene.h：四个 golden 场景函数共用的兜底 BackendA，进程内唯一一份。
 BackendA& fallbackA() {
     static BackendA a;
     return a;
 }
-
-}  // namespace
 
 // 背景也共用：差别只应该来自"立方体上画的是什么"。
 // M5.7 收紧 5：从文件内 static 提出去（声明在 golden_scene.h），OBJ golden 场景复用同一份。

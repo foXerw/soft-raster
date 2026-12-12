@@ -17,7 +17,6 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
-#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -28,7 +27,6 @@
 #include "loader/model.h"
 #include "loader/obj.h"
 #include "loader/obj_scene.h"
-#include "render/backend_b.h"
 #include "scene/golden_scene.h"
 #include "scene/mesh.h"
 #include "test_util.h"   // Canvas
@@ -235,14 +233,9 @@ SR_TEST(anchor3_obj_golden_is_the_m4_golden_except_the_hud_strip) {
 }
 
 // ---- M8.5：golden-under-B ------------------------------------------------------
-// 同一个场景函数、两个后端：A 走默认参（nullptr ⇒ 内部 BackendA），B 显式传进去，线程数取
-// parity 矩阵那一份 {1, 2, all}。**不写盘、不比参考图**：锚 3 那条守的是"OBJ 场景 vs M4 参考图"
-// （走默认参 ⇒ 仍是 A），这里比的是"同一函数、两个后端"的输出 —— color 与 depth 逐字节相同。
-// 两侧编译器都跑：进程内比较，不涉及跨编译器的 pow 差异，没有 [skip]（与锚 3 不同）。
-//
-// 假测试防线："尾参被忽略（函数内部仍画自己的 BackendA）"会红吗？会 —— 最后两行读的是**传进去的**
-// BackendB 的分箱快照：尾参被忽略时它一次 drawRange 都没跑过，lastTileCount() 报 0
-// （backend_b.h：没分箱的后端一律报"没有分箱"）。只比字节抓不到这条，因为 A 与 B 本来就逐字节相同。
+// 同一个场景函数、两个后端（A 走默认参、B 显式传入，线程数 {1, 2, all}）：比较逻辑与理由
+// 在 test_util.h 的 expectGoldenUnderBMatchesA，三个 golden 场景文件共用那一份。锚 3 那条守的是
+// "OBJ 场景 vs M4 参考图"（走默认参 ⇒ 仍是 A），这条只比两个后端的产出，两侧编译器都跑。
 SR_TEST(obj_golden_under_backend_b_is_byte_identical_to_a) {
     sr::LoadedModel m;
     std::string err;
@@ -252,20 +245,9 @@ SR_TEST(obj_golden_under_backend_b_is_byte_identical_to_a) {
         std::printf("[load] cube.obj 载入失败: %s\n", err.c_str());
         return;   // trap (b)：载入失败时继续渲染/比较没有意义
     }
-    Canvas a(sr::kGoldenWidth, sr::kGoldenHeight);
-    sr::FrameStats sa;
-    sr::renderObjGoldenScene(m, a.rt, &sa);
-    for (const unsigned threads : {1u, 2u, 0u}) {
-        Canvas b(sr::kGoldenWidth, sr::kGoldenHeight);
-        sr::FrameStats sb;
-        sr::BackendB backendB;
-        backendB.setThreads(threads);
-        sr::renderObjGoldenScene(m, b.rt, &sb, &backendB);
-        SR_ASSERT(std::memcmp(a.colorMem.data(), b.colorMem.data(), a.colorMem.size()) == 0);
-        SR_ASSERT(std::memcmp(a.depthMem.data(), b.depthMem.data(),
-                              a.depthMem.size() * sizeof(float)) == 0);
-        // 320×180 ⇒ 10×6 = 60 个 tile；条目数 > 0 ⇒ 尾参真的被用上了。
-        SR_ASSERT_EQ(backendB.lastTileCount(), 60);
-        SR_ASSERT(backendB.lastBinEntryCount() > 0);
-    }
+    expectGoldenUnderBMatchesA(
+        [&m](sr::RenderTarget& rt, sr::FrameStats* s, sr::RenderBackend* be) {
+            sr::renderObjGoldenScene(m, rt, s, be);
+        },
+        "obj");
 }
