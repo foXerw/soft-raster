@@ -134,7 +134,7 @@ per-tile: 1603072 1635840 1668608 210880 4090688 4119360 4148032 520520
 | 线程池 | `std::thread` + join | 固定池、调用者也干活、静态切分、析构 join | `src/render/thread_pool.h:91-126`（析构 join 在 :38-40） |
 | 屏障 | `join` | `parallelFor` 末尾 `waitDone()`（返回 = 全部完成） | `thread_pool.h:22-25,126` |
 | 统计 | 一个和 | 每 tile 一份 `FrameStats`，按 **tile 索引顺序** merge | `src/render/tiled_pass.h:46-69` |
-| 视图 | 无 | TILEBIN：`lastTileEntryCounts()` → `g_tileCounts` → sink 按 tile 上色 | `tiled_backend.h:37-42`；`main.cpp:98,281-284`；`sink.cpp:76-102` |
+| 视图 | 无 | TILEBIN：`lastTileEntryCounts()` → `g_tileCounts` → sink 按 tile 上色 | `tiled_backend.h:37-42`；`main.cpp:107,291-299`；`sink.cpp:76-102` |
 
 **几何阶段为什么只跑一次**（spec D4，本设计最要紧的一条）：`setupTriangle` 收的是**全帧**
 `ColorTarget`——投影用 `Viewport::fromColorTarget`、extent 用全帧宽高夹取
@@ -186,7 +186,7 @@ per-tile: 1603072 1635840 1668608 210880 4090688 4119360 4148032 520520
    如果 A 下看见一张黑/彩色格子图，说明 sink 在没有数据时没有早退。
 4. **`--dense` 下按 `B` 画面不动、终端说真话**：dense 夹具硬编 `backfaceCull=true`，
    `B` 键的背面演示不作用于它；终端文案由 `backfacesToggleMessage` 在 dense 下追加
-   "夹具不受影响"（`scene.cpp:300`）。画面变了 ⇒ 夹具状态被按键污染了。
+   "夹具不受影响"（`scene.cpp:318-321`）。画面变了 ⇒ 夹具状态被按键污染了。
 
 ## 复跑这一章
 

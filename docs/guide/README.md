@@ -35,6 +35,9 @@
 | 12 | tile 分箱与多线程 | 按 tile 无锁并行；A/B 逐字节相同；静态切分的长尾 |
 | 13 | SIMD 与着色瓶颈 | 4-wide edge function；8×8 微 tile；为什么 shader 必须 SIMT 化 |
 
+M10 的 SSAA 是收尾特性，没有单独的教学章；语义、线性 resolve 推导与性能表见
+[`docs/notes/M10-SSAA与收尾.md`](../notes/M10-SSAA与收尾.md)。
+
 ## 每章的固定结构
 
 ```
@@ -53,6 +56,15 @@
   同一个坑在两边都出现时，notes 给证据，这里给路径。
 
 ## 更新记录
+
+### v0.5 — 2026-12-13（M10 后重锚）
+
+本轮不新增章节（M10 的 SSAA 见上方说明），但 M10 把 `main.cpp` 拆成
+`renderScene`/`renderHud` + `Surface`/`SsaaTarget`，并给 `cmdline`/`scene` 加了
+SSAA 入口；本系列 00–12 章中受这些改动影响的 `file:line` 已全量重锚到当前 HEAD
+（较集中的是 01/07/09/10/12 章的 app 层，以及 02/04 章的 transform/stats 引用）。
+第 03 章的 `rasterOne` 叙述同步改为 M9 的 `geometryPass` 像素回调。重锚后
+`citecheck` 0 问题，并逐条人工核对了引用行是否落在预期符号上。
 
 ### v0.4 — 2026-12-12（批次四：M9）
 

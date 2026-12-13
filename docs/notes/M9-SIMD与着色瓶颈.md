@@ -176,3 +176,14 @@ cmake -S . -B build-avx2 -DSR_SIMD_AVX2=ON && cmake --build build-avx2 --config 
 | SIMD 单测 | `tests/unit/test_simd_pixel.cpp` |
 | flat 单测 | `tests/unit/test_flat_scene.cpp` |
 | AVX2 | `CMakeLists.txt` 的 `SR_SIMD_AVX2`（只作用于 `simd_pixel.cpp`） |
+
+## ⑩ 验收状态（2026-12-12 机器项 / 2026-12-13 肉眼门）
+
+- **机器项（2026-12-12）**：三侧 **598/597/598** 全绿；C 的 parity 覆盖
+  cube/twomats/dense/lit/bigtri/flat × {C@1,C@2,C@all}，覆盖/深度/overdraw/12 个计数逐位相等，
+  颜色每通道 ≤1；默认 A/B 锚与三张 golden 未变。详见
+  [`M9 spec`](../superpowers/specs/2026-12-12-soft-raster-m9-simd-design.md) §5。
+- **肉眼门（2026-12-13，产品方）**：`--backend c` 与 A/B 肉眼无可辨差异、`--flat` 下 C 更顺、
+  HUD 显示 `BACKEND C`。
+- 后续 M10 收尾把三侧用例数推到 620/619/620；M10 的验收与性能表见
+  [`M10-SSAA与收尾.md`](M10-SSAA与收尾.md)。
